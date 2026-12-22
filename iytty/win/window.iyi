@@ -185,6 +185,7 @@ pub class Window
       return 0_i64
     when WM_SETFOCUS, WM_KILLFOCUS
       @focused = msg == WM_SETFOCUS
+      @pty.write(@focused ? "\e[I" : "\e[O") if @term.focus_events
       @changed = true
       return 0_i64
     when WM_CHAR

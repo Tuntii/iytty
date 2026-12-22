@@ -74,6 +74,9 @@ pub class Term
   # Lines the view is scrolled back from the newest.
   getter view : Int32 = 0
   getter selection : Tuple(Place, Place)? = nil
+  # The window tells when it gets the keyboard and when it loses it. The Windows console
+  # asks once, at the start, and for itself, so a program's reset leaves this on.
+  getter focus_events : Bool = false
 
   def initialize(cols : Int32, rows : Int32, scrollback : Int32 = 10_000)
     cols = cols.clamp(MIN_COLS, MAX_COLS)
@@ -784,6 +787,7 @@ pub class Term
     # shortcut: only with SGR coordinates (1006), which vim and Claude Code ask for too.
     # Add the older forms when a program that does not is met.
     when 1000, 1002, 1003 then @tracking = on ? n : 0
+    when 1004 then @focus_events = on
     when 1006 then @sgr_mouse = on
     when 1048 then on ? save : restore
     when 1049
