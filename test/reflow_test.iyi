@@ -19,13 +19,70 @@ expect_eq cursor(t), {2, 1}, "and comes back"
 t = term(10, 2, "0123456789abcdef\r\n$ ")
 expect_eq text(t), "abcdef|$", "a wrapped line, half of it scrolled away"
 t.resize(4, 2)
-expect_eq t.scrollback.size, 4, "0123|4567|89 and abcd"
-expect_eq text(t), "ef|$", "the newest rows"
+expect_eq t.scrollback.size, 3, "0123|4567|89ab"
+expect_eq text(t), "cdef|$", "the newest rows"
 expect_eq cursor(t), {2, 1}, "after the prompt's space"
 expect_eq all(t), "0123456789abcdef\n$", "the text is whole"
 t.resize(20, 2)
-expect_eq line(t, 0_i64), "0123456789abcd", "what was cut apart is one line again"
+expect_eq text(t), "0123456789abcdef|$", "what was cut apart is one line again"
 expect_eq all(t), "0123456789abcdef\n$", "still whole"
+
+# A full screen that grows gets its rows back from the scrollback, and the cursor goes along.
+def numbers(n : Int32) : String
+  String.build { |io| n.times { |i| io << "line " << i << "\r\n" } } + "$ "
+end
+t = term(10, 3, numbers(6))
+t.resize(10, 5)
+expect_eq text(t), "line 2|line 3|line 4|line 5|$", "taller"
+expect_eq cursor(t), {2, 4}, "the cursor is where it was in the text"
+expect_eq t.scrollback.size, 2, "they are not in the scrollback too"
+expect_eq all(t), all(term(10, 3, numbers(6))), "nothing is there twice, or lost"
+t.resize(10, 3)
+expect_eq text(t), "line 4|line 5|$", "and back"
+t.resize(10, 20)
+expect_eq text(t), "line 0|line 1|line 2|line 3|line 4|line 5|$" + "|" * 13, "more room than text"
+expect_eq({t.scrollback.size, cursor(t)}, {0, {2, 6}}, "all of it is back")
+t = term(4, 3, "0123456789ab\r\nx\r\ny\r\nz")
+t.resize(12, 3)
+expect_eq text(t), "x|y|z", "no room is made by a width that leaves the rows as they are"
+t = term(4, 3, "x\r\ny\r\n0123456789ab")
+t.resize(12, 3)
+expect_eq text(t), "x|y|0123456789ab", "rows that joined leave room"
+t = term(10, 3, numbers(6) + "\e7")
+t.resize(10, 5)
+expect_eq cursor(feed(t, "\e[H\e8")), {2, 4}, "the saved cursor goes along"
+# Text below the cursor, as Claude Code has it, fills the screen too.
+t = term(10, 3, numbers(6) + "\r\n--\e[A")
+t.resize(10, 5)
+expect_eq({text(t), cursor(t)}, {"line 3|line 4|line 5|$|--", {2, 3}}, "with a row below the cursor")
+# With room below the text, that is where the new rows are: a cleared screen stays clear.
+t = term(10, 3, numbers(6) + "\e[H\e[2J$ ")
+t.resize(10, 5)
+expect_eq({text(t), cursor(t)}, {"$||||", {2, 0}}, "a cleared screen")
+t = term(4, 3, "0123456789\r\n\n\n\e[H\e[2J$ ")
+t.resize(9, 3)
+expect_eq text(t), "$||", "nor does another width bring anything back"
+["\e[H\e[2J", "\e[H\e[J", "\ec"].each do |clear|
+  t = term(4, 2, "0123456789ab" + clear + "$ ")
+  t.resize(20, 2)
+  expect_eq({text(t), line(t, 0_i64)}, {"$|", "0123"}, "a line cut by clearing the screen is not joined to what came after")
+end
+# A line that began in the scrollback is whole again, but its first rows stay there.
+t = term(4, 3, "0123456789abcdefgh\e[2;1H\e[J")
+t.resize(6, 3)
+expect_eq({text(t), line(t, 0_i64)}, {"6789ab||", "012345"}, "room below: only what was there")
+expect_eq cursor(t), {0, 1}, "with the cursor below it"
+# Scrolled back, the view is what must not move.
+t = term(10, 3, numbers(6))
+t.scroll_view(2)
+t.resize(10, 5)
+expect_eq text(t), "line 2|line 3|line 4|line 5|$", "the view"
+expect_eq t.view, 2, "is still scrolled back"
+# Not in the alternate screen, but behind it.
+t = term(10, 3, numbers(6) + "\e[?1049h\e[Hfull\r\nof\r\ntext")
+t.resize(10, 5)
+expect_eq text(t), "full|of|text||", "a full-screen program draws its own rows"
+expect_eq text(feed(t, "\e[?1049l")), "line 2|line 3|line 4|line 5|$", "the shell's are back when it ends"
 
 # Nothing is lost to a window that was narrow for a moment.
 t = Term.new(60, 5, 2000)

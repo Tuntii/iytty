@@ -290,14 +290,21 @@ pub class Term
 
   # ---- Size ----
 
-  # Lines are wrapped anew, the scrollback's too; the view keeps its top line.
+  # Lines are wrapped anew, the scrollback's too. A full screen that gets room takes rows
+  # back from the scrollback, unless the view is scrolled back: that keeps its top line.
   pub def resize(cols : Int32, rows : Int32) : Nil
     cols = cols.clamp(MIN_COLS, MAX_COLS)
     rows = rows.clamp(1, MAX_ROWS)
     return if cols == self.cols && rows == self.rows
     top = top_line
+    above = [] of Slice(Cell)
+    while @view == 0 && @scrollback.goes_on?
+      above << Slice(Cell).new(self.cols, Cell.new)
+      @scrollback.pop(above[above.size - 1])
+    end
     @scrollback, top = @scrollback.rewrapped(self.cols, cols, top) if cols != self.cols
-    @main = @main.reflowed(cols, rows) { |cells, wrapped| @scrollback.push(cells, wrapped) }
+    @main, room = @main.reflowed(cols, rows, above) { |cells, wrapped| @scrollback.push(cells, wrapped, false) }
+    @main.lower(Math.min(room, @scrollback.size)) { |cells| @scrollback.pop(cells) } if @view == 0
     @alt = @alt.resized(cols, rows, Math.max(0, @alt.y - rows + 1))
     @s = @on_alt ? @alt : @main
     @tabs = default_tabs(cols)
@@ -641,7 +648,7 @@ pub class Term
     @title = ""
     @main.saved = @alt.saved = Saved.new
     move(0, 0)
-    rows.times { |r| @s.erase(r, 0, cols, 0_u32) }
+    erase_display(2)
     touch_all
   end
 
@@ -864,6 +871,8 @@ pub class Term
 
   def erase_display(how : Int32) : Nil
     @s.wrap_next = false
+    # What the screen gets next is not the rest of the line that scrolled away.
+    @scrollback.cut if !alternate? && (how == 2 || (how == 0 && @s.x == 0 && @s.y == 0))
     case how
     when 0
       @s.erase(@s.y, @s.x, cols, @bg)

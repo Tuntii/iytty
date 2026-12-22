@@ -205,6 +205,16 @@ c.resize(7, 3)
 expect_eq text(c.term), "$ 漢漢|漢漢漢x|", "another width"
 expect_eq type(c, "y\r"), "1:0:漢漢漢漢漢xy\r\n;", "and it goes on"
 
+# Rows that come back from the scrollback move the line that is edited.
+c = new_console(10, 3)
+say(c, "1\n2\n3\n4\n$ ")
+ask(c)
+type(c, "abc")
+c.resize(10, 5)
+expect_eq text(c.term), "1|2|3|4|$ abc", "a taller window"
+expect_eq type(c, "\bd\r"), "1:0:abd\r\n;", "the line goes on"
+expect_eq text(c.term), "2|3|4|$ abd|", "where it is now"
+
 # cmd's Tab: the program takes over, writes, and asks again with what it wrote.
 c = new_console
 say(c, "$ ")

@@ -84,6 +84,31 @@ pub class Scrollback
     @size += 1
   end
 
+  # Whether the newest line goes on in the one that comes next.
+  pub def goes_on? : Bool
+    return false if @size == 0
+    c = @chunks[@chunks.size - 1]
+    c.data[c.offset(c.count - 1)] & WRAPPED != 0
+  end
+
+  # The newest line does not go on: what comes next is another one.
+  pub def cut : Nil
+    return if @size == 0
+    c = @chunks[@chunks.size - 1]
+    c.data[c.offset(c.count - 1)] &= ~WRAPPED
+  end
+
+  # Takes the newest line back into cells, as `read` does. There must be one.
+  pub def pop(into : Slice(Cell)) : Bool
+    on = read(self.next - 1, into)
+    c = @chunks[@chunks.size - 1]
+    c.count -= 1
+    c.used = c.offset(c.count)
+    @chunks.pop if c.count == 0
+    @size -= 1
+    on
+  end
+
   # Drops the oldest chunk if the others hold enough lines.
   def recycle : Chunk?
     return nil if @chunks.empty? || @size - @chunks[0].count < @max

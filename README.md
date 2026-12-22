@@ -29,8 +29,8 @@
 One window, one shell, nothing to set up: a single file of 0.6 MB that needs nothing but
 Windows. There are no tabs, panes, settings, plugins or ligatures.
 
-- **Resizing keeps your text.** Lines wrap anew, those in the scrollback too, and the cursor
-  stays at its character. 10,000 lines take 7 to 25 ms.
+- **Resizing keeps your text.** Lines wrap anew, those in the scrollback too, the cursor
+  stays at its character, and a taller window shows more of what scrolled away. 10,000 lines take 7 to 25 ms.
 - **It is the console.** Programs talk to iytty itself; Windows' own console, `conhost.exe`,
   does not run. So everything here works the same on Windows 10.
 - **Full-screen programs work.** vim gets the mouse and scrolls by wheel; hold Shift to
@@ -172,9 +172,9 @@ much, as above.
 
 ## Limits
 
-- When the window grows, nothing comes back from the scrollback. A line that began there
-  stays cut at the top of the screen. The alternate screen is not wrapped anew; its program
-  redraws it.
+- When the window grows, rows come back from the scrollback only to a full screen, and not
+  while the view is scrolled back or `cmd` edits a line that takes several rows. The
+  alternate screen is not wrapped anew; its program redraws it.
 - Blanks at the end of a line, coloured ones too, are not wrapped but cut.
 - Emoji joined from several are drawn one by one; copied, they are whole. A character takes
   eight marks at most, and a program that reads the screen back gets it without those that

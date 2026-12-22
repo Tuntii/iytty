@@ -44,6 +44,28 @@ expect s.bytes <= 4 * 65_536, "#{s.bytes} bytes for #{s.size} lines"
 s.clear
 expect_eq({s.size, s.next}, {0, 100_000_i64}, "cleared")
 
+# The newest are taken back, one by one, through a chunk that ends.
+s = Scrollback.new(100_000, Clusters.new)
+kept = 3000
+kept.times { |i| s.push(Slice(Cell).new(80) { |x| Cell.new((33 + (i + x) % 90).to_u32) }, i % 3 == 0) }
+got = Slice(Cell).new(80, Cell.new)
+while kept > 0
+  kept -= 1
+  expect_eq s.goes_on?, kept % 3 == 0, "whether line #{kept} goes on"
+  expect_eq s.pop(got), kept % 3 == 0, "and is told so"
+  80.times { |x| expect_eq got[x].cp, (33 + (kept + x) % 90).to_u32, "line #{kept} column #{x}" }
+  expect_eq s.next, kept.to_i64, "the number is free again"
+  if kept == 1500
+    s.push(plain, true)
+    expect s.read(1500_i64, got), "one pushed between"
+    s.cut
+    expect !s.goes_on?, "and cut off from what comes next"
+    s.pop(got)
+    80.times { |x| expect_eq got[x], plain[x], "its text stays" }
+  end
+end
+expect_eq({s.size, s.goes_on?}, {0, false}, "none left")
+
 # The view.
 t = term(10, 3, lines(10))
 expect_eq text(t), "line 7|line 8|line 9", "the newest lines"
