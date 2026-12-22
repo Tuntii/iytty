@@ -84,8 +84,9 @@ memory("log lines, ASCII", LOG)
 memory("256 colours", COLOUR)
 memory("24-bit colour, a change per cell", RGB)
 memory("Turkish", TURKISH)
+memory("CJK", CJK)
 
-# Ten thousand lines to another width and back; the mean of the two, best of ten.
+# Ten thousand lines to half the width and back; the mean of the two, best of ten.
 def resize(name : String, data : String) : Nil
   t = Term.new(COLS, ROWS)
   while t.scrollback.size < 10_000
@@ -95,12 +96,12 @@ def resize(name : String, data : String) : Nil
   best = 1.0e9
   10.times do
     t0 = Time.monotonic
-    t.resize(80, ROWS)
+    t.resize(COLS // 2, ROWS)
     t.resize(COLS, ROWS)
     ms = (Time.monotonic - t0).total_milliseconds / 2
     best = ms if ms < best
   end
-  puts "| #{name} | #{lines} | #{(best * 10).round / 10} | #{(best * 100_000 / lines).round / 10} |"
+  puts "| #{name} | #{lines} | #{(best * 100).round / 100} | #{(best * 1_000_000 / lines).round / 100} |"
 end
 
 puts ""
@@ -110,3 +111,4 @@ resize("log lines, ASCII", LOG)
 resize("256 colours", COLOUR)
 resize("24-bit colour, a change per cell", RGB)
 resize("Turkish", TURKISH)
+resize("CJK", CJK)

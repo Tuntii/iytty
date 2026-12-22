@@ -26,18 +26,18 @@
   <img src="assets/demo.gif" width="860" alt="iytty printing colours, scripts and emoji; its lines wrapping anew as the window narrows and widens; vim scrolled by the wheel and clicked; a file of 50,000 lines printed in under half a second and scrolled back">
 </p>
 
-One window, one shell, nothing to set up: a single file of 0.6 MB that needs nothing but
+One window, one shell, nothing to set up: a single file of 0.7 MB that needs nothing but
 Windows. There are no tabs, panes, settings, plugins or ligatures.
 
 - **Resizing keeps your text.** Lines wrap anew, those in the scrollback too, the cursor
   stays at its character, and a taller window shows more of what scrolled away. 10,000 lines
-  take 7 to 25 ms.
+  take 0.04 to 2.8 ms.
 - **It is the console.** Programs talk to iytty itself; Windows' own console, `conhost.exe`,
   does not run. So everything here works the same on Windows 10.
 - **Full-screen programs work.** vim gets the mouse and scrolls by wheel; hold Shift to
   select text instead.
-- **Fast.** `cat` prints 4 MB in 0.11 s, where Windows 10's console takes 0.65 s. A full
-  120x30 frame takes 1.3 ms to draw.
+- **Fast.** `cat` prints 4 MB in 0.07 s, where Windows' own console takes 1.2 s. In `cmd` a
+  letter is in the window 0.1 ms after its key.
 - **Colours and Unicode.** 16, 256 and 24-bit colours; bold, dim, italic, underline, strike
   and inverse; two-cell characters and colour emoji.
 - **One language.** There is no C here: iyi calls the console driver, Direct2D and
@@ -87,7 +87,7 @@ step.
 Microsoft does not document the driver's messages, but the source of its own console, which is
 open, has them: [microsoft/terminal](https://github.com/microsoft/terminal). A future Windows
 could change them. The tests run real programs on Windows Server 2022 and 2025 for every
-change, and were run on Windows 10 (19045). Windows 11 has not been tried.
+change, and were run on Windows 10 (19045) and Windows 11 (26300).
 
 ## Build
 
@@ -99,8 +99,8 @@ On Linux, this writes `iytty.obj` and prints the command that links it on Window
 
     iyi build --release --cross-compile --target x86_64-windows-msvc iytty.iyi -o iytty
 
-Releases are built the first way, by [CI](.github/workflows/ci.yml); the numbers below are
-from a program built the second way.
+Releases are built the first way, by [CI](.github/workflows/ci.yml), and so was the program
+that the numbers below are from.
 
 `iyi test test` runs the tests. The core's run anywhere; `test/host_test.iyi` runs `cmd`,
 PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside Windows.
@@ -121,60 +121,77 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
 
 ## Measured
 
-The core, on a Linux server limited to 3 CPUs, 120x30, best of five (`bench/core.iyi`):
+On an i5-14400F with Windows 11 (26300) and a 1920x1080 display at 75 Hz.
+
+The core, 120x30, best of five (`bench/core.iyi`):
 
 | output | MB/s | scrollback, KB per 1000 lines |
 |---|---:|---:|
-| log, plain ASCII | 231 | 78 |
-| log, 256 colours | 106 | 344 |
-| a 24-bit colour per character | 127 | 772 |
-| Turkish | 93 | 98 |
-| Chinese, Japanese, Korean | 78 | |
-| a full-screen program | 147 | |
+| log, plain ASCII | 3320 | 80 |
+| log, 256 colours | 620 | 346 |
+| a 24-bit colour per character | 710 | 772 |
+| Turkish | 1660 | 99 |
+| Chinese, Japanese, Korean | 1360 | 76 |
+| a full-screen program | 540 | |
 
-Resizing with 10,000 lines of scrollback, between 120 and 80 columns, on the same server,
-best of ten:
+Resizing with 10,000 lines of scrollback, between 120 and 60 columns, best of ten:
 
 | scrollback | time |
 |---|---:|
-| log, plain ASCII | 7.2 ms |
-| log, 256 colours | 14.7 ms |
-| a 24-bit colour per character | 24.5 ms |
-| Turkish | 8.5 ms |
+| log, plain ASCII | 0.43 ms |
+| log, 256 colours | 2.8 ms |
+| a 24-bit colour per character | 2.1 ms |
+| Turkish | 0.69 ms |
+| Chinese, Japanese, Korean | 0.04 ms |
 
-The rest on a Windows 10 PC (19045), below normal priority.
+The same texts, 100 MB of each, next to the core of [Ghostty](https://ghostty.org) 1.4.0.
+Both run as Ghostty's own `terminal-stream` benchmark does, 120x80 and in reads of 64 KB
+(`bench/stream.iyi`), by turns; the middle of five runs. Ghostty has no window for Windows to
+compare with, so this is its core alone, built for Windows.
 
-A file of 4 MB and 50,000 lines, middle of three runs, as `time` in Git Bash tells it:
-
-| | in iytty | in Windows 10's console, minimised |
+| output | iytty, MB/s | Ghostty's core, MB/s |
 |---|---:|---:|
-| `cat` (Git for Windows) | 0.11 s | 0.65 s |
-| `type` | 2.74 s | 3.36 s |
+| log, plain ASCII | 1989 | 792 |
+| log, 256 colours | 616 | 118 |
+| a 24-bit colour per character | 615 | 177 |
+| Turkish | 1179 | 588 |
+| Chinese, Japanese, Korean | 1024 | 399 |
+| a full-screen program | 492 | 192 |
 
-`cmd` makes several calls for each line that `type` prints. Without the window
-(`bench/console.iyi`) `type` takes 2.37 s, 0.85 s of it in iytty; `cat` keeps iytty busy for
-31 ms.
+A file of 4 MB and 50,000 lines, middle of seven runs, as `time` in Git Bash tells it:
 
-A frame (`bench/render.iyi`, `bench/kilim_grid.iyi`), dense text in many colours:
+| | in iytty | in Windows' own console |
+|---|---:|---:|
+| `cat` (Git for Windows) | 0.07 s | 1.16 s |
+| `type` | 1.61 s | 4.56 s |
 
-| window | every row | one row | every row on kilim's canvas |
-|---|---:|---:|---:|
-| 120x30 | 1.3 ms | 0.35 ms | 6.2 ms |
-| 210x55 | 7.8 ms | 0.39 ms | 24.4 ms |
+`cmd` makes several calls for each line that `type` prints, and waits for the answer to each:
+without the window (`bench/console.iyi`) it still takes 1.5 s. A program that writes 64 KB at a
+time gets 1.3 GB/s of plain ASCII through, and 0.23 GB/s in Windows Terminal 1.25.
 
-While output keeps coming, a frame follows the last one after 17 ms (the median of 240, a
-line printed every 2 ms).
+A frame (`bench/render.iyi`), dense text in many colours:
 
-Idle, iytty used no measurable CPU in three seconds. It holds 95 MB of private memory and has
-35 MB in RAM; Direct2D without the graphics card would need 52 MB, but a full frame then takes
-5.9 ms and 24.6 ms.
+| window | every row | one row |
+|---|---:|---:|
+| 120x30 | 0.6 ms | 0.02 ms |
+| 210x55 | 2.2 ms | 0.02 ms |
+
+While output keeps coming, iytty draws as many frames as the display shows, here 75 a second.
+From a key to its letter in the window it takes 0.1 ms in `cmd` and 0.6 ms in PowerShell,
+which writes its line anew for each key (the middle of 57 keys; 95% take less than 0.3 and
+1.6 ms).
+
+`iytty cmd /c exit` takes 60 ms from start to end, and 76 ms in Windows' own console.
+
+Idle, iytty used no measurable CPU in five seconds. It holds 47 MB of private memory and has
+20 MB in RAM.
 
 ## Why not kilim's widgets
 
 iytty uses [kilim](https://github.com/tuntii/kilim) for its Win32 and COM bindings only.
 Its canvas (0.14) has one font, which is not monospaced: `i` is 3.9 wide and `W` 14.0. A
-grid therefore needs a text call per character, and a frame costs three to five times as
-much, as above.
+grid therefore needs a text call per character, and a frame of 210x55 takes 24 ms
+(`bench/kilim_grid.iyi`).
 
 ## Limits
 
