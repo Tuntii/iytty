@@ -4,6 +4,7 @@ module test/unicode_test
 
 import std/slice::{Bytes, Slice}
 import iytty/cell::*
+import iytty/term::{Place}
 import iytty/width::{width}
 import test/helper::*
 
@@ -15,7 +16,30 @@ end
 expect_eq text(term(20, 1, "İıŞşĞğÜüÖöÇç")), "İıŞşĞğÜüÖöÇç", "Turkish"
 expect_eq cursor(term(20, 1, "İıŞşĞğÜüÖöÇç")), {12, 0}, "one cell each"
 expect_eq text(term(20, 1, "g\u{306}u\u{308}I\u{307}")), "ğüİ", "marks join their letter"
-expect_eq text(term(20, 1, "\u{301}a\u{20DD}b")), "ab", "a mark with nothing to join"
+expect_eq text(term(20, 1, "\u{301}a \u{301}b")), "a b", "a mark with nothing to join"
+
+# Marks that have no single character with their letter.
+["क\u{94D}षि", "x\u{301}\u{323}y", "👨\u{200D}👩\u{200D}👧", "❤\u{FE0F}", "1\u{FE0F}\u{20E3}", "ก\u{E47}", "👍🏽"].each do |s|
+  t = term(20, 2, s)
+  expect_eq text(t), "#{s}|", "kept on the screen"
+  t.select(Place.new(0_i64, 0), Place.new(0_i64, 19))
+  expect_eq t.selected_text, s, "copied"
+  feed(t, "\r\n\n\n")
+  expect_eq line(t, 0_i64), s, "kept in the scrollback"
+end
+expect_eq cursor(term(20, 1, "x\u{301}\u{323}y")), {2, 0}, "no cells of their own"
+expect_eq text(term(3, 1, "abx\u{301}")), "abx\u{301}", "after the last column"
+expect_eq text(term(9, 1, "a" + "\u{20DD}" * 50)), "a" + "\u{20DD}" * 8, "no more than eight"
+
+# Each cell its own colour and as many marks as it holds: the longest line there is.
+long = String.build { |io| 1000.times { |i| io << "\e[38;5;" << i % 2 + 1 << "mx" << "\u{E0100}" * 8 } }
+t = term(1000, 1, long)
+row = Array(Cell).new(1000) { |i| t.line(0_i64)[i] }
+feed(t, "\r\n")
+expect_eq Array(Cell).new(1000) { |i| t.line(0_i64)[i] }, row, "the longest line comes back"
+t.resize(500, 1)
+t.resize(1000, 1)
+expect_eq Array(Cell).new(1000) { |i| t.line(0_i64)[i] }, row, "and is wrapped"
 expect_eq text(term(3, 1, "abg\u{306}")), "abğ", "a mark after the last column"
 
 t = term(5, 2, "漢字x")

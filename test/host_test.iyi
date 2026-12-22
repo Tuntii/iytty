@@ -5,7 +5,7 @@ module test/host_test
 
 {% if flag?(:win32) %}
   import std/time::{Time}
-  import iytty/input::{Record, Input, LEFT_CTRL}
+  import iytty/input::{Record, Input, LEFT_CTRL, SHIFT}
   import iytty/term::{MouseAct}
   import iytty/win/driver::{ConsoleError}
   import iytty/win/host::{Host}
@@ -152,6 +152,16 @@ module test/host_test
     type(h, "'uyandi' + 1\r")
     see(h, "|uyandi1", "Ctrl+C wakes it")
     quiet(h)
+    # Shift+Enter is not Enter, and a letter of another alphabet has its key.
+    type(h, "1..3 | % { $k = [Console]::ReadKey($true); '<' + $k.Modifiers + ' ' + $k.Key + ' ' + [int]$k.KeyChar + '>' }\r")
+    quiet(h)
+    press(h, 13, SHIFT, 13)
+    see(h, "<Shift Enter 13>", "Shift+Enter")
+    press(h, 13, LEFT_CTRL, 10)
+    see(h, "<Control Enter 10>", "Ctrl+Enter")
+    press(h, 0x47, 0_u32, 0x11F)
+    see(h, " G 287>", "ğ")
+    quiet(h)
     type(h, "exit\r")
     t0 = Time.monotonic
     until h.ended || (Time.monotonic - t0).total_seconds > 10
@@ -170,6 +180,24 @@ module test/host_test
       see(h, "|ad: Tuğçe", "a line for Python")
       close(h, "Python")
     end
+
+    # Once a program has read all there is, the input's handle must not look ready: Cygwin's
+    # programs read until it does not, and would wait in a read with the keys in hand.
+    code = "import ctypes as c; k=c.windll.kernel32; k.GetStdHandle.restype=c.c_void_p; h=c.c_void_p(k.GetStdHandle(-10)); b=c.create_string_buffer(1280); n=c.c_uint(); print('hazir', flush=True); print('erken', sum([k.WaitForSingleObject(h,-1) or not k.ReadConsoleInputW(h,b,64,c.byref(n)) or k.WaitForSingleObject(h,0)==0, k.SetConsoleTitleW(str(i))][0] for i in range(400)), 'son')"
+    h = Host.start("python.exe -c \"#{code}\"", 60, 20)
+    if h.is_a?(Host)
+      see(h, "hazir|", "Python reads keys")
+      400.times do |i|
+        type(h, "a")
+        t0 = Time.monotonic
+        until h.console.term.title == i.to_s || h.ended || (Time.monotonic - t0).total_seconds > 10
+          h.wait(20)
+          h.work(20_i64)
+        end
+      end
+      see(h, "|erken 0 son", "the input is not ready once it is read")
+      close(h, "Python")
+    end
   end
 
   bash = "C:/Program Files/Git/bin/bash.exe"
@@ -184,6 +212,12 @@ module test/host_test
     quiet(h)
     type(h, "echo ğdurdu\r")
     see(h, "|ğdurdu", "Ctrl+C stops sleep")
+    quiet(h)
+    type(h, "printf '\\e[?1004h'; IFS= read -rsn3 x; printf '\\e[?1004l%q\\n' \"$x\"\r")
+    quiet(h)
+    h.console.focus(false)
+    h.settle
+    see(h, "|$'\\E[O'", "bash hears that the window lost the keyboard")
     quiet(h)
     type(h, "vim -u NONE --cmd 'set mouse=a'\r")
     see(h, "|~|~|", "vim")

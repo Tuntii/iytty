@@ -153,6 +153,10 @@ expect_eq({r.data[0], r.data[2], r.data[4]}, {'e'.ord.to_u8, 0x1E_u8, 'f'.ord.to
 m = packed("2 2 4 4", 4, 0, 2, 0)
 r = call(c, 0x200000F, m, NONE, 12)
 expect_eq({n16(m, 8), from16(r.data)}, {6, "   def"}, "text read over a row's end")
+marks = new_console(6, 1)
+say(marks, "ax\u{301}b")
+m = packed("2 2 4 4", 0, 0, 2, 0)
+expect_eq from16(call(marks, 0x200000F, m, NONE, 6).data), "axb", "a letter read back without its marks"
 call(c, 0x2000000, packed("2 2 4 2 2 4", 5, 1, 2, 'x'.ord, 0, 3))
 expect_eq text(c.term), " abc| def x|xx", "filled"
 # One row up inside a clip, then all of it: cmd's cls.
@@ -254,6 +258,9 @@ c.resize(30, 5)
 c.resize(31, 6)
 expect_eq c.input.records.size, 1, "one size of two"
 expect_eq c.input.records[0].b, 31_u32 | 6_u32 << 16, "the last"
+c.input.records.clear
+c.focus(true)
+expect_eq({c.input.records[0].kind, c.input.records[0].b}, {16_u32, 1_u32}, "the keyboard is the window's")
 
 c.input.records.clear
 call(c, 0x1000002, packed("4", 0x200), NONE, 0, INPUT)
@@ -264,6 +271,19 @@ c.paste("ğ\n")
 say(c, "\e[6n")
 r = ask(c)
 expect_eq got16(r), "\e[A\u{7f}ğ\r\e[1;1R", "sequences"
+c.focus(true)
+expect c.input.records.empty?, "focus is not told unasked"
+say(c, "\e[?1004h")
+c.focus(false)
+c.focus(true)
+r = ask(c)
+expect_eq got16(r), "\e[O\e[I", "focus"
+say(c, "\e[?9001h")
+c.key(Record.key(true, 0x0D, 28, 0x0D_u16, SHIFT, 2))
+c.key(Record.key(false, 0x0D, 28, 0x0D_u16, SHIFT))
+c.key(Record.key(true, 0, 0, 0x11F_u16, 0_u32))
+r = ask(c)
+expect_eq got16(r), "\e[13;28;13;1;16;2_\e[13;28;13;0;16;1_ğ", "whole keys"
 
 # ---- Programs and screens ----
 
@@ -277,8 +297,13 @@ b = c.open(3_u32, 0xC0000000_u32) || 0_u64
 call(c, 0x2000002, NONE, NONE, 0, b)
 c.write(b, utf16("ikinci"), true)
 expect_eq text(c.term), "ikinci||||", "another screen"
+# The window keeps what it drew by the characters' numbers, whatever screen they are on.
+c.write(b, utf16("x\u{301}"), true)
+mine = c.term.line(c.term.top_line)[6].cp
 c.close(b)
 expect_eq text(c.term), "birinci||||", "and the first again"
+say(c, "y\u{301}")
+expect c.term.line(c.term.top_line)[7].cp != mine, "one number is one character"
 c.disconnect(200_u64)
 expect_eq c.clients.size, 1, "a program gone"
 

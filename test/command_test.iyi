@@ -1,0 +1,19 @@
+# The command in iytty's own command line.
+
+module test/command_test
+
+import iytty/command::{command}
+import test/helper::*
+
+[
+  {"iytty", ""},
+  {"iytty  ", ""},
+  {"", ""},
+  {"iytty vim notes.txt", "vim notes.txt"},
+  {"\"C:\\Program Files\\iytty.exe\" vim", "vim"},
+  {"C:\\\"My Tools\"\\iytty.exe \t vim", "vim"},
+  {"iytty git commit -m \"say \\\"hi\\\"\"", "git commit -m \"say \\\"hi\\\"\""},
+  {"iytty prog \"\" \"C:\\my dir\\\\\"", "prog \"\" \"C:\\my dir\\\\\""},
+  {"iytty cmd /c \"\"C:\\a b\\x.cmd\" 1\"", "cmd /c \"\"C:\\a b\\x.cmd\" 1\""},
+  {"iytty echo ığü  漢", "echo ığü  漢"},
+].each { |c| expect_eq command(c[0]), c[1], c[0] }

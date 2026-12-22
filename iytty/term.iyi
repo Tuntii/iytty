@@ -10,6 +10,8 @@ import std/static_array
 import std/text
 import std/unicode::{Unicode}
 import iytty/cell::*
+import iytty/clusters::{Clusters, cluster?}
+import iytty/palette::{COLOURS, FOREGROUND, BACKGROUND, CURSOR}
 import iytty/screen::{Screen, Saved}
 import iytty/scrollback::{Scrollback}
 import iytty/width::{width}
@@ -31,9 +33,10 @@ enum State
   Designate
   Csi
   Osc
-  # DCS, SOS, PM, APC: skipped.
+  Dcs
+  # SOS, PM, APC: skipped.
   Skip
-  # ESC inside one of the last two.
+  # ESC inside one of the last three.
   End
 end
 
@@ -64,6 +67,8 @@ end
 
 pub class Term
   getter scrollback : Scrollback
+  # What the cells' numbers past the last code point stand for.
+  getter clusters : Clusters
   property title : String = ""
   getter cursor_shape : CursorShape = CursorShape::Block
   property cursor_visible : Bool = true
@@ -76,14 +81,18 @@ pub class Term
   getter app_cursor : Bool = false
   # Pasted text goes between ESC [200~ and ESC [201~.
   getter bracketed_paste : Bool = false
+  # The program wants keys whole (see `key_record`).
+  getter key_records : Bool = false
   # Lines the view is scrolled back from the newest.
   getter view : Int32 = 0
   getter selection : Tuple(Place, Place)? = nil
+  # The program wants to know when the window gets the keyboard and when it loses it.
+  getter focus_events : Bool = false
 
-  def initialize(cols : Int32, rows : Int32, scrollback : Int32 = 10_000)
+  def initialize(cols : Int32, rows : Int32, scrollback : Int32 = 10_000, @clusters : Clusters = Clusters.new)
     cols = cols.clamp(MIN_COLS, MAX_COLS)
     rows = rows.clamp(1, MAX_ROWS)
-    @scrollback = Scrollback.new(scrollback)
+    @scrollback = Scrollback.new(scrollback, @clusters)
     @main = Screen.new(cols, rows)
     @alt = Screen.new(cols, rows)
     @s = @main
@@ -200,7 +209,7 @@ pub class Term
         end
         while x0 < x1
           c = cells[x0]
-          io << (c.cp == 0 ? ' ' : c.cp.to_i.chr) if c.attr & TAIL == 0
+          io << (c.cp == 0 ? " " : @clusters.text(c.cp)) if c.attr & TAIL == 0
           x0 += 1
         end
         io << '\n' unless goes_on || n == to
@@ -334,8 +343,8 @@ pub class Term
     when State::Ground
       return utf8(b) if b >= 0x80 || @need > 0
       b < 0x20 || b == 0x7F ? control(b) : ascii(Bytes.new(1, b))
-    when State::Osc
-      if b == 0x07
+    when State::Osc, State::Dcs
+      if b == 0x07 && @state.osc?
         osc
         @state = State::Ground
       elsif b == 0x1B
@@ -355,6 +364,7 @@ pub class Term
       end
     when State::End
       osc if b == 0x5C && @string_state.osc?
+      dcs if b == 0x5C && @string_state.dcs?
       @state = State::Ground
       # Not ESC \: the string was cut off by a new sequence.
       unless b == 0x5C
@@ -470,9 +480,9 @@ pub class Term
     end
   end
 
-  # A combining mark joins the character before it when Unicode has the two as one.
-  # shortcut: the others, and emoji joiners, are dropped; cells hold one code point.
-  # Give cells a side table of clusters when a script that needs them is asked for.
+  # A combining mark joins the character before it: as the one character Unicode has for
+  # the two, or else as a cluster. Neither takes a cell of its own, nor does an emoji's
+  # joiner, and the emoji after that keeps its cells.
   def combine(mark : Int32) : Nil
     x = @s.wrap_next ? @s.x : @s.x - 1
     return if x < 0
@@ -480,9 +490,13 @@ pub class Term
     x -= 1 if x > 0 && line[x].attr & TAIL != 0
     c = line[x]
     return if c.cp <= 32
-    one = Unicode.normalize("#{c.cp.to_i.chr}#{mark.chr}")
-    return unless one.size == 1
-    one.each_char { |ch| line[x] = Cell.new(ch.ord.to_u32, c.attr, c.fg, c.bg) }
+    cp = c.cp
+    unless cluster?(cp)
+      one = Unicode.normalize("#{cp.to_i.chr}#{mark.chr}")
+      one.each_char { |ch| cp = ch.ord.to_u32 } if one.size == 1
+    end
+    cp = @clusters.join(cp, mark) if cp == c.cp
+    line[x] = Cell.new(cp, c.attr, c.fg, c.bg)
     @s.touch(@s.y)
   end
 
@@ -583,7 +597,10 @@ pub class Term
     when ']'.ord
       @state = State::Osc
       @text.clear
-    when 'P'.ord, 'X'.ord, '^'.ord, '_'.ord
+    when 'P'.ord
+      @state = State::Dcs
+      @text.clear
+    when 'X'.ord, '^'.ord, '_'.ord
       @state = State::Skip
     when '('.ord, ')'.ord, '*'.ord, '+'.ord, '#'.ord, '%'.ord, ' '.ord
       @state = State::Designate
@@ -630,7 +647,8 @@ pub class Term
 
   def soft_reset : Nil
     @attr = @fg = @bg = 0_u32
-    @graphics = @insert = @origin = @app_cursor = @bracketed_paste = @sgr_mouse = false
+    @graphics = @insert = @origin = @app_cursor = @bracketed_paste = false
+    @sgr_mouse = @focus_events = @key_records = false
     @tracking = 0
     @autowrap = @cursor_visible = true
     @cursor_shape = CursorShape::Block
@@ -648,9 +666,10 @@ pub class Term
     touch_all
   end
 
-  # Only the title: 0 and 2. Others (links, colours, the clipboard) are ignored.
+  # The title, 0 and 2, and questions about colours. Others (links, setting colours, the
+  # clipboard) are ignored.
   def osc : Nil
-    return if @text.size < 2 || @text[1] != 0x3B || (@text[0] != 0x30 && @text[0] != 0x32)
+    return tell_colour if @text.size < 2 || @text[1] != 0x3B || (@text[0] != 0x30 && @text[0] != 0x32)
     raw = String.build do |io|
       i = 2
       while i < @text.size
@@ -660,6 +679,54 @@ pub class Term
     end
     # each_char reads invalid UTF-8 as U+FFFD, so the title is valid whatever came.
     @title = String.build { |io| raw.each_char { |c| io << c } }
+  end
+
+  # 10 ; ? asks for the text's colour, 11 for the background's, 12 for the cursor's and
+  # 4 ; n ; ? for one of the palette.
+  def tell_colour : Nil
+    asked = String.build { |io| @text.each { |b| io << b.to_i.chr } }
+    words = asked.split(";")
+    return unless words.size > 1 && words[words.size - 1] == "?"
+    n = words.size == 3 ? words[1].to_i? || -1 : -1
+    c = case words[0]
+        when "4"  then n < 0 ? nil : COLOURS[n]?
+        when "10" then FOREGROUND
+        when "11" then BACKGROUND
+        when "12" then CURSOR
+        end
+    return unless c
+    rgb = {16, 8, 0}.map { |k| (0x100 | (c >> k & 0xFF)).to_s(16)[1, 2] * 2 }
+    @reply += "\e]#{asked[0, asked.size - 1]}rgb:#{rgb[0]}/#{rgb[1]}/#{rgb[2]}\e\\"
+  end
+
+  # DECRQSS: how characters are written, the region that scrolls and the cursor's shape,
+  # each as the sequence that sets it.
+  def dcs : Nil
+    return unless @text.size >= 2 && @text[0] == '$'.ord && @text[1] == 'q'.ord
+    asked = String.build { |io| (2...@text.size).each { |i| io << @text[i].to_i.chr } }
+    set = case asked
+          when "m"  then look
+          when "r"  then "#{@s.top + 1};#{@s.bottom + 1}"
+          when " q" then @cursor_shape.underline? ? "4" : @cursor_shape.bar? ? "6" : "2"
+          end
+    @reply += set ? "\eP1$r#{set}#{asked}\e\\" : "\eP0$r\e\\"
+  end
+
+  def look : String
+    String.build do |io|
+      io << "0"
+      {BOLD => 1, DIM => 2, ITALIC => 3, UNDERLINE => 4, INVERSE => 7, HIDDEN => 8, STRIKE => 9}.each do |bit, n|
+        io << ";" << n if @attr & bit != 0
+      end
+      {@fg, @bg}.each_with_index do |c, i|
+        n = (c & 0xFF).to_i
+        if c & RGB != 0
+          io << ";" << 38 + i * 10 << ":2::" << (c >> 16 & 0xFF) << ":" << (c >> 8 & 0xFF) << ":" << n
+        elsif c != 0
+          n < 8 ? (io << ";" << 30 + i * 10 + n) : n < 16 ? (io << ";" << 82 + i * 10 + n) : (io << ";" << 38 + i * 10 << ":5:" << n)
+        end
+      end
+    end
   end
 
   # ---- CSI ----
@@ -697,16 +764,24 @@ pub class Term
     if @between != 0
       shape(arg(0)) if @between == 0x20 && b == 'q'.ord && @mark == 0
       soft_reset if @between == 0x21 && b == 'p'.ord
+      tell_mode(arg(0)) if @between == '$'.ord && b == 'p'.ord
       return
     end
     if @mark != 0
-      return unless @mark == '?'.ord || (@mark == '>'.ord && b == 'c'.ord)
+      if @mark == '>'.ord
+        return if arg(0) != 0
+        @reply += "\e[>0;0;0c" if b == 'c'.ord
+        @reply += "\eP>|iytty\e\\" if b == 'q'.ord
+        return
+      end
+      return unless @mark == '?'.ord
       case b
       when 'h'.ord then @count.times { |i| mode(@params[i], true) }
       when 'l'.ord then @count.times { |i| mode(@params[i], false) }
       when 'J'.ord then erase_display(arg(0))
       when 'K'.ord then erase_line(arg(0))
-      when 'c'.ord then @reply += "\e[>0;0;0c" if @mark == '>'.ord && arg(0) == 0
+      # Whether the colours are dark (1) or light (2): they are always dark.
+      when 'n'.ord then @reply += "\e[?997;1n" if arg(0) == 996
       end
       return
     end
@@ -818,6 +893,7 @@ pub class Term
     # shortcut: only with SGR coordinates (1006), which vim and Claude Code ask for too.
     # Add the older forms when a program that does not is met.
     when 1000, 1002, 1003 then @tracking = on ? n : 0
+    when 1004 then @focus_events = on
     when 1006 then @sgr_mouse = on
     when 1048 then on ? save : restore
     when 1049
@@ -825,7 +901,29 @@ pub class Term
       alternate(on)
       restore unless on
     when 2004 then @bracketed_paste = on
+    when 9001 then @key_records = on
     end
+  end
+
+  # DECRQM: 1 for a mode that is on, 2 for one that is off, 0 for one iytty has not.
+  def tell_mode(n : Int32) : Nil
+    own = @mark == '?'.ord
+    return unless own || @mark == 0
+    on = case own ? n : -n
+         when -4             then @insert
+         when -20            then @newline
+         when 1              then @app_cursor
+         when 6              then @origin
+         when 7              then @autowrap
+         when 25             then @cursor_visible
+         when 47, 1047, 1049 then alternate?
+         when 1000, 1002, 1003 then @tracking == n
+         when 1004           then @focus_events
+         when 1006           then @sgr_mouse
+         when 2004           then @bracketed_paste
+         when 9001           then @key_records
+         end
+    @reply += "\e[#{own ? "?" : ""}#{n};#{on.nil? ? 0 : on ? 1 : 2}$y"
   end
 
   def alternate(on : Bool) : Nil

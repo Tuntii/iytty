@@ -81,6 +81,10 @@ pub struct Record
     (@d & 0xFFFF).to_i
   end
 
+  pub def repeat : Int32
+    (@c & 0xFFFF).to_i
+  end
+
   pub def unit : UInt16
     (@d >> 16).to_u16
   end

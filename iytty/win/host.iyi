@@ -7,7 +7,7 @@ module iytty/win/host
 import std/math::{Math}
 import std/slice::{Slice, Bytes}
 import std/time::{Time}
-import github.com/tuntii/kilim/kilim/win32::{com, null}
+import github.com/tuntii/kilim/kilim/win32::{com, from_wide, null}
 import iytty/console::{Console, Reply, INPUT}
 import iytty/win/driver::*
 
@@ -29,6 +29,7 @@ lib ::LibHost
   end
 
   fun CreateThread(attributes : Void*, stack : UInt64, start : Void*, argument : Void*, flags : Int32, id : Int32*) : Void*
+  fun GetCommandLineW : UInt16*
   fun GetCurrentProcessId : Int32
   fun LoadLibraryA(name : UInt8*) : Void*
   fun OpenProcess(access : UInt32, inherit : Int32, pid : UInt32) : Void*
@@ -46,6 +47,11 @@ CTRL_CLOSE = 2
 FLAGS = [1_u32, 2_u32, 4_u32]
 # How long programs have to end when the window closes, in ms: as long as Windows gives.
 CLOSE_MS = 5000
+
+# The line iytty itself was started with.
+pub def command_line : String
+  from_wide(LibHost.GetCommandLineW)
+end
 
 pub class Host
   getter console : Console
@@ -104,11 +110,20 @@ pub class Host
   # Input has come: the reads that waited for it, Ctrl+C, and the programs that wait on
   # the input's handle.
   pub def settle : Nil
-    @console.serve { |id, r, body| @driver.finish(id, r.status, r.count, joined(body, r.data)) }
+    @console.serve do |id, r, body|
+      ready
+      @driver.finish(id, r.status, r.count, joined(body, r.data))
+    end
     until @console.events.empty?
       event, family = @console.events.shift
       @console.clients.each { |c| signal(c.pid, event) if family == 0 || c.family == family }
     end
+    ready
+  end
+
+  # Before every answer that may have taken the last of the input: Cygwin's programs read for
+  # as long as the handle is signalled, and one read too many waits with the keys in hand.
+  def ready : Nil
     @driver.input_ready(@console.input.records.size > 0)
   end
 
@@ -184,6 +199,7 @@ pub class Host
     when RAW_READ
       id = d.id
       r = d.object == INPUT ? @console.read_file(id, d.process, d.output_size) : Reply.new(BAD_HANDLE)
+      ready
       r ? d.reply(r.status, r.count, r.data) : d.keep
     when CONNECT    then connect
     when DISCONNECT
@@ -198,6 +214,7 @@ pub class Host
       d.reply(0)
     when RAW_FLUSH
       @console.input.records.clear if d.object == INPUT
+      ready
       d.reply(0)
     else
       d.reply(BAD_ANSWER)
@@ -273,6 +290,7 @@ pub class Host
     data = sent(8 + size, left.to_i)
     return d.reply(BAD_ANSWER) unless data
     r = @console.call(d.id, d.process, d.object, number, body, data, Math.min(room, MOST.to_i64).to_i)
+    ready
     r ? d.reply(r.status, r.count, joined(body, r.data)) : d.keep
   end
 

@@ -10,6 +10,7 @@ import std/slice::{Slice, Bytes}
 import iytty/cell::*
 import iytty/codepage::{first_page, page?, units, bytes, utf8, push, UTF8}
 import iytty/input::*
+import iytty/keys::{key_record}
 import iytty/line::{Line}
 import iytty/screen::{Screen}
 import iytty/term::{Term}
@@ -150,7 +151,7 @@ pub class Console
     case kind
     when 1 then return INPUT
     when 3
-      b = Buffer.new(@buffers.max_by { |x| x.id }.id + 1, Term.new(term.cols, term.rows, 0))
+      b = Buffer.new(@buffers.max_by { |x| x.id }.id + 1, Term.new(term.cols, term.rows, 0, term.clusters))
       @buffers << b
     when 2, 4
       # GENERIC_READ alone is the input.
@@ -187,7 +188,12 @@ pub class Console
         return interrupt(CTRL_BREAK)
       end
     end
-    @input.push(r, term.app_cursor)
+    # What has no key number is text: from an input method, or a program that types.
+    if @input.on?(VT_INPUT) && term.key_records && r.vk != 0
+      @input.write(key_record(r.vk, r.scan, r.unit.to_i, r.down?, r.held, r.repeat))
+    else
+      @input.push(r, term.app_cursor)
+    end
   end
 
   # The reads of text that wait end with nothing, and the programs are to be told.
@@ -210,8 +216,13 @@ pub class Console
     @input.on?(VT_INPUT) && term.mouse?
   end
 
+  # As a sequence to a program that reads those and asked for it, or else as a record.
   pub def focus(on : Bool) : Nil
-    @input.push(Record.new(16_u32, on ? 1_u32 : 0_u32), false)
+    if @input.on?(VT_INPUT)
+      @input.write(on ? "\e[I" : "\e[O") if term.focus_events
+    else
+      @input.push(Record.new(16_u32, on ? 1_u32 : 0_u32), false)
+    end
   end
 
   pub def resize(cols : Int32, rows : Int32) : Nil
@@ -561,7 +572,7 @@ pub class Console
     list = [] of UInt16
     while at < all
       c = s.row(at // s.cols)[at % s.cols]
-      list << (kind == 3 ? word(c) : unit(c)) if kind == 3 || c.attr & TAIL == 0
+      list << (kind == 3 ? word(c) : unit(t, c)) if kind == 3 || c.attr & TAIL == 0
       at += 1
     end
     got = Slice(UInt16).new(list.size) { |i| list[i] }
@@ -571,8 +582,10 @@ pub class Console
     Reply.new(OK, into.size.to_u64, into)
   end
 
-  def unit(c : Cell) : UInt16
-    c.cp < 32 ? 32_u16 : c.cp > 0xFFFF ? 0xFFFD_u16 : c.cp.to_u16
+  # A program gets one unit a cell, so a letter comes without its marks.
+  def unit(t : Term, c : Cell) : UInt16
+    cp = t.clusters.letter(c.cp)
+    cp < 32 ? 32_u16 : cp > 0xFFFF ? 0xFFFD_u16 : cp.to_u16
   end
 
   # The part of a rectangle that is on the screen: left, top, right and bottom.
@@ -634,7 +647,7 @@ pub class Console
         # Both halves of a two-cell character hold it.
         tail = line[x].attr & TAIL != 0 && x > 0
         c = tail ? line[x - 1] : line[x]
-        u = unit(c)
+        u = unit(t, c)
         if m[8] == 0
           a = bytes(Slice(UInt16).new(1, u), @output_page)
           u = a.size == 1 ? a[0].to_u16 : 0x3F_u16

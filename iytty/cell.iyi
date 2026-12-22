@@ -21,7 +21,7 @@ pub PALETTE = 0x01000000_u32
 pub RGB     = 0x02000000_u32
 
 pub struct Cell
-  # 0 for a cell nothing was written to.
+  # 0 for a cell nothing was written to; past the last code point, one of Clusters.
   getter cp : UInt32
   getter attr : UInt32
   getter fg : UInt32

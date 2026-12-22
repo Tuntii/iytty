@@ -46,3 +46,10 @@ pub def key_sequence(key : Key, shift : Bool, alt : Bool, ctrl : Bool, app : Boo
   n = NUMBERS[k - Key::Insert.value]
   mods == 1 ? "\e[#{n}~" : "\e[#{n};#{mods}~"
 end
+
+# A key as a Windows console at the other end of a line asks for it, with mode 9001: all that
+# a program there can know of one. key and scan are its codes, unit the UTF-16 unit it types,
+# or 0, state what is held, as in Windows' own KEY_EVENT_RECORD.
+pub def key_record(key : Int32, scan : Int32, unit : Int32, down : Bool, state : UInt32, times : Int32 = 1) : String
+  "\e[#{key};#{scan};#{unit};#{down ? 1 : 0};#{state};#{times}_"
+end

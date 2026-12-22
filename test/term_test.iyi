@@ -99,6 +99,21 @@ expect_eq text(t), "one|two!", "the main screen and its cursor come back"
 expect_eq term(5, 5, "\e[2;3H\e[6n\e[5n").take_reply, "\e[2;3R\e[0n", "DSR"
 expect term(5, 5, "\e[c").take_reply.starts_with?("\e[?62"), "DA"
 expect_eq term(5, 5, "\e[=c\e[?1;2c").take_reply, "", "other marks get no answer"
+expect_eq term(5, 5, "\e[>q\e[>0q\e[>1q").take_reply, "\eP>|iytty\e\\" * 2, "the terminal's name"
+expect_eq term(5, 5, "\e[?996n\e[?995n").take_reply, "\e[?997;1n", "dark colours"
+expect_eq term(5, 5, "\e]11;?\a\e]10;?\e\\").take_reply, "\e]11;rgb:0c0c/0c0c/0c0c\e\\\e]10;rgb:cccc/cccc/cccc\e\\", "the colours"
+expect_eq term(5, 5, "\e]4;1;?\a\e]12;?\a").take_reply, "\e]4;1;rgb:c5c5/0f0f/1f1f\e\\\e]12;rgb:ffff/ffff/ffff\e\\", "one of the palette, the cursor's"
+expect_eq term(5, 5, "\e]4;256;?\a\e]4;x;?\a\e]4;-1;?\a\e]4;?\a\e]11;#fff\a\e]13;?\a\e]?\a\e]\a").take_reply, "", "no such colour"
+expect_eq term(5, 5, "\e[?25$p\e[?25l\e[?25$p\e[?2026$p").take_reply, "\e[?25;1$y\e[?25;2$y\e[?2026;0$y", "a mode on, off and unknown"
+expect_eq term(5, 5, "\e[4h\e[4$p\e[20$p\e[1$p").take_reply, "\e[4;1$y\e[20;2$y\e[1;0$y", "ANSI's modes"
+{1, 6, 7, 25, 1047, 1000, 1002, 1003, 1004, 1006, 2004, 9001}.each do |n|
+  expect_eq term(5, 5, "\e[?#{n}h\e[?#{n}$p\e[?#{n}l\e[?#{n}$p").take_reply, "\e[?#{n};1$y\e[?#{n};2$y", "mode #{n}"
+end
+expect_eq term(5, 5, "\eP$qm\e\\").take_reply, "\eP1$r0m\e\\", "a plain look"
+looks = "\eP1$r0;1;3;4;7;31;102m\e\\\eP1$r0;38:2::1:2:3;48:5:200m\e\\"
+expect_eq term(5, 5, "\e[1;3;4;7;31;102m\eP$qm\e\\\e[0;38;2;1;2;3;48;5;200m\eP$qm\e\\").take_reply, looks, "looks"
+expect_eq term(5, 5, "\e[2;4r\eP$qr\e\\\e[5 q\eP$q q\e\\\eP$qz\e\\").take_reply, "\eP1$r2;4r\e\\\eP1$r6 q\e\\\eP0$r\e\\", "region, cursor, unknown"
+expect_eq text(term(9, 1, "a\ePq#0\a#1\e\\b\eP$qm\u{18}c")), "abc", "other strings show nothing"
 
 # Modes the window asks for.
 t = term(5, 1, "\e[?1h\e[?2004h\e[?25l\e[5 q")
@@ -107,6 +122,15 @@ expect_eq t.paste("a\r\nb\nc\e[201~d\u{9b}"), "\e[200~a\rb\rc[201~d\e[201~", "pa
 feed(t, "\ec")
 expect_eq({t.app_cursor, t.bracketed_paste, t.cursor_visible, t.cursor_shape}, {false, false, true, CursorShape::Block}, "reset")
 expect_eq t.paste("a\tb"), "a\tb", "paste as it is"
+
+t = term(5, 1)
+expect !t.focus_events, "focus is not told unasked"
+feed(t, "\e[?1004h")
+expect t.focus_events, "asked for"
+feed(t, "\e[?1004l")
+expect !t.focus_events, "off again"
+feed(t, "\e[?1004h\e[!p")
+expect !t.focus_events, "a reset ends it"
 
 # The mouse: what is sent for a press, a drag, a move and the wheel in each mode.
 def events(modes : String) : Array(String?)

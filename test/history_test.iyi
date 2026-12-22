@@ -4,6 +4,7 @@ module test/history_test
 
 import std/slice::{Slice}
 import iytty/cell::*
+import iytty/clusters::{Clusters}
 import iytty/scrollback::{Scrollback}
 import iytty/term::{Term, Place}
 import test/helper::*
@@ -13,7 +14,7 @@ def lines(n : Int32) : String
 end
 
 # Lines come back as they were.
-s = Scrollback.new(100)
+s = Scrollback.new(100, Clusters.new)
 row = Slice(Cell).new(8, Cell.new)
 row[0] = Cell.new(0x15F_u32, BOLD, PALETTE | 3, RGB | 0xFFEEDD)
 row[1] = Cell.new(0x6F22_u32, BOLD | WIDE, PALETTE | 3, RGB | 0xFFEEDD)
@@ -34,7 +35,7 @@ s.read(0_i64, narrow)
 expect_eq narrow[1].cp, 0_u32, "half a two-cell character is not shown"
 
 # Old lines go a chunk at a time, and the numbers go on.
-s = Scrollback.new(1000)
+s = Scrollback.new(1000, Clusters.new)
 plain = Slice(Cell).new(80) { |i| Cell.new((65 + i % 26).to_u32) }
 100_000.times { s.push(plain, false) }
 expect s.size >= 1000 && s.size < 2600, "kept #{s.size} lines"

@@ -2,7 +2,8 @@
 
 module test/keys_test
 
-import iytty/keys::{Key, key_sequence}
+import iytty/input::{SHIFT, LEFT_CTRL, ENHANCED}
+import iytty/keys::*
 import test/helper::*
 
 [
@@ -20,3 +21,15 @@ import test/helper::*
 ].each do |c|
   expect_eq key_sequence(c[0], c[1], c[2], c[3], c[4]), c[5], c[0].to_s
 end
+
+expect_eq key_record(13, 28, 13, true, SHIFT), "\e[13;28;13;1;16;1_", "Shift+Enter"
+expect_eq key_record(0x25, 0x4B, 0, false, LEFT_CTRL | ENHANCED, 3), "\e[37;75;0;0;264;3_", "Ctrl+Left let go"
+
+t = term(10, 2)
+expect !t.key_records, "records are not sent unasked"
+feed(t, "\e[?9001h")
+expect t.key_records, "asked for"
+feed(t, "\e[?9001l")
+expect !t.key_records, "taken back"
+feed(t, "\e[?9001h\e[!p")
+expect !t.key_records, "a reset ends it"
