@@ -2,6 +2,7 @@
 
 module test/keys_test
 
+import iytty/input::{SHIFT, LEFT_CTRL, ENHANCED}
 import iytty/keys::*
 import test/helper::*
 
@@ -26,7 +27,9 @@ expect_eq key_record(0x25, 0x4B, 0, false, LEFT_CTRL | ENHANCED, 3), "\e[37;75;0
 
 t = term(10, 2)
 expect !t.key_records, "records are not sent unasked"
-feed(t, "\e[?9001h\e[!p\ec")
-expect t.key_records, "a program's reset does not undo what the console asked"
+feed(t, "\e[?9001h")
+expect t.key_records, "asked for"
 feed(t, "\e[?9001l")
-expect !t.key_records, "the console can take it back"
+expect !t.key_records, "taken back"
+feed(t, "\e[?9001h\e[!p")
+expect !t.key_records, "a reset ends it"

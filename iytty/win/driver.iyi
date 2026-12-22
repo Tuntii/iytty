@@ -1,0 +1,353 @@
+# The console's end of Windows' console driver: programs' console calls come here as
+# messages, and each waits for its reply. What conhost.exe is to other terminals; the
+# messages are laid out as in Microsoft's own terminal (dep/Console in microsoft/terminal).
+
+@[Unsafe("talks to the console driver through ntdll and kernel32, in raw buffers whose sizes are checked here")]
+module iytty/win/driver
+
+import std/slice::{Slice, Bytes}
+import github.com/tuntii/kilim/kilim/win32::{null, wide}
+
+@[Link("ntdll")]
+@[Link("kernel32")]
+lib ::LibDriver
+  struct UnicodeString
+    size : UInt16
+    capacity : UInt16
+    pad : UInt32
+    text : UInt16*
+  end
+
+  struct ObjectAttributes
+    size : UInt32
+    pad : UInt32
+    root : Void*
+    name : UnicodeString*
+    flags : UInt32
+    pad2 : UInt32
+    security : Void*
+    quality : Void*
+  end
+
+  struct Overlapped
+    status : UInt64
+    bytes : UInt64
+    offset : UInt64
+    event : Void*
+  end
+
+  # STARTUPINFOEXW, the fields iytty does not set left as space.
+  struct StartupInfoEx
+    size : UInt32
+    pad : UInt32
+    unused : StaticArray(UInt64, 6)
+    fill : UInt32
+    flags : UInt32
+    unused2 : StaticArray(UInt64, 2)
+    stdin : Void*
+    stdout : Void*
+    stderr : Void*
+    attributes : Void*
+  end
+
+  struct ProcessInfo
+    process : Void*
+    thread : Void*
+    process_id : UInt32
+    thread_id : UInt32
+  end
+
+  # What a pseudo console handle points at; CreateProcessW takes the reference from it.
+  struct PseudoConsole
+    signal : Void*
+    reference : Void*
+    process : Void*
+  end
+
+  # CD_IO_COMPLETE: how a message went, and the bytes that go back into it.
+  struct Complete
+    id : UInt64
+    status : Int64
+    information : UInt64
+    data : Void*
+    size : UInt32
+    offset : UInt32
+  end
+
+  # CD_IO_OPERATION: a part of the program's own buffer.
+  struct Operation
+    id : UInt64
+    data : Void*
+    size : UInt32
+    offset : UInt32
+  end
+
+  fun NtOpenFile(handle : Void**, access : UInt32, attributes : ObjectAttributes*, io : UInt64*, share : UInt32, options : UInt32) : Int32
+  fun NtSetSystemInformation(what : Int32, info : UInt32*, size : UInt32) : Int32
+  # From here the types are those iyi's own library declares these functions with.
+  fun DeviceIoControl(handle : Void*, code : UInt32, input : Void*, input_size : UInt32, output : Void*, output_size : UInt32, returned : UInt32*, overlapped : Void*) : Int32
+  fun CreateEventW(attributes : Void*, manual : Int32, initial : Int32, name : UInt16*) : Void*
+  fun SetEvent(event : Void*) : Int32
+  fun ResetEvent(event : Void*) : Int32
+  fun CreateProcessW(application : UInt16*, command_line : UInt16*, process_attributes : Void*, thread_attributes : Void*, inherit : Int32, flags : Int32, environment : Void*, directory : UInt16*, startup : Void*, info : Void*) : Int32
+  fun InitializeProcThreadAttributeList(list : Void*, count : Int32, flags : Int32, size : UInt64*) : Int32
+  fun UpdateProcThreadAttribute(list : Void*, flags : Int32, attribute : UInt64, value : Void*, size : UInt64, previous : Void*, return_size : Void*) : Int32
+  fun DeleteProcThreadAttributeList(list : Void*) : Void
+  fun SetConsoleCtrlHandler(handler : Void*, add : Int32) : Int32
+  fun GetLastError : Int32
+  fun CloseHandle(handle : Void*) : Int32
+  fun WaitForSingleObject(handle : Void*, ms : Int32) : Int32
+  fun GetProcAddress(library : Void*, name : UInt8*) : Void*
+end
+
+READ_IO      = 0x500006_u32
+COMPLETE_IO  = 0x50000B_u32
+READ_INPUT   = 0x50000F_u32
+WRITE_OUTPUT = 0x500013_u32
+SET_SERVER   = 0x50001F_u32
+
+# What a message asks for.
+pub CONNECT       = 1_u32
+pub DISCONNECT    = 2_u32
+pub CREATE_OBJECT = 3_u32
+pub CLOSE_OBJECT  = 4_u32
+pub RAW_WRITE     = 5_u32
+pub RAW_READ      = 6_u32
+pub CALL          = 7_u32
+pub RAW_FLUSH     = 8_u32
+
+ERROR_IO_PENDING = 997
+STATUS_PENDING   = 0x103_u64
+# The descriptor before a message, and room for it with a small write's text.
+pub HEAD = 40
+BUFFER = 16_384
+
+pub struct ConsoleError
+  getter message : String
+
+  def initialize(@message : String)
+  end
+end
+
+impl Error for ConsoleError
+  def message : String
+    @message
+  end
+end
+
+pub class Driver
+  # Signalled when a message has arrived.
+  getter event : Void*
+  # No program holds the console any more.
+  getter ended : Bool = false
+
+  pub def self.open : Driver | ConsoleError
+    server = null
+    status = open_file(pointerof(server), "\\Device\\ConDrv\\Server", 0x10000000_u32, null, 0_u32)
+    if status < 0
+      # Nothing has used a console since Windows started: SystemConsoleInformation loads the driver.
+      load = 1_u32
+      LibDriver.NtSetSystemInformation(132, pointerof(load), 4_u32)
+      status = open_file(pointerof(server), "\\Device\\ConDrv\\Server", 0x10000000_u32, null, 0_u32)
+      return ConsoleError.new("the console driver: status 0x#{status.unsafe_to_u32.to_s(16)}") if status < 0
+    end
+    reference = null
+    # GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, FILE_SYNCHRONOUS_IO_NONALERT
+    status = open_file(pointerof(reference), "\\Reference", 0xC0100000_u32, server, 0x20_u32)
+    return ConsoleError.new("the console's reference: status 0x#{status.unsafe_to_u32.to_s(16)}") if status < 0
+    Driver.new(server, reference)
+  end
+
+  def self.open_file(handle : Void**, name : String, access : UInt32, root : Void*, options : UInt32) : Int32
+    text = wide(name)
+    s = LibDriver::UnicodeString.new
+    s.size = ((text.size - 1) * 2).to_u16
+    s.capacity = (text.size * 2).to_u16
+    s.text = text.to_unsafe
+    a = LibDriver::ObjectAttributes.new
+    a.size = sizeof(LibDriver::ObjectAttributes).to_u32
+    a.root = root
+    a.name = pointerof(s)
+    a.flags = 0x40_u32
+    io = StaticArray(UInt64, 2).new(0_u64)
+    LibDriver.NtOpenFile(handle, access, pointerof(a), io.to_unsafe, 7_u32, options)
+  end
+
+  def initialize(@server : Void*, @reference : Void*)
+    @event = LibDriver.CreateEventW(null, 1, 0, Pointer(UInt16).new(0_u64))
+    # Programs that wait for the console's input wait for this.
+    @input = LibDriver.CreateEventW(null, 1, 0, Pointer(UInt16).new(0_u64))
+    @reading = Pointer(LibDriver::Overlapped).malloc(1_u64)
+    @buffer = Pointer(UInt8).malloc(BUFFER.to_u64)
+    info = @input
+    control(SET_SERVER, pointerof(info).as(Void*), 8_u32)
+    read(null)
+  end
+
+  # Runs a program on this console. Its process, or what went wrong.
+  pub def spawn(command : String) : Void* | ConsoleError
+    size = 0_u64
+    LibDriver.InitializeProcThreadAttributeList(null, 1, 0, pointerof(size))
+    list = Pointer(UInt8).malloc(size).as(Void*)
+    return failed("InitializeProcThreadAttributeList") if LibDriver.InitializeProcThreadAttributeList(list, 1, 0, pointerof(size)) == 0
+    console = LibDriver::PseudoConsole.new
+    console.reference = @reference
+    # PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE; the value is the console itself.
+    return failed("UpdateProcThreadAttribute") if LibDriver.UpdateProcThreadAttribute(list, 0, 0x20016_u64, pointerof(console).as(Void*), 8_u64, null, null) == 0
+    startup = LibDriver::StartupInfoEx.new
+    startup.size = sizeof(LibDriver::StartupInfoEx).to_u32
+    # STARTF_USESTDHANDLES with no handles: the program must not get iytty's own.
+    startup.flags = 0x100_u32
+    startup.attributes = list
+    info = LibDriver::ProcessInfo.new
+    line = wide(command)
+    # Whoever started iytty may have set it to ignore Ctrl+C, which the program would inherit.
+    LibDriver.SetConsoleCtrlHandler(null, 0)
+    # EXTENDED_STARTUPINFO_PRESENT
+    ok = LibDriver.CreateProcessW(Pointer(UInt16).new(0_u64), line.to_unsafe, null, null, 0, 0x80000, null,
+      Pointer(UInt16).new(0_u64), pointerof(startup).as(Void*), pointerof(info).as(Void*))
+    err = ok == 0 ? failed("cannot run #{command}") : nil
+    LibDriver.DeleteProcThreadAttributeList(list)
+    return err if err
+    LibDriver.CloseHandle(info.thread)
+    # The programs hold it from here: the driver tells when the last is gone.
+    LibDriver.CloseHandle(@reference)
+    info.process
+  end
+
+  def failed(what : String) : ConsoleError
+    ConsoleError.new("#{what}: error #{LibDriver.GetLastError}")
+  end
+
+  # ---- The message that has arrived ----
+
+  # Whether one has. It stays until `reply` or `keep`.
+  pub def message? : Bool
+    return false if @ended || @reading.value.status == STATUS_PENDING
+    return true if @reading.value.status == 0
+    @ended = true
+    false
+  end
+
+  pub def id : UInt64
+    u64(0)
+  end
+
+  pub def process : UInt64
+    u64(8)
+  end
+
+  pub def object : UInt64
+    u64(16)
+  end
+
+  pub def function : UInt32
+    head32(24)
+  end
+
+  pub def input_size : Int32
+    head32(28).to_i
+  end
+
+  pub def output_size : Int32
+    head32(32).to_i
+  end
+
+  def u64(at : Int32) : UInt64
+    (@buffer + at).as(UInt64*).value
+  end
+
+  def head32(at : Int32) : UInt32
+    (@buffer + at).as(UInt32*).value
+  end
+
+  # The bytes that came with the message itself.
+  pub def body : Bytes
+    Slice(UInt8).new(@buffer + HEAD, BUFFER - HEAD)
+  end
+
+  pub def arrived : Int32
+    @reading.value.bytes.to_i
+  end
+
+  # Part of what the program sent, from its start.
+  pub def fetch(id : UInt64, into : Bytes, offset : Int32) : Bool
+    transfer(READ_INPUT, id, into, offset)
+  end
+
+  # Fills part of the buffer the program waits for.
+  pub def store(id : UInt64, from : Bytes, offset : Int32) : Bool
+    transfer(WRITE_OUTPUT, id, from, offset)
+  end
+
+  def transfer(code : UInt32, id : UInt64, data : Bytes, offset : Int32) : Bool
+    return true if data.size == 0
+    o = LibDriver::Operation.new
+    o.id = id
+    o.data = data.to_unsafe.as(Void*)
+    o.size = data.size.to_u32
+    o.offset = offset.to_u32
+    control(code, pointerof(o).as(Void*), sizeof(LibDriver::Operation).to_u32)
+  end
+
+  # Answers the message and waits for the next. The first `size` bytes of `data` go back
+  # to the start of the program's buffer.
+  pub def reply(status : Int32, information : UInt64 = 0_u64, data : Bytes? = nil) : Nil
+    c = done(id, status, information, data)
+    read(pointerof(c).as(Void*))
+  end
+
+  # Waits for the next message; this one is answered later, with `finish`.
+  pub def keep : Nil
+    read(null)
+  end
+
+  pub def finish(id : UInt64, status : Int32, information : UInt64 = 0_u64, data : Bytes? = nil) : Nil
+    c = done(id, status, information, data)
+    control(COMPLETE_IO, pointerof(c).as(Void*), sizeof(LibDriver::Complete).to_u32)
+  end
+
+  def done(id : UInt64, status : Int32, information : UInt64, data : Bytes?) : LibDriver::Complete
+    c = LibDriver::Complete.new
+    c.id = id
+    c.status = status.to_i64
+    c.information = information
+    if data
+      c.data = data.to_unsafe.as(Void*)
+      c.size = data.size.to_u32
+    end
+    c
+  end
+
+  def read(complete : Void*) : Nil
+    o = LibDriver::Overlapped.new
+    o.event = @event
+    @reading.value = o
+    size = complete.address == 0 ? 0_u32 : sizeof(LibDriver::Complete).to_u32
+    ok = LibDriver.DeviceIoControl(@server, READ_IO, complete, size, @buffer.as(Void*), BUFFER.to_u32, Pointer(UInt32).new(0_u64), @reading.as(Void*))
+    @ended = true if ok == 0 && LibDriver.GetLastError != ERROR_IO_PENDING
+  end
+
+  def control(code : UInt32, input : Void*, size : UInt32) : Bool
+    returned = 0_u32
+    LibDriver.DeviceIoControl(@server, code, input, size, null, 0_u32, pointerof(returned), null) != 0
+  end
+
+  # Whether a program that waits for input has something to read.
+  pub def input_ready(on : Bool) : Nil
+    return if on == @ready
+    @ready = on
+    on ? LibDriver.SetEvent(@input) : LibDriver.ResetEvent(@input)
+  end
+
+  pub def close : Nil
+    LibDriver.CloseHandle(@server)
+  end
+
+  @server : Void*
+  @reference : Void*
+  @input : Void*
+  @ready : Bool = false
+  @reading : LibDriver::Overlapped*
+  @buffer : UInt8*
+end

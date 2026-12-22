@@ -1,0 +1,126 @@
+# Text in Windows' code pages, for programs that do not use Unicode. Elsewhere, for the
+# tests, only UTF-8.
+
+@[Unsafe("hands kernel32's converters raw buffers with their sizes")]
+module iytty/codepage
+
+import std/slice::{Slice, Bytes}
+
+pub UTF8 = 65001
+
+{% if flag?(:win32) %}
+@[Link("kernel32")]
+lib ::LibCodePage
+  # The types are those iyi's own library declares these functions with.
+  fun MultiByteToWideChar(page : Int32, flags : Int32, text : UInt8*, size : Int32, into : UInt16*, room : Int32) : Int32
+  fun WideCharToMultiByte(page : Int32, flags : Int32, text : UInt16*, size : Int32, into : UInt8*, room : Int32, other : UInt8*, used : Int32*) : Int32
+  fun GetOEMCP : UInt32
+  fun IsValidCodePage(page : UInt32) : Int32
+end
+{% end %}
+
+# The code page consoles start with.
+pub def first_page : Int32
+  {% if flag?(:win32) %}
+    LibCodePage.GetOEMCP.to_i
+  {% else %}
+    UTF8
+  {% end %}
+end
+
+pub def page?(page : Int32) : Bool
+  {% if flag?(:win32) %}
+    page > 0 && LibCodePage.IsValidCodePage(page.to_u32) != 0
+  {% else %}
+    page == UTF8
+  {% end %}
+end
+
+# To UTF-16.
+pub def units(text : Bytes, page : Int32) : Slice(UInt16)
+  return Slice(UInt16).new(0, 0_u16) if text.size == 0
+  {% if flag?(:win32) %}
+    n = LibCodePage.MultiByteToWideChar(page, 0, text.to_unsafe, text.size, Pointer(UInt16).new(0_u64), 0)
+    into = Slice(UInt16).new(n, 0_u16)
+    LibCodePage.MultiByteToWideChar(page, 0, text.to_unsafe, text.size, into.to_unsafe, n)
+    into
+  {% else %}
+    all = [] of UInt16
+    String.new(text).each_char { |c| push(all, c.ord) }
+    Slice(UInt16).new(all.size) { |i| all[i] }
+  {% end %}
+end
+
+# From UTF-16.
+pub def bytes(text : Slice(UInt16), page : Int32) : Bytes
+  return Slice(UInt8).new(0, 0_u8) if text.size == 0
+  {% if flag?(:win32) %}
+    none = Pointer(UInt8).new(0_u64)
+    n = LibCodePage.WideCharToMultiByte(page, 0, text.to_unsafe, text.size, none, 0, none, Pointer(Int32).new(0_u64))
+    into = Slice(UInt8).new(n, 0_u8)
+    LibCodePage.WideCharToMultiByte(page, 0, text.to_unsafe, text.size, into.to_unsafe, n, none, Pointer(Int32).new(0_u64))
+    into
+  {% else %}
+    into = Slice(UInt8).new(text.size * 3, 0_u8)
+    n, _ = utf8(text, into, 0_u16)
+    into[0, n]
+  {% end %}
+end
+
+pub def push(all : Array(UInt16), cp : Int32) : Nil
+  if cp > 0xFFFF
+    all << (0xD800 + ((cp - 0x10000) >> 10)).to_u16
+    all << (0xDC00 + ((cp - 0x10000) & 0x3FF)).to_u16
+  else
+    all << cp.to_u16
+  end
+end
+
+# UTF-16 as UTF-8 into a buffer of at least three bytes a unit, and one more unit.
+# `high` is the first half of a character whose second half begins the text. Returns the
+# bytes written and the half left over at the end, or 0.
+pub def utf8(text : Slice(UInt16), into : Bytes, high : UInt16) : Tuple(Int32, UInt16)
+  from = text.to_unsafe
+  raise "utf8: #{into.size} bytes for #{text.size} units" if into.size < text.size * 3 + (high == 0 ? 0 : 3)
+  to = into.to_unsafe
+  n = 0
+  i = 0
+  while i < text.size
+    c = from[i].to_u32
+    i &+= 1
+    if high != 0
+      if c >= 0xDC00 && c < 0xE000
+        c = 0x10000_u32 + ((high.to_u32 - 0xD800) << 10) + (c - 0xDC00)
+        high = 0_u16
+        to[n] = (0xF0 | c >> 18).to_u8
+        to[n + 1] = (0x80 | (c >> 12 & 0x3F)).to_u8
+        to[n + 2] = (0x80 | (c >> 6 & 0x3F)).to_u8
+        to[n + 3] = (0x80 | (c & 0x3F)).to_u8
+        n &+= 4
+        next
+      end
+      n = three(to, n, 0xFFFD_u32)
+      high = 0_u16
+    end
+    if c < 0x80
+      to[n] = c.to_u8
+      n &+= 1
+    elsif c < 0x800
+      to[n] = (0xC0 | c >> 6).to_u8
+      to[n + 1] = (0x80 | (c & 0x3F)).to_u8
+      n &+= 2
+    elsif c >= 0xD800 && c < 0xDC00
+      high = c.to_u16
+    else
+      n = three(to, n, c >= 0xDC00 && c < 0xE000 ? 0xFFFD_u32 : c)
+    end
+  end
+  {n, high}
+end
+
+def three(to : UInt8*, n : Int32, c : UInt32) : Int32
+  to[n] = (0xE0 | c >> 12).to_u8
+  to[n + 1] = (0x80 | (c >> 6 & 0x3F)).to_u8
+  to[n + 2] = (0x80 | (c & 0x3F)).to_u8
+  n &+ 3
+end

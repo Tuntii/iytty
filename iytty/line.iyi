@@ -1,0 +1,265 @@
+# The line a program reads while the user still edits it: `cmd`'s prompt, Python's
+# input(). It draws itself where the cursor stood when the program asked.
+
+module iytty/line
+
+import std/math::{Math}
+import std/slice::{Slice, Bytes}
+import iytty/term::{Term}
+import iytty/width::{width}
+
+HISTORY = 50
+
+pub class Line
+  getter text : Array(Char)
+  getter at : Int32
+
+  # `initial`: what the program has already written there, for the user to go on with.
+  # history: the lines read before, the oldest first.
+  def initialize(@term : Term, @echo : Bool, @history : Array(String), initial : String)
+    @text = initial.chars
+    @at = @text.size
+    @old = @history.size
+    s = @term.screen
+    # The cursor stands after the initial text, so the line began that many cells back.
+    back = s.y * s.cols + s.x + (s.wrap_next ? 1 : 0)
+    @x = 0
+    @y = 0
+    r, c = spot(@text.size)
+    back -= r * s.cols + c
+    @x = back % s.cols
+    @y = back // s.cols
+    @end = cells
+  end
+
+  # ---- Editing ----
+
+  # A key that is no character, or a character it makes; true if the line is done.
+  pub def key(vk : Int32, c : Char, ctrl : Bool) : Bool
+    was = @at
+    if c.ord == 0 || vk == 0x1B
+      edit(vk, ctrl)
+    elsif c == '\r'
+      finish
+      return true
+    elsif c == '\b'
+      remove(@at - 1, @at)
+    elsif c.ord == 0x7F
+      remove(word(-1), @at)
+    else
+      if @replace && @at < @text.size
+        @text[@at] = c
+      else
+        @text[@at, 0] = [c]
+      end
+      @at += 1
+      draw(@at - 1)
+    end
+    show_cursor if @at != was
+    false
+  end
+
+  def edit(vk : Int32, ctrl : Bool) : Nil
+    case vk
+    when 0x1B then put("")
+    when 0x24
+      ctrl ? remove(0, @at) : (@at = 0)
+    when 0x23
+      ctrl ? remove(@at, @text.size) : (@at = @text.size)
+    when 0x25 then @at = ctrl ? word(-1) : Math.max(@at - 1, 0)
+    when 0x27 then @at = ctrl ? word(1) : Math.min(@at + 1, @text.size)
+    when 0x2D then @replace = !@replace
+    when 0x2E then remove(@at, Math.min(@at + 1, @text.size))
+    when 0x26, 0x74 then recall(@old - 1)
+    when 0x28 then recall(@old + 1)
+    when 0x21 then recall(0)
+    when 0x22 then recall(@history.size - 1)
+    when 0x72
+      # F3: the rest of the last line.
+      last = @history.empty? ? [] of Char : @history.last.chars
+      put(@text[0, @at].join + last[@at, last.size - @at].join) if last.size > @at
+    when 0x77
+      # F8: the last line that begins with what is before the cursor.
+      start = @text[0, @at].join
+      n = @history.size
+      n.times do |i|
+        o = (@old - 1 - i) % n
+        next unless @history[o].starts_with?(start)
+        keep = @at
+        recall(o)
+        @at = keep
+        break
+      end
+    end
+  end
+
+  def recall(n : Int32) : Nil
+    return if n < 0 || n >= @history.size
+    @old = n
+    put(@history[n])
+  end
+
+  def put(line : String) : Nil
+    @text = line.chars
+    @at = @text.size
+    draw(0)
+  end
+
+  def remove(from : Int32, to : Int32) : Nil
+    return if from < 0 || from >= to
+    @text[from, to - from] = [] of Char
+    @at = from
+    draw(from)
+  end
+
+  # Where the word before or after the cursor begins.
+  def word(step : Int32) : Int32
+    i = @at
+    if step < 0
+      while i > 0 && @text[i - 1] == ' '
+        i -= 1
+      end
+      while i > 0 && @text[i - 1] != ' '
+        i -= 1
+      end
+    else
+      while i < @text.size && @text[i] != ' '
+        i += 1
+      end
+      while i < @text.size && @text[i] == ' '
+        i += 1
+      end
+    end
+    i
+  end
+
+  # What comes after the cursor is dropped: the program takes over there.
+  pub def cut : Nil
+    @text = @text[0, @at]
+    draw(@at)
+  end
+
+  # Enter: to the next row, and into the history.
+  def finish : Nil
+    return unless @echo
+    @at = @text.size
+    show_cursor
+    feed("\r\n")
+    line = @text.join
+    return if line.empty? || @history.last? == line
+    @history << line
+    @history.shift if @history.size > HISTORY
+  end
+
+  # ---- Drawing ----
+
+  # Off the screen while its size changes, and back at the cursor.
+  pub def hide : Nil
+    return unless @echo
+    goto(0)
+    feed("\e[J")
+  end
+
+  pub def show : Nil
+    return unless @echo
+    s = @term.screen
+    @x = s.x
+    @y = s.y
+    @end = 0
+    draw(0)
+  end
+
+  # Characters from `from` on have changed.
+  def draw(from : Int32) : Nil
+    return unless @echo
+    goto(from)
+    r, c = spot(from)
+    cols = @term.cols
+    drawn = String.build do |io|
+      i = from
+      while i < @text.size
+        shown(@text[i], c).each_char do |ch|
+          io << ch
+          r, c = step(r, c, width(ch.ord))
+        end
+        i += 1
+      end
+      if c == cols
+        # The cursor goes where the next character will.
+        io << " \r"
+        r += 1
+        c = 0
+      end
+      now = r * cols + c
+      # Over what was longer before.
+      left = @end - now
+      @end = now
+      while left > 0
+        io << ' '
+        r, c = step(r, c, 1)
+        left -= 1
+      end
+    end
+    feed(drawn)
+    # The screen may have scrolled.
+    @y = @term.screen.y - r
+    show_cursor
+  end
+
+  def show_cursor : Nil
+    goto(@at) if @echo
+  end
+
+  def goto(n : Int32) : Nil
+    r, c = spot(n)
+    if c == @term.cols
+      r += 1
+      c = 0
+    end
+    @term.move(c, @y + r)
+  end
+
+  def feed(text : String) : Nil
+    @term.eager = false
+    @term.newline = false
+    @term.feed(Bytes.of(text))
+  end
+
+  # Cells from the line's beginning to its end.
+  def cells : Int32
+    r, c = spot(@text.size)
+    r * @term.cols + c
+  end
+
+  # Rows down from the line's beginning, and the column, where character n goes. The
+  # column may be one past the last.
+  def spot(n : Int32) : Tuple(Int32, Int32)
+    r = 0
+    c = @x
+    i = 0
+    while i < n
+      shown(@text[i], c).each_char { |ch| r, c = step(r, c, width(ch.ord)) }
+      i += 1
+    end
+    {r, c}
+  end
+
+  def step(r : Int32, c : Int32, w : Int32) : Tuple(Int32, Int32)
+    c + w > @term.cols ? {r + 1, w} : {r, c + w}
+  end
+
+  # A control character as ^X, a tab as spaces.
+  def shown(c : Char, col : Int32) : String
+    return " " * (8 - col % 8) if c == '\t'
+    o = c.ord
+    o < 0x20 ? "^#{(o + 64).chr}" : o >= 0x7F && o < 0xA0 ? "?" : c.to_s
+  end
+
+  @x : Int32
+  @y : Int32
+  # Cells drawn, counted from the first column of the line's first row.
+  @end : Int32 = 0
+  # The place in the history.
+  @old : Int32
+  @replace : Bool = false
+end

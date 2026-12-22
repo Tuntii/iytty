@@ -16,7 +16,12 @@ env:
 
 jobs:
   build:
-    runs-on: windows-latest
+    # Two builds of Windows: iytty talks to the console driver, which belongs to Windows.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       # The installer downloads without retrying, and GitHub answers a 5xx now and then.
@@ -57,6 +62,7 @@ jobs:
           if (-not $p.WaitForExit(30000)) { $p.Kill(); throw 'iytty did not close' }
           Get-Content try\ran.txt
       - uses: actions/upload-artifact@v7
+        if: matrix.os == 'windows-2025'
         with:
           name: iytty
           path: iytty.exe
