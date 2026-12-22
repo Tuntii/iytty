@@ -102,8 +102,8 @@ module test/host_test
     press(h, 0x25)
     type(h, "X\r")
     see(h, "|durdXu|", "a line from the history, changed")
-    type(h, "cd \\Windows\\Syst\u0006")
-    see(h, "$cd \\Windows\\System", "completing a name")
+    type(h, "cd C:\\Windows\\Syst\u0006")
+    see(h, "$cd C:\\Windows\\System", "completing a name")
     press(h, 0x1B, 0_u32, 0x1B)
 
     # A line that wraps, another width, and a prompt after it.
