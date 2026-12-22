@@ -8,6 +8,7 @@ import std/slice::{Slice, Bytes}
 import iytty/codepage::{push}
 import iytty/console::{Console, Reply, INPUT, CTRL_C, CTRL_BREAK}
 import iytty/input::{Record, LEFT_CTRL, LEFT_ALT, RIGHT_ALT, SHIFT}
+import iytty/cell::*
 import iytty/palette::{COLOURS, TEXT, BACK}
 import test/helper::*
 
@@ -466,6 +467,47 @@ expect_eq type(c, "X"), "", "typing goes on"
 press(c, 0x70)
 press(c, 0x75)
 expect_eq type(c, "\n\r"), "1:0:abXd\u{1a}\r\n;", "F1 copies a character, F6 is Ctrl+Z"
+
+# F7: the lines typed before, in a box.
+c = new_console(46, 8)
+ask(c)
+press(c, 0x76)
+expect !text(c.term).includes?("┌"), "nothing to choose from"
+type(c, "one\r")
+{"echo 漢", "a" * 50}.each { |l| ask(c); type(c, "#{l}\r") }
+ask(c)
+type(c, "xy")
+before = text(c.term)
+press(c, 0x76)
+rows = text(c.term).split("|")
+expect_eq rows[0], "on┌#{"─" * 40}┐", "the box"
+expect_eq rows[1, 3].map { |r| r.split("│")[1] }, ["0: one#{" " * 34}", "1: echo 漢#{" " * 30}", "2: #{"a" * 37}"], "the lines"
+row = c.term.line(c.term.top_line + 3)
+expect_eq({row[3].fg, row[3].bg, c.term.line(c.term.top_line + 1)[3].fg}, {PALETTE | 15, PALETTE | 5, PALETTE | 5}, "the last is chosen")
+press(c, 0x76)
+press(c, 0x1B, 0_u32, 0x1B)
+expect_eq text(c.term), before, "Esc puts back what was there"
+press(c, 0x76)
+expect_eq type(c, "q"), "", "a letter does nothing"
+press(c, 0x26)
+press(c, 0x25)
+expect !text(c.term).includes?("┌"), "the left arrow takes the line to change it"
+type(c, "!")
+press(c, 0x76)
+c.resize(40, 6)
+expect !text(c.term).includes?("┌"), "another size closes the box"
+press(c, 0x76)
+press(c, 0x24)
+expect_eq press(c, 0x0D, 0_u32, 0x0D), "1:0:one\r\n;", "Enter runs the line"
+expect !text(c.term).includes?("┌"), "and closes the box"
+ask(c)
+before = text(c.term)
+press(c, 0x76)
+say(c, "\e7\e[1;1H\e[K\e8")
+expect_eq text(c.term), before.sub(before.split("|")[0], ""), "another program writes to what was covered"
+press(c, 0x76)
+press(c, 0x43, LEFT_CTRL, 3)
+expect !text(c.term).includes?("┌"), "Ctrl+C closes it"
 
 # Programs size the window, the buffer first or the window first.
 def sized(c : Console, cols : Int32, rows : Int32, buffer : Bool = false) : Tuple(Int32, Int32, Int32)

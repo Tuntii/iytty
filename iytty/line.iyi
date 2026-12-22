@@ -5,8 +5,15 @@ module iytty/line
 
 import std/math::{Math}
 import std/slice::{Slice, Bytes}
+import iytty/cell::*
 import iytty/term::{Term}
 import iytty/width::{width}
+
+# The box F7 opens: its cells inside, and its colours, which are the ones of Windows' own.
+BOX_COLS = 40
+BOX_ROWS = 10
+BOX_TEXT = PALETTE | 5
+BOX_BACK = PALETTE | 15
 
 # Lines kept for a program that did not say how many.
 pub HISTORY = 50
@@ -38,6 +45,7 @@ pub class Line
   # A key that is no character, or a character it makes; true if the line is done.
   pub def key(vk : Int32, c : Char, ctrl : Bool) : Bool
     was = @at
+    return choose(vk) if @chosen >= 0
     if c.ord == 0 || vk == 0x1B
       edit(vk, ctrl)
     elsif c == '\r'
@@ -93,6 +101,7 @@ pub class Line
       # F3: the rest of the last line.
       last = @history.empty? ? [] of Char : @history.last.chars
       put(@text[0, @at].join + last[@at, last.size - @at].join) if last.size > @at
+    when 0x76 then open unless @history.empty? || !@echo
     when 0x77
       # F8: the last line that begins with what is before the cursor.
       start = @text[0, @at].join
@@ -105,6 +114,87 @@ pub class Line
         @at = keep
         break
       end
+    end
+  end
+
+  # ---- The lines read before, to choose from ----
+
+  def open : Nil
+    s = @term.screen
+    @under = Array(Slice(Cell)).new(s.rows) { |r| Slice(Cell).new(s.cols) { |i| s.row(r)[i] } }
+    @chosen = @history.size - 1
+    list
+  end
+
+  pub def close : Nil
+    return if @chosen < 0
+    @chosen = -1
+    s = @term.screen
+    @under.each_with_index do |cells, r|
+      s.row(r).copy_from(cells)
+      s.touch(r)
+    end
+    @under = [] of Slice(Cell)
+  end
+
+  # A key while the box is open; true if the line is done.
+  def choose(vk : Int32) : Bool
+    n = @chosen
+    page = Math.min(BOX_ROWS, @term.rows - 2)
+    case vk
+    when 0x26 then n -= 1
+    when 0x28 then n += 1
+    when 0x21 then n -= page
+    when 0x22 then n += page
+    when 0x24 then n = 0
+    when 0x23 then n = @history.size - 1
+    when 0x1B then close
+    when 0x25, 0x27, 0x0D
+      close
+      recall(n)
+      finish if vk == 0x0D
+      return vk == 0x0D
+    end
+    return false if n == @chosen || @chosen < 0
+    @chosen = n.clamp(0, @history.size - 1)
+    list
+    false
+  end
+
+  # In the middle of the screen, with the chosen line in the middle where there are more.
+  def list : Nil
+    s = @term.screen
+    cols = Math.min(BOX_COLS, s.cols - 2)
+    rows = Math.min(BOX_ROWS, s.rows - 2)
+    left = (s.cols - cols - 2) // 2
+    top = (s.rows - rows - 2) // 2
+    first = Math.max(Math.min(@chosen - rows // 2, @history.size - rows), 0)
+    (rows + 2).times do |r|
+      n = first + r - 1
+      edge = r == 0 ? "┌─┐" : r == rows + 1 ? "└─┘" : "│ │"
+      inside = r > 0 && r <= rows && n < @history.size ? "#{n}: #{@history[n]}" : ""
+      row_of(top + r, left, cols, edge.chars, inside, r > 0 && r <= rows && n == @chosen)
+    end
+  end
+
+  def row_of(r : Int32, left : Int32, cols : Int32, edge : Array(Char), inside : String, chosen : Bool) : Nil
+    return if r < 0 || r >= @term.rows
+    s = @term.screen
+    # Halves of what is wide at the box's sides go too.
+    s.erase(r, left, left + cols + 2, Cell.new)
+    line = s.row(r)
+    line[left] = Cell.new(edge[0].ord.to_u32, 0_u32, BOX_TEXT, BOX_BACK)
+    line[left + cols + 1] = Cell.new(edge[2].ord.to_u32, 0_u32, BOX_TEXT, BOX_BACK)
+    fg, bg = chosen ? {BOX_BACK, BOX_TEXT} : {BOX_TEXT, BOX_BACK}
+    line.fill(Cell.new(edge[1].ord.to_u32, 0_u32, fg, bg), left + 1, cols)
+    x = left + 1
+    inside.each_char do |c|
+      w = width(c.ord)
+      break if x + w > left + cols + 1
+      next if w == 0 || c.ord < 0x20 || (c.ord >= 0x7F && c.ord < 0xA0)
+      line[x] = Cell.new(c.ord.to_u32, w == 2 ? WIDE : 0_u32, fg, bg)
+      line[x + 1] = Cell.new(0_u32, TAIL, fg, bg) if w == 2
+      x += w
     end
   end
 
@@ -150,6 +240,7 @@ pub class Line
 
   # What comes after the cursor is dropped: the program takes over there.
   pub def cut : Nil
+    close
     @text = @text[0, @at]
     draw(@at)
   end
@@ -170,6 +261,7 @@ pub class Line
 
   # Off the screen while its size changes, and back at the cursor.
   pub def hide : Nil
+    close
     return unless @echo
     goto(0)
     feed("\e[J")
@@ -277,4 +369,7 @@ pub class Line
   # The place in the history.
   @old : Int32
   @replace : Bool = false
+  # The line chosen in the box, -1 while there is none, and the rows the box covers.
+  @chosen : Int32 = -1
+  @under : Array(Slice(Cell)) = [] of Slice(Cell)
 end

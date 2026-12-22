@@ -287,6 +287,9 @@ pub class Console
   pub def write(handle : UInt64, data : Bytes, unicode : Bool) : Bool
     b = @buffers.find { |x| x.id == handle }
     return false unless b
+    # What the box of old lines covers may change.
+    line = @line
+    line.close if line
     t = b.term
     t.newline = b.mode & NO_RETURN == 0
     t.eager = b.mode & VT_OUTPUT == 0
@@ -1012,6 +1015,8 @@ pub class Console
 
   def drop(w : Waiting?) : Nil
     return unless w && w.id == @reading
+    line = @line
+    line.close if line
     @line = nil
     @reading = 0_u64
   end
