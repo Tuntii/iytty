@@ -7,6 +7,7 @@ module iytty/win/window
 import std/box::{Box}
 import std/float
 import std/math::{Math}
+import std/time::{Time}
 import github.com/tuntii/kilim/kilim/win32::*
 import iytty/keys::{Key, key_sequence}
 import iytty/term::{Term, Place, MouseAct}
@@ -24,12 +25,18 @@ lib ::LibIytty
   fun KillTimer(hwnd : Void*, id : UInt64) : Int32
 end
 
+@[Link("kernel32")]
+lib ::LibClock
+  fun CreateWaitableTimerExW(attributes : Void*, name : UInt16*, flags : Int32, access : Int32) : Void*
+  fun SetWaitableTimer(timer : Void*, due : Int64*, period : Int32, routine : Void*, argument : Void*, resume : Int32) : Int32
+end
+
 COLS = 120
 ROWS = 30
 # Between frames while output keeps coming, in ms; a lone change is drawn at once.
-FRAME_MS = 16_i64
+FRAME_MS = 16
 # Longest stretch of reading output before keys and the screen get their turn.
-READ_MS = 8_i64
+READ_MS = 8
 WHEEL_LINES = 3
 # How far the wheel turns for a notch; touchpads send parts of it.
 NOTCH = 120
@@ -82,6 +89,10 @@ pub class Window
     p = Pty.start(command, COLS, ROWS)
     fail(p.message) if p.is_a?(PtyError)
     @pty = p.as(Pty)
+    # CREATE_WAITABLE_TIMER_HIGH_RESOLUTION; TIMER_MODIFY_STATE | SYNCHRONIZE. A wait's own
+    # timeout is rounded up to the system's tick, 15.6 ms: 16 ms took 28.
+    @timer = LibClock.CreateWaitableTimerExW(null, Pointer(UInt16).new(0_u64), 2, 0x100002)
+    fail("CreateWaitableTimerExW: error #{LibWin.GetLastError}") if @timer.address == 0
     r = LibWin::RectI.new
     r.right = COLS * @renderer.cell_w + 2 * @renderer.padding
     r.bottom = ROWS * @renderer.cell_h + 2 * @renderer.padding
@@ -98,13 +109,15 @@ pub class Window
 
   # Until the window is closed or the shell ends.
   pub def run : Nil
-    handles = StaticArray(Void*, 3).new(null)
+    handles = StaticArray(Void*, 4).new(null)
     until @quit
       handles[0] = @pty.process
-      handles[1] = @pty.read_event
-      handles[2] = @pty.write_event
-      n = @pty.ended ? 1_u32 : @pty.writing ? 3_u32 : 2_u32
-      wait = @changed ? Math.max(@next_frame - now, 0_i64).to_u32 : INFINITE
+      handles[1] = @timer
+      handles[2] = @pty.read_event
+      handles[3] = @pty.write_event
+      n = @pty.ended ? 2_u32 : @pty.writing ? 4_u32 : 3_u32
+      # The timer ends the wait for a frame; the timeout is there should it come too soon.
+      wait = @changed ? Math.max(@next_frame - now, 0.0).to_u32 : INFINITE
       woke = LibWin.MsgWaitForMultipleObjectsEx(n, handles.to_unsafe.as(Void*), wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
       work
       pump
@@ -136,10 +149,14 @@ pub class Window
   def draw : Nil
     @changed = !@renderer.draw(@term, @focused)
     @next_frame = now + FRAME_MS
+    # From now, in 100 ns.
+    due = FRAME_MS.to_i64 * -10_000
+    LibClock.SetWaitableTimer(@timer, pointerof(due), 0, null, null, 0)
   end
 
-  def now : Int64
-    LibWin.GetTickCount64.unsafe_to_i64
+  # In ms. GetTickCount64 only moves every 15.6 of them.
+  def now : Float64
+    Time.monotonic.total_milliseconds
   end
 
   def pump : Nil
@@ -431,7 +448,9 @@ pub class Window
   @quit : Bool = false
   # Something on screen is not drawn yet.
   @changed : Bool = true
-  @next_frame : Int64 = 0_i64
+  @next_frame : Float64 = 0.0
+  # Runs out when the next frame is due.
+  @timer : Void*
   @focused : Bool = true
   @title : String = ""
   @size : Tuple(Int32, Int32) = {COLS, ROWS}
