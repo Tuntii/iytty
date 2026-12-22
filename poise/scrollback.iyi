@@ -2,6 +2,7 @@
 # runs of them. Lines live in 64 KB chunks, and the oldest chunk is reused for the
 # newest lines, so a full scrollback allocates nothing.
 
+@[Unsafe("a line of plain ASCII is packed through raw pointers: every line of a large output goes this way")]
 module poise/scrollback
 
 import std/deque::{Deque}
@@ -126,13 +127,16 @@ pub class Scrollback
     end
     most = 3 + size * (RUN + 4)
     @line = Bytes.new(most) if @line.size < most
+    return size + 1 if ascii(cells[0, size], wrapped)
+    # i stays below size, which cells[0, size] has checked.
+    from = cells.to_unsafe
     runs = 0
     i = 0
     while i < size
-      runs += 1 if i == 0 || !cells[i].same_look?(cells[i - 1])
+      runs += 1 if i == 0 || !from[i].same_look?(from[i &- 1])
       i += 1
     end
-    plain = runs == 0 || (runs == 1 && cells[0].same_look?(Cell.new))
+    plain = runs == 0 || (runs == 1 && from[0].same_look?(Cell.new))
     @line[0] = (wrapped ? WRAPPED : 0_u8) | (plain ? 0_u8 : STYLED)
     at = 1
     unless plain
@@ -141,8 +145,8 @@ pub class Scrollback
       start = 0
       i = 1
       while i <= size
-        if i == size || !cells[i].same_look?(cells[start])
-          c = cells[start]
+        if i == size || !from[i].same_look?(from[start])
+          c = from[start]
           put16(@line, at, i - start)
           put16(@line, at + 2, (c.attr & 0xFF).to_i)
           put32(@line, at + 4, c.fg)
@@ -155,11 +159,28 @@ pub class Scrollback
     end
     i = 0
     while i < size
-      c = cells[i]
+      c = from[i]
       at = put_char(@line, at, c.cp == 0 ? 32_u32 : c.cp) if c.attr & TAIL == 0
       i += 1
     end
     at
+  end
+
+  # Packs cells if they are all ASCII in the default look; false (and nothing done) if not.
+  def ascii(cells : Slice(Cell), wrapped : Bool) : Bool
+    n = cells.size
+    from = cells.to_unsafe
+    # @line holds at least 3 + 16 bytes a cell (pack).
+    into = @line.to_unsafe
+    i = 0
+    while i < n
+      c = from[i]
+      return false if c.cp >= 0x80 || (c.attr & 0xFF) | c.fg | c.bg != 0
+      into[i &+ 1] = c.cp == 0 ? 32_u8 : c.cp.to_u8
+      i &+= 1
+    end
+    into[0] = wrapped ? WRAPPED : 0_u8
+    true
   end
 
   def unpack(d : Bytes, from : Int32, to : Int32, into : Slice(Cell)) : Bool

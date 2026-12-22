@@ -1,6 +1,7 @@
 # The terminal: bytes from the shell in, cells out. Knows nothing of any operating
 # system; `feed` it output, draw its rows, send `take_reply` back.
 
+@[Unsafe("output is scanned for plain text through a raw pointer, inside the slice it came in")]
 module poise/term
 
 import std/math::{Math}
@@ -271,12 +272,13 @@ pub class Term
   pub def feed(data : Bytes) : Nil
     i = 0
     n = data.size
+    p = data.to_unsafe
     while i < n
-      b = data[i]
+      b = p[i]
       if @state.ground? && @need == 0 && b >= 0x20 && b < 0x7F
         j = i + 1
-        while j < n && data[j] >= 0x20 && data[j] < 0x7F
-          j += 1
+        while j < n && p[j] >= 0x20 && p[j] < 0x7F
+          j &+= 1
         end
         ascii(data[i, j - i])
         i = j

@@ -1,6 +1,7 @@
 # The visible cells, their cursor and which rows changed. Rows are reached through an
 # index, so scrolling moves row numbers, not cells.
 
+@[Unsafe("rows are written through a raw pointer once their bounds are checked: the parser's inner loop")]
 module poise/screen
 
 import std/slice::{Slice, Bytes}
@@ -60,11 +61,13 @@ pub class Screen
     line = row(@y)
     split(line, x, x + text.size)
     n = text.size
-    into = line[x, n]
+    # line[x, n] checks that they fit.
+    into = line[x, n].to_unsafe
+    from = text.to_unsafe
     i = 0
     while i < n
-      into[i] = Cell.new(text[i].to_u32, attr, fg, bg)
-      i += 1
+      into[i] = Cell.new(from[i].to_u32, attr, fg, bg)
+      i &+= 1
     end
     @dirty[@y] = true
   end
@@ -125,7 +128,13 @@ pub class Screen
         end
         @index[top] = gone
       end
-      @cells.fill(Cell.new(0_u32, 0_u32, 0_u32, bg), gone * @cols, @cols)
+      into = @cells[gone * @cols, @cols].to_unsafe
+      blank = Cell.new(0_u32, 0_u32, 0_u32, bg)
+      i = 0
+      while i < @cols
+        into[i] = blank
+        i &+= 1
+      end
       @wrapped[gone] = false
     end
     @dirty.fill(true, top, bottom - top + 1)
