@@ -1,0 +1,266 @@
+# What letters cover of their pixels, and the colours that makes: Direct2D's text, but in
+# memory.
+
+@[Unsafe("reads and writes pixels through pointers")]
+module iytty/ink
+
+import std/float
+import std/math::{Math}
+
+# The ink of one character, measured from its cell's corner: at least as wide as its one or
+# two cells, wider if it goes over their edges, and no higher than it has to be. For each
+# pixel three bytes, how much of its red, green and blue is covered; of an emoji four, its
+# own colours: blue, green, red, each already multiplied by the fourth, how opaque it is.
+pub class Ink
+  getter x : Int32
+  getter y : Int32
+  getter w : Int32
+  getter h : Int32
+  getter bytes : UInt8*
+  getter coloured : Bool
+
+  def initialize(@x : Int32, @y : Int32, @w : Int32, @h : Int32, @bytes : UInt8*, @coloured : Bool = false)
+  end
+end
+
+# Three bytes for each pixel of a rectangle, as DirectWrite gives them.
+pub struct Cover
+  getter x : Int32
+  getter y : Int32
+  getter w : Int32
+  getter h : Int32
+
+  def initialize(@x : Int32, @y : Int32, @w : Int32, @h : Int32, @bytes : UInt8*)
+  end
+
+  # The ink between columns a and b, of a character whose cells begin at column `at` and
+  # are w wide and h high.
+  pub def ink(a : Int32, b : Int32, at : Int32, w : Int32, h : Int32) : Ink
+    left = at
+    right = at + w
+    top = h
+    bottom = 0
+    (Math.max(@y, 0)...Math.min(@y + @h, h)).each do |y|
+      (Math.max(@x, a)...Math.min(@x + @w, b)).each do |x|
+        p = at(x, y)
+        next if p[0] | p[1] | p[2] == 0
+        left = Math.min(left, x)
+        right = Math.max(right, x + 1)
+        top = Math.min(top, y)
+        bottom = y + 1
+      end
+    end
+    rows = Math.max(bottom - top, 0)
+    n = right - left
+    to = Pointer(UInt8).malloc((n * rows * 3 + 1).to_u64)
+    rows.times do |r|
+      (Math.max(@x, left)...Math.min(@x + @w, right)).each do |x|
+        (to + (r * n + x - left) * 3).copy_from(at(x, top + r), 3)
+      end
+    end
+    Ink.new(left - at, top, n, rows, to)
+  end
+
+  # Covers a column's pixels all over as much as where they are covered most.
+  pub def even(x : Int32) : Nil
+    return if x < @x || x >= @x + @w
+    (@y...@y + @h).each do |y|
+      p = at(x, y)
+      most = Math.max(p[0], Math.max(p[1], p[2]))
+      3.times { |k| p[k] = most }
+    end
+  end
+
+  # Keeps so much, up to 1, of what a pixel's red and blue differ from its green in: that is
+  # what ClearType's level means to Direct2D.
+  pub def fade(level : Float32) : Nil
+    (@w * @h).times do |i|
+      p = @bytes + i * 3
+      green = p[1].to_f32
+      {0, 2}.each { |k| p[k] = (green + (p[k] - green) * level).round.to_u8 }
+    end
+  end
+
+  # What another font covers for the same character.
+  pub def add(o : Cover) : Nil
+    (Math.max(@y, o.y)...Math.min(@y + @h, o.y + o.h)).each do |y|
+      (Math.max(@x, o.x)...Math.min(@x + @w, o.x + o.w)).each do |x|
+        3.times { |k| at(x, y)[k] = Math.max(at(x, y)[k], o.at(x, y)[k]) }
+      end
+    end
+  end
+
+  def at(x : Int32, y : Int32) : UInt8*
+    @bytes + ((y - @y) * @w + x - @x) * 3
+  end
+
+  @bytes : UInt8*
+end
+
+# The eye takes light text on dark for thicker than it is and dark on light for thinner,
+# so how opaque a covered part becomes depends on the text's colour. The formula and its
+# numbers, for gammas from 1.0 to 2.2, are those Windows Terminal (MIT) gives for DirectWrite.
+@[SafeReach("filled before the first call, then only read")]
+RATIOS = [
+  {0.0, 0.0, 0.0, 0.0}, {0.0166, -0.0807, 0.2227, -0.0751}, {0.0350, -0.1760, 0.4325, -0.1370},
+  {0.0543, -0.2821, 0.6302, -0.1876}, {0.0739, -0.3963, 0.8167, -0.2287}, {0.0933, -0.5161, 0.9926, -0.2616},
+  {0.1121, -0.6395, 1.1588, -0.2877}, {0.1300, -0.7649, 1.3159, -0.3080}, {0.1469, -0.8911, 1.4644, -0.3234},
+  {0.1627, -1.0170, 1.6051, -0.3347}, {0.1773, -1.1420, 1.7385, -0.3426}, {0.1908, -1.2652, 1.8650, -0.3476},
+  {0.2031, -1.3864, 1.9851, -0.3501},
+]
+# Steps the contrast is raised in, for dark text.
+LEVELS = 16
+# 2 ** PAIRS pairs of colours have their mixtures kept.
+PAIRS = 8
+
+pub class Shades
+  # Windows' settings for text; `grey` if a pixel's three parts are covered alike.
+  def initialize(gamma : Float32, @contrast : Float64, @grey : Bool)
+    @ratios = RATIOS[((gamma * 10).round.to_i - 10).clamp(0, 12)]
+    @curves = Pointer(UInt8*).malloc(((LEVELS + 1) * 256).to_u64)
+    @mixed = Pointer(UInt8).malloc(768_u64 << PAIRS)
+    @pairs = Pointer(UInt64).malloc(1_u64 << PAIRS)
+    @asked = Pointer(UInt64).malloc(1_u64 << PAIRS)
+  end
+
+  # A cell's w x h pixels: its background, and the ink from that column on.
+  pub def paint(ink : Ink, column : Int32, colour : UInt32, under : UInt32, to : UInt32*, stride : Int32, w : Int32, h : Int32) : Nil
+    reds = mixed(colour, under) unless ink.coloured
+    unless reds
+      fill(to, stride, w, h, under)
+      return blend(ink, colour, to + -column, stride, column, column + w)
+    end
+    greens = reds + 256
+    blues = reds + 512
+    from = ink.bytes + (column - ink.x) * 3
+    fill(to, stride, w, ink.y, under)
+    to += ink.y * stride
+    ink.h.times do
+      s = from
+      w.times do |i|
+        to[i] = reds[s[0]].to_u32 << 16 | greens[s[1]].to_u32 << 8 | blues[s[2]]
+        s += 3
+      end
+      from += ink.w * 3
+      to += stride
+    end
+    fill(to, stride, w, h - ink.y - ink.h, under)
+  end
+
+  pub def fill(to : UInt32*, stride : Int32, w : Int32, h : Int32, colour : UInt32) : Nil
+    h.times do
+      w.times { |i| to[i] = colour }
+      to += stride
+    end
+  end
+
+  # Puts the ink's columns from a to b on what is there. `to` is the pixel at the corner of
+  # its character's cell.
+  pub def blend(ink : Ink, colour : UInt32, to : UInt32*, stride : Int32, a : Int32, b : Int32) : Nil
+    a = Math.max(a, ink.x)
+    n = Math.min(b, ink.x + ink.w) - a
+    to += ink.y * stride + a
+    if ink.coloured
+      from = ink.bytes.as(UInt32*) + (a - ink.x)
+      ink.h.times do
+        n.times { |i| to[i] = over(from[i], to[i]) }
+        from += ink.w
+        to += stride
+      end
+      return
+    end
+    r = colour >> 16 & 0xFF
+    g = colour >> 8 & 0xFF
+    b = colour & 0xFF
+    reds, greens, blues = curves(colour)
+    from = ink.bytes + (a - ink.x) * 3
+    ink.h.times do
+      n.times do |i|
+        s = from + i * 3
+        next if s[0] | s[1] | s[2] == 0
+        next to[i] = colour if s[0] & s[1] & s[2] == 255
+        t = to[i]
+        to[i] = mix(t >> 16 & 0xFF, r, reds[s[0]]) << 16 | mix(t >> 8 & 0xFF, g, greens[s[1]]) << 8 | mix(t & 0xFF, b, blues[s[2]])
+      end
+      from += ink.w * 3
+      to += stride
+    end
+  end
+
+  # What text of a colour on a background makes of each coverage: 256 reds, then greens,
+  # then blues. Nil the first time, as it costs more than a letter without it: some
+  # programs give each cell its own colours.
+  def mixed(colour : UInt32, under : UInt32) : UInt8*?
+    pair = colour.to_u64 << 32 | under
+    i = (pair &* 0x9E3779B97F4A7C15_u64 >> 64 - PAIRS).to_i
+    t = @mixed + i * 768
+    # All zeros is right for the pair of zeros, black on black.
+    return t if @pairs[i] == pair
+    unless @asked[i] == pair
+      @asked[i] = pair
+      return nil
+    end
+    @pairs[i] = pair
+    curves(colour).each_with_index do |c, k|
+      shift = 16 - 8 * k
+      o = colour >> shift & 0xFF
+      u = under >> shift & 0xFF
+      row = t + k * 256
+      256.times { |a| row[a] = mix(u, o, c[a]).unsafe_to_u8 }
+    end
+    t
+  end
+
+  # How opaque each coverage makes the red, green and blue of text in that colour.
+  def curves(colour : UInt32) : Tuple(UInt8*, UInt8*, UInt8*)
+    r = colour >> 16 & 0xFF
+    g = colour >> 8 & 0xFF
+    b = colour & 0xFF
+    level = ((3 - 4 * (0.30 * r + 0.59 * g + 0.11 * b) / 255).clamp(0.0, 1.0) * LEVELS).round.to_i
+    return {curve(level, r), curve(level, g), curve(level, b)} unless @grey
+    c = curve(level, (r + 2 * g + b) // 4)
+    {c, c, c}
+  end
+
+  def curve(level : Int32, part : UInt32) : UInt8*
+    i = level * 256 + part.to_i
+    made = @curves[i]
+    return made unless made.address == 0
+    made = Pointer(UInt8).malloc(256_u64)
+    k = @contrast * level / LEVELS
+    f = part / 255.0
+    p = (@ratios[0] * f * 256 / 255 + @ratios[1]) * 256 / 255
+    q = (@ratios[2] * f * 256 / 255 + @ratios[3]) * 256 / 255
+    256.times do |c|
+      a = c / 255.0
+      a = a * (k + 1) / (a * k + 1)
+      a += a * (1 - a) * (p * a + q)
+      made[c] = (a * 255).round.clamp(0.0, 255.0).to_u8
+    end
+    @curves[i] = made
+    made
+  end
+
+  def mix(under : UInt32, over : UInt32, opacity : UInt8) : UInt32
+    o = opacity.to_u32
+    t = under &* (255_u32 &- o) &+ over &* o &+ 128
+    (t &+ (t >> 8)) >> 8
+  end
+
+  def over(top : UInt32, under : UInt32) : UInt32
+    clear = 255_u32 &- (top >> 24)
+    rb = (under & 0xFF00FF) &* clear &+ 0x800080
+    g = (under >> 8 & 0xFF) &* clear &+ 0x80
+    rb = (rb &+ (rb >> 8 & 0xFF00FF)) >> 8 & 0xFF00FF
+    g = (g &+ (g >> 8)) & 0xFF00
+    (top & 0xFFFFFF) &+ rb &+ g
+  end
+
+  @ratios : Tuple(Float64, Float64, Float64, Float64)
+  # By level and brightness, made when first asked for.
+  @curves : Pointer(Pointer(UInt8))
+  # `mixed` of a pair of colours, at the place the pair gives, and the last one asked for there.
+  @mixed : UInt8*
+  @pairs : UInt64*
+  @asked : UInt64*
+end

@@ -15,7 +15,8 @@ import iytty/keys::{font_step}
 import iytty/term::{Term, Place, MouseAct, CursorShape}
 import iytty/win/driver::{ConsoleError}
 import iytty/win/host::{Host}
-import iytty/win/renderer::{Renderer, fail}
+import iytty/win/font::{fail}
+import iytty/win/renderer::{Renderer}
 
 # A program with a window and no console. The compiler's runtime (vcruntime140.dll) does not
 # come with Windows, so these functions of it are linked in, before iyi asks for the DLL.
@@ -167,7 +168,8 @@ pub class Window
 
   def draw : Nil
     @seen = look
-    @changed = !@renderer.draw(term, @focused)
+    @renderer.draw(term, @focused)
+    @changed = false
     @next_frame = now + FRAME_MS
     # From now, in 100 ns.
     due = FRAME_MS.to_i64 * -10_000
@@ -200,8 +202,7 @@ pub class Window
       return 1_i64
     when WM_PAINT
       LibWin.ValidateRect(@hwnd, Pointer(LibWin::RectI).new(0_u64))
-      term.touch_all
-      draw
+      @renderer.show
       return 0_i64
     when WM_SIZE
       resize unless wp == SIZE_MINIMIZED

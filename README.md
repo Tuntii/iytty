@@ -113,10 +113,11 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
   `screen.iyi` is the grid, `clusters.iyi` has the characters too long for one cell,
   `scrollback.iyi` is the packed history, `reflow.iyi` wraps rows to another width,
   `width.iyi` has the width of each character, `keys.iyi` what keys send, `palette.iyi` the
-  colours, `command.iyi` finds what to run.
+  colours, `ink.iyi` puts letters on them, `command.iyi` finds what to run.
 - `iytty/win/`: `driver.iyi` exchanges messages with the console driver, `host.iyi` starts the
-  shell and hands its calls to the core, `renderer.iyi` draws with Direct2D and DirectWrite,
-  `window.iyi` is the window and its one thread.
+  shell and hands its calls to the core, `font.iyi` gets the letters from DirectWrite and
+  emoji from Direct2D, `renderer.iyi` puts frames together in memory, `window.iyi` is the
+  window and its one thread.
 
 ## Measured
 

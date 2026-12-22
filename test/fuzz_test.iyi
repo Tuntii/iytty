@@ -9,44 +9,6 @@ import iytty/cell::*
 import iytty/clusters::{Clusters}
 import test/helper::*
 
-class Random
-  def initialize(@x : UInt64)
-  end
-
-  def below(n : Int32) : Int32
-    @x ^= @x << 13
-    @x ^= @x >> 7
-    @x ^= @x << 17
-    (@x % n.to_u64).to_i
-  end
-end
-
-FINALS = "@ABCDEFGHIJKLMPSTXZ`abcdefghlmnpqrsu"
-PIECES = ["漢", "ş", "g\u{306}", "x\u{301}", "👨\u{200D}", "\r\n", "\t", "\b", "\e7", "\e8", "\eM", "\eD", "\e(0", "\e(B", "\ec", "\e]0;t\a", "\e]11;?\a", "\e]4;", "\eP$q", "\eP$qm\e\\", "\e[?6$p",
-          "\e[?1049h", "\e[?1049l", "\e[?6h", "\e[?6l", "\e[?1003h", "\e[?1006h", "\e[?7l", "\e[?7h", "\e[4h", "\e[4l", "\e[3J", "\e#8", "\eP", "\e\\", "\u{18}"]
-
-def noise(r : Random, n : Int32) : Array(UInt8)
-  out_ = [] of UInt8
-  while out_.size < n
-    case r.below(6)
-    when 0
-      out_ << r.below(256).to_u8
-    when 1
-      PIECES[r.below(PIECES.size)].each_byte { |b| out_ << b }
-    when 2, 3
-      s = String.build do |io|
-        io << "\e[" << ["", "?", ">", ""][r.below(4)]
-        r.below(5).times { |i| io << [";", ":", ";"][r.below(3)] if i > 0; io << [0, 1, 2, 3, 5, 38, 48, 80, 99_999][r.below(9)] }
-        io << FINALS.byte_at(r.below(FINALS.bytesize)).to_i.chr
-      end
-      s.each_byte { |b| out_ << b }
-    else
-      r.below(30).times { out_ << (32 + r.below(95)).to_u8 }
-    end
-  end
-  out_
-end
-
 def slice(a : Array(UInt8), from : Int32, n : Int32) : Bytes
   Slice(UInt8).new(n) { |i| a[from + i] }
 end
@@ -71,7 +33,7 @@ def check(t : Term) : Nil
 end
 
 200.times do |seed|
-  r = Random.new((seed + 1).to_u64 &* 0x9E3779B97F4A7C15_u64 | 1_u64)
+  r = Dice.new((seed + 1).to_u64 &* 0x9E3779B97F4A7C15_u64 | 1_u64)
   cols = 2 + r.below(40)
   rows = 1 + r.below(12)
   whole = Term.new(cols, rows, 200)
@@ -115,7 +77,7 @@ LOOKS = ["\e[m", "\e[0m", "\e[1;32m", "\e[38;5;123m", "\e[48;5;17m", "\e[38;2;1;
          "\e[4:3m", "\e[K", "\e(B", "\e[?25l", "\e]0;name\a", "\e[2;3m", "\e[A", "\e[2K", "\e[3b", "\e[1;31", "\e[!p"]
 
 # Lines as programs print them, stranger with a higher kind.
-def print_out(r : Random, n : Int32, kind : Int32) : Array(UInt8)
+def print_out(r : Dice, n : Int32, kind : Int32) : Array(UInt8)
   ends = ["\r\n", "\n", "\r\r\n"][r.below(3)]
   out_ = [] of UInt8
   while out_.size < n
@@ -157,7 +119,7 @@ end
 # Much output at once goes straight to the scrollback; a terminal that is looked at all the
 # time makes cells of it first. Both must hold the same, whatever comes in between.
 100.times do |seed|
-  r = Random.new((seed + 1).to_u64 &* 0xA0761D6478BD642F_u64 | 1_u64)
+  r = Dice.new((seed + 1).to_u64 &* 0xA0761D6478BD642F_u64 | 1_u64)
   cols = 2 + r.below(r.below(3) == 0 ? 12 : 100)
   rows = 1 + r.below(12)
   # Few enough lines that old ones go.
@@ -211,7 +173,7 @@ end
 # Resizing keeps the text and the cursor's place in it: writing where the cursor is and
 # then resizing gives the same text as resizing and then writing.
 600.times do |seed|
-  r = Random.new((seed + 1).to_u64 &* 0xD1342543DE82EF95_u64 | 1_u64)
+  r = Dice.new((seed + 1).to_u64 &* 0xD1342543DE82EF95_u64 | 1_u64)
   cols = 2 + r.below(40)
   rows = 1 + r.below(12)
   # Two alike until the last step.
