@@ -1,0 +1,86 @@
+# The core alone: how fast it reads output, and what a scrolled-off line costs.
+# Run: iyi run --release bench/core.iyi
+
+module bench/core
+
+import std/float
+import std/slice::{Slice, Bytes}
+import std/time::{Time}
+import poise/term::{Term}
+
+COLS = 120
+ROWS = 30
+
+def text(lines : Int32, & : String::Builder, Int32 -> Nil) : String
+  String.build { |io| lines.times { |i| yield io, i; io << "\r\n" } }
+end
+
+LOG = text(20_000) { |io, i| io << "2026-12-22 03:14:15 INFO  worker " << i % 16 << " finished job " << i << " in " << i % 97 << " ms, queue is empty" }
+
+# A run of colour about every five characters, as a syntax highlighter writes.
+COLOUR = text(8_000) do |io, i|
+  12.times { |k| io << "\e[" << (k % 3 == 0 ? "1;" : "") << "38;5;" << (i + k) % 256 << "mword" << k % 10 << "\e[0m " }
+end
+
+RGB = text(3_000) do |io, i|
+  60.times { |k| io << "\e[48;2;" << (i + k) % 256 << ';' << k * 4 << ";128m " }
+  io << "\e[0m"
+end
+
+TURKISH = text(15_000) { |io, i| io << "Şu çığlığı duyan öğretmen İstanbul'da ığdır ağacının gölgesinde " << i << " kez güldü" }
+
+CJK = text(10_000) { |io, i| io << "終端機模擬器 端末エミュレータ 터미널 에뮬레이터 " << i }
+
+# What a full-screen program sends: moves, clears and short runs.
+SCREEN = String.build do |io|
+  400.times do |f|
+    io << "\e[H"
+    30.times { |r| io << "\e[" << r + 1 << ";1H\e[3" << (r + f) % 8 << "mrow " << r << "\e[" << r + 1 << ";40Hvalue " << f << "\e[K" }
+  end
+end
+
+def speed(name : String, data : String) : Nil
+  bytes = Bytes.of(data)
+  best = 1.0e9
+  5.times do
+    t = Term.new(COLS, ROWS)
+    passes = 40_000_000 // bytes.size + 1
+    t0 = Time.monotonic
+    passes.times do
+      # In reads of 64 KB, as the window gets it.
+      at = 0
+      while at < bytes.size
+        n = bytes.size - at < 65_536 ? bytes.size - at : 65_536
+        t.feed(bytes[at, n])
+        at += n
+      end
+    end
+    s = (Time.monotonic - t0).total_seconds / passes
+    best = s if s < best
+  end
+  puts "| #{name} | #{(bytes.size / best / 1.0e6).round.to_i} |"
+end
+
+def memory(name : String, data : String) : Nil
+  t = Term.new(COLS, ROWS, 100_000)
+  while t.scrollback.size < 50_000
+    t.feed(Bytes.of(data))
+  end
+  puts "| #{name} | #{(t.scrollback.bytes * 1000 // t.scrollback.size) // 1024} |"
+end
+
+puts "| output | MB/s |"
+puts "|---|---:|"
+speed("log lines, ASCII", LOG)
+speed("256 colours", COLOUR)
+speed("24-bit colour, a change per cell", RGB)
+speed("Turkish", TURKISH)
+speed("CJK", CJK)
+speed("full-screen program", SCREEN)
+puts ""
+puts "| scrollback of | KB per 1000 lines |"
+puts "|---|---:|"
+memory("log lines, ASCII", LOG)
+memory("256 colours", COLOUR)
+memory("24-bit colour, a change per cell", RGB)
+memory("Turkish", TURKISH)

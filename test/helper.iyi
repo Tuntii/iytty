@@ -1,0 +1,49 @@
+# What the tests share: checks that name what failed, and the screen as text.
+
+module test/helper
+
+import std/slice::{Bytes}
+import poise/term::{Term}
+import poise/cell::*
+
+pub def expect(ok : Bool, what : String) : Nil
+  return if ok
+  puts "FAIL: #{what}"
+  exit 1
+end
+
+pub def expect_eq(got : T, want : U, what : String) : Nil forall T, U
+  return if got == want
+  puts "FAIL: #{what}\n  got  #{got.inspect}\n  want #{want.inspect}"
+  exit 1
+end
+
+# A terminal of that size that was sent text.
+pub def term(cols : Int32, rows : Int32, text : String = "", scrollback : Int32 = 1000) : Term
+  t = Term.new(cols, rows, scrollback)
+  t.feed(Bytes.of(text))
+  t
+end
+
+pub def feed(t : Term, text : String) : Term
+  t.feed(Bytes.of(text))
+  t
+end
+
+# The view's rows, spaces at their ends dropped, joined with "|".
+pub def text(t : Term) : String
+  rows = [] of String
+  t.rows.times { |r| rows << line(t, t.top_line + r) }
+  rows.join("|")
+end
+
+pub def line(t : Term, n : Int64) : String
+  s = String.build do |io|
+    t.line(n).each { |c| io << (c.cp == 0 ? ' ' : c.cp.to_i.chr) if c.attr & TAIL == 0 }
+  end
+  s.rstrip
+end
+
+pub def cursor(t : Term) : Tuple(Int32, Int32)
+  {t.cursor_col, t.cursor_row || -1}
+end

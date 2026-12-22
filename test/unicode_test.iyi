@@ -1,0 +1,52 @@
+# UTF-8, two-cell characters and combining marks.
+
+module test/unicode_test
+
+import std/slice::{Bytes, Slice}
+import poise/cell::*
+import poise/width::{width}
+import test/helper::*
+
+[{0x41, 1}, {0x131, 1}, {0x15F, 1}, {0x301, 0}, {0x200D, 0}, {0xFE0F, 0}, {0x1100, 2}, {0x2500, 1}, {0x4E2D, 2},
+ {0xAC00, 2}, {0xFF21, 2}, {0x1F600, 2}, {0x1F1E6, 1}, {0x20000, 2}, {0xE0001, 0}, {0x10FFFF, 1}].each do |c|
+  expect_eq width(c[0]), c[1], "width of U+#{c[0].to_s(16)}"
+end
+
+expect_eq text(term(20, 1, "İıŞşĞğÜüÖöÇç")), "İıŞşĞğÜüÖöÇç", "Turkish"
+expect_eq cursor(term(20, 1, "İıŞşĞğÜüÖöÇç")), {12, 0}, "one cell each"
+expect_eq text(term(20, 1, "g\u{306}u\u{308}I\u{307}")), "ğüİ", "marks join their letter"
+expect_eq text(term(20, 1, "\u{301}a\u{20DD}b")), "ab", "a mark with nothing to join"
+expect_eq text(term(3, 1, "abg\u{306}")), "abğ", "a mark after the last column"
+
+t = term(5, 2, "漢字x")
+expect_eq cursor(t), {5 - 1, 0}, "two cells each"
+expect_eq t.line(0_i64)[0].attr, WIDE, "left half"
+expect_eq t.line(0_i64)[1].attr, TAIL, "right half"
+expect_eq text(term(3, 2, "a漢字")), "a漢|字", "one that does not fit wraps"
+expect_eq text(term(2, 2, "a漢")), "a|漢", "the column before it stays blank"
+expect_eq text(term(1, 2, "漢")), "漢|", "one column"
+expect_eq text(term(5, 1, "漢字\e[2Gx")), " x字", "writing over the right half clears the left"
+expect_eq text(term(5, 1, "漢字\e[Gx")), "x 字", "writing over the left half clears the right"
+expect_eq text(term(5, 1, "漢字\e[2G\e[K")), "", "erasing from the right half"
+expect_eq text(term(5, 1, "漢字\e[2G\e[P")), " 字", "deleting the right half"
+expect_eq text(term(5, 1, "漢字\e[2G\e[@")), "   字", "opening a cell between the halves"
+
+# Bytes that are not UTF-8.
+def bytes(b : Array(Int32)) : String
+  t = term(20, 1)
+  t.feed(Slice(UInt8).new(b.size) { |i| b[i].to_u8 })
+  text(t)
+end
+
+bad = '\u{FFFD}'
+expect_eq bytes([0x61, 0xFF, 0x62]), "a#{bad}b", "a byte that is never valid"
+expect_eq bytes([0xC3, 0x62]), "#{bad}b", "a character cut short"
+expect_eq bytes([0xC0, 0xAF]), "#{bad}#{bad}", "an overlong form"
+expect_eq bytes([0xED, 0xA0, 0x80]), "#{bad}", "a surrogate"
+expect_eq bytes([0xF4, 0x90, 0x80, 0x80]), "#{bad}", "past the last code point"
+expect_eq bytes([0xC3, 0x1B, 0x5B, 0x31, 0x6D, 0x62]), "#{bad}b", "a sequence after a cut character"
+
+# A character split between two reads.
+t = term(20, 1)
+"aş漢😀".each_byte { |b| t.feed(Slice(UInt8).new(1, b)) }
+expect_eq text(t), "aş漢😀", "byte by byte"

@@ -1,0 +1,119 @@
+# What the escape sequences do to the screen.
+
+module test/term_test
+
+import poise/term::{Term, CursorShape}
+import poise/cell::*
+import test/helper::*
+
+def cell(t : Term, x : Int32, y : Int32) : Cell
+  t.line(t.top_line + y)[x]
+end
+
+# Text, line ends and wrapping.
+expect_eq text(term(5, 3, "ab\r\ncd")), "ab|cd|", "two lines"
+t = term(5, 3, "abcde")
+expect_eq cursor(t), {4, 0}, "the cursor waits in the last column"
+feed(t, "f")
+expect_eq text(t), "abcde|f|", "the next character wraps"
+expect_eq text(term(5, 3, "abcde\r\nf")), "abcde|f|", "a full line and a line end make one new row"
+expect_eq text(term(5, 2, "abcdefghijklm")), "fghij|klm", "wrapping scrolls"
+expect_eq text(term(5, 2, "\e[?7labcdefgh")), "abcdh|", "without wrapping the last column is overwritten"
+expect_eq text(term(20, 1, "a\tb\tc")), "a       b       c", "tabs"
+expect_eq text(term(20, 1, "abc\b\bX")), "aXc", "backspace"
+expect_eq text(term(20, 1, "a\tb\e[ZX\e[2ZY")), "Y       X", "back tab"
+expect_eq text(term(20, 1, "\e[3g\e[5G\eH\r\tX")), "    X", "own tab stop"
+
+# Moving.
+t = term(10, 5, "\e[3;4Hx")
+expect_eq cursor(t), {4, 2}, "CUP"
+expect_eq cursor(feed(t, "\e[2A")), {4, 0}, "CUU"
+expect_eq cursor(feed(t, "\e[99B")), {4, 4}, "CUD stops at the bottom"
+expect_eq cursor(feed(t, "\e[99C")), {9, 4}, "CUF stops at the edge"
+expect_eq cursor(feed(t, "\e[3D")), {6, 4}, "CUB"
+expect_eq cursor(feed(t, "\e[2F")), {0, 2}, "CPL"
+expect_eq cursor(feed(t, "\e[E")), {0, 3}, "CNL"
+expect_eq cursor(feed(t, "\e[7G\e[2d")), {6, 1}, "CHA and VPA"
+expect_eq cursor(feed(t, "\e[H")), {0, 0}, "CUP without parameters"
+expect_eq cursor(feed(t, "\e[4;4H\e7\e[H\e8")), {3, 3}, "save and restore"
+expect_eq cursor(feed(t, "\e[99999999999;2H")), {1, 4}, "a huge parameter"
+
+# Erasing.
+expect_eq text(term(5, 3, "aaaaa\r\nbbbbb\r\nccccc\e[2;3H\e[K")), "aaaaa|bb|ccccc", "EL 0"
+expect_eq text(term(5, 3, "aaaaa\r\nbbbbb\r\nccccc\e[2;3H\e[1K")), "aaaaa|   bb|ccccc", "EL 1"
+expect_eq text(term(5, 3, "aaaaa\r\nbbbbb\r\nccccc\e[2;3H\e[2K")), "aaaaa||ccccc", "EL 2"
+expect_eq text(term(5, 3, "aaaaa\r\nbbbbb\r\nccccc\e[2;3H\e[J")), "aaaaa|bb|", "ED 0"
+expect_eq text(term(5, 3, "aaaaa\r\nbbbbb\r\nccccc\e[2;3H\e[1J")), "|   bb|ccccc", "ED 1"
+expect_eq text(term(5, 3, "aaaaa\r\nbbbbb\r\nccccc\e[2;3H\e[2J")), "||", "ED 2"
+expect_eq text(term(5, 1, "abcde\e[2G\e[2X")), "a  de", "ECH"
+expect_eq text(term(5, 1, "abcde\e[2G\e[2P")), "ade", "DCH"
+expect_eq text(term(5, 1, "abcde\e[2G\e[2@")), "a  bc", "ICH"
+expect_eq text(term(6, 1, "abc\e[2G\e[4hXY\e[4l")), "aXYbc", "insert mode"
+expect_eq text(term(9, 1, "ab\e[3b")), "abbbb", "REP"
+expect_eq cell(term(5, 1, "\e[44m\e[K"), 3, 0).bg, PALETTE | 4, "erased cells take the background"
+
+# Regions and lines.
+five = "1\r\n2\r\n3\r\n4\r\n5"
+expect_eq text(term(3, 5, "#{five}\e[2;4r\e[4H\n")), "1|3|4||5", "a line end at the bottom of a region"
+expect_eq text(term(3, 5, "#{five}\e[2;4r\e[2H\eM")), "1||2|3|5", "reverse index at the top of a region"
+expect_eq text(term(3, 5, "#{five}\e[2H\e[2L")), "1|||2|3", "IL"
+expect_eq text(term(3, 5, "#{five}\e[2H\e[2M")), "1|4|5||", "DL"
+expect_eq text(term(3, 5, "#{five}\e[2S")), "3|4|5||", "SU"
+expect_eq text(term(3, 5, "#{five}\e[2T")), "||1|2|3", "SD"
+expect_eq cursor(term(3, 5, "\e[2;4r\e[?6h\e[1;1H")), {0, 1}, "origin mode"
+t = term(3, 5, "#{five}\e[2;4r\e[4H\n")
+expect_eq t.scrollback.size, 0, "a region below the top keeps nothing"
+
+# Looks.
+t = term(20, 1, "\e[1;3;4;7;9;31;42ma\e[22;23;24;27;29;39;49mb")
+expect_eq cell(t, 0, 0), Cell.new(97_u32, BOLD | ITALIC | UNDERLINE | INVERSE | STRIKE, PALETTE | 1, PALETTE | 2), "attributes on"
+expect_eq cell(t, 1, 0), Cell.new(98_u32), "attributes off"
+[
+  {"\e[38;5;200m", PALETTE | 200, 0_u32},
+  {"\e[38:5:200m", PALETTE | 200, 0_u32},
+  {"\e[38;2;1;2;3m", RGB | 0x010203, 0_u32},
+  {"\e[38:2:1:2:3m", RGB | 0x010203, 0_u32},
+  {"\e[38:2::1:2:3m", RGB | 0x010203, 0_u32},
+  {"\e[48;2;1;2;3;38;5;9m", PALETTE | 9, RGB | 0x010203},
+  {"\e[96;103m", PALETTE | 14, PALETTE | 11},
+  {"\e[31;38;5m", PALETTE | 1, 0_u32},
+  {"\e[31m\e[m", 0_u32, 0_u32},
+].each do |c|
+  got = cell(term(3, 1, "#{c[0]}x"), 0, 0)
+  expect_eq({got.fg, got.bg}, {c[1], c[2]}, c[0].inspect)
+end
+expect_eq cell(term(3, 1, "\e[4:3mx"), 0, 0).attr, UNDERLINE, "curly underline"
+expect_eq cell(term(3, 1, "\e[4m\e[4:0mx"), 0, 0).attr, 0_u32, "4:0"
+expect_eq cell(term(3, 1, "\e[58:2::1:2:3mx"), 0, 0), Cell.new(120_u32), "an underline colour is not a look"
+
+# The alternate screen.
+t = term(5, 2, "one\r\ntwo\e[?1049h")
+expect t.alternate?, "on the alternate screen"
+expect_eq text(t), "|", "it starts blank"
+feed(t, "\e[Hx\r\n\r\n\r\ny")
+expect_eq t.scrollback.size, 0, "it keeps no lines"
+feed(t, "\e[?1049l!")
+expect_eq text(t), "one|two!", "the main screen and its cursor come back"
+
+# Answers.
+expect_eq term(5, 5, "\e[2;3H\e[6n\e[5n").take_reply, "\e[2;3R\e[0n", "DSR"
+expect term(5, 5, "\e[c").take_reply.starts_with?("\e[?62"), "DA"
+expect_eq term(5, 5, "\e[=c\e[?1;2c").take_reply, "", "other marks get no answer"
+
+# Modes the window asks for.
+t = term(5, 1, "\e[?1h\e[?2004h\e[?25l\e[5 q")
+expect_eq({t.app_cursor, t.bracketed_paste, t.cursor_visible, t.cursor_shape}, {true, true, false, CursorShape::Bar}, "modes")
+expect_eq t.paste("a\r\nb\nc\e[201~d\u{9b}"), "\e[200~a\rb\rc[201~d\e[201~", "paste is cleaned and bracketed"
+feed(t, "\ec")
+expect_eq({t.app_cursor, t.bracketed_paste, t.cursor_visible, t.cursor_shape}, {false, false, true, CursorShape::Block}, "reset")
+expect_eq t.paste("a\tb"), "a\tb", "paste as it is"
+
+# Strings.
+expect_eq term(5, 1, "\e]0;Merhaba dünya\ax").title, "Merhaba dünya", "title, BEL"
+expect_eq term(5, 1, "\e]2;t\e\\x").title, "t", "title, ST"
+expect_eq text(term(9, 1, "a\e]8;;http://x\e\\b\e]8;;\e\\\eP1$r0m\e\\\e_x\e\\c")), "abc", "links, DCS and APC show nothing"
+expect_eq text(term(9, 1, "a\e]0;x\e[1mb")), "ab", "a string cut off by a sequence"
+expect_eq text(term(9, 1, "\e(0lqk\e(Bq")), "┌─┐q", "line drawing"
+expect_eq text(term(9, 1, "a\e[3\r1mb")), "b", "a control character inside a sequence"
+expect_eq text(term(9, 1, "a\e[31\u{18}mb")), "amb", "CAN ends a sequence"
+expect_eq text(term(2, 2, "\e#8")), "EE|EE", "DECALN"

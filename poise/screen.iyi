@@ -1,0 +1,182 @@
+# The visible cells, their cursor and which rows changed. Rows are reached through an
+# index, so scrolling moves row numbers, not cells.
+
+module poise/screen
+
+import std/slice::{Slice, Bytes}
+import std/math::{Math}
+import poise/cell::*
+
+pub class Screen
+  getter cols : Int32
+  getter rows : Int32
+  property x : Int32 = 0
+  property y : Int32 = 0
+  # The last column was written: the next character goes to the next row.
+  property wrap_next : Bool = false
+  # The scroll region, both ends included.
+  property top : Int32 = 0
+  property bottom : Int32
+
+  def initialize(@cols : Int32, @rows : Int32)
+    @bottom = @rows - 1
+    @cells = Slice(Cell).new(@cols * @rows, Cell.new)
+    @index = Slice(Int32).new(@rows) { |i| i }
+    @wrapped = Slice(Bool).new(@rows, false)
+    @dirty = Slice(Bool).new(@rows, true)
+  end
+
+  pub def row(r : Int32) : Slice(Cell)
+    @cells[@index[r] * @cols, @cols]
+  end
+
+  # Whether row r's text goes on in the next row.
+  pub def wrapped?(r : Int32) : Bool
+    @wrapped[@index[r]]
+  end
+
+  pub def wrap(r : Int32, on : Bool) : Nil
+    @wrapped[@index[r]] = on
+  end
+
+  pub def dirty?(r : Int32) : Bool
+    @dirty[r]
+  end
+
+  pub def touch(r : Int32) : Nil
+    @dirty[r] = true
+  end
+
+  pub def touch_all : Nil
+    @dirty.fill(true)
+  end
+
+  pub def clean : Nil
+    @dirty.fill(false)
+  end
+
+  # Writes ASCII bytes at the cursor's row from column x; they must fit.
+  pub def ascii(x : Int32, text : Bytes, attr : UInt32, fg : UInt32, bg : UInt32) : Nil
+    line = row(@y)
+    split(line, x, x + text.size)
+    n = text.size
+    into = line[x, n]
+    i = 0
+    while i < n
+      into[i] = Cell.new(text[i].to_u32, attr, fg, bg)
+      i += 1
+    end
+    @dirty[@y] = true
+  end
+
+  # Writes one character of one or two cells at the cursor's row; it must fit.
+  pub def put(x : Int32, cp : UInt32, wide : Bool, attr : UInt32, fg : UInt32, bg : UInt32) : Nil
+    line = row(@y)
+    split(line, x, x + (wide ? 2 : 1))
+    line[x] = Cell.new(cp, wide ? attr | WIDE : attr, fg, bg)
+    line[x + 1] = Cell.new(0_u32, attr | TAIL, fg, bg) if wide
+    @dirty[@y] = true
+  end
+
+  # Clears the halves that writing [from, to) would leave of two-cell characters.
+  def split(line : Slice(Cell), from : Int32, to : Int32) : Nil
+    line[from - 1] = Cell.new if from > 0 && from < @cols && line[from].attr & TAIL != 0
+    line[to] = Cell.new if to > 0 && to < @cols && line[to].attr & TAIL != 0
+  end
+
+  # Clears [from, to) of row r to blank cells of background bg.
+  pub def erase(r : Int32, from : Int32, to : Int32, bg : UInt32) : Nil
+    from = Math.max(from, 0)
+    to = Math.min(to, @cols)
+    return if from >= to
+    line = row(r)
+    split(line, from, to)
+    line.fill(Cell.new(0_u32, 0_u32, 0_u32, bg), from, to - from)
+    wrap(r, false) if to == @cols
+    @dirty[r] = true
+  end
+
+  # Moves rows top..bottom up by n; the rows that come in are blank.
+  pub def scroll_up(top : Int32, bottom : Int32, n : Int32, bg : UInt32) : Nil
+    turn(top, bottom, Math.min(n, bottom - top + 1), bg, true)
+  end
+
+  pub def scroll_down(top : Int32, bottom : Int32, n : Int32, bg : UInt32) : Nil
+    turn(top, bottom, Math.min(n, bottom - top + 1), bg, false)
+  end
+
+  def turn(top : Int32, bottom : Int32, n : Int32, bg : UInt32, up : Bool) : Nil
+    return if n <= 0
+    n.times do
+      if up
+        gone = @index[top]
+        r = top
+        while r < bottom
+          @index[r] = @index[r + 1]
+          r += 1
+        end
+        @index[bottom] = gone
+      else
+        gone = @index[bottom]
+        r = bottom
+        while r > top
+          @index[r] = @index[r - 1]
+          r -= 1
+        end
+        @index[top] = gone
+      end
+      @cells.fill(Cell.new(0_u32, 0_u32, 0_u32, bg), gone * @cols, @cols)
+      @wrapped[gone] = false
+    end
+    @dirty.fill(true, top, bottom - top + 1)
+  end
+
+  # Opens (n > 0) or closes (n < 0) |n| cells at the cursor.
+  pub def shift(n : Int32, bg : UInt32) : Nil
+    line = row(@y)
+    k = Math.min(n.abs, @cols - @x)
+    return if k == 0
+    split(line, @x, @x)
+    if n > 0
+      split(line, @cols - k, @cols - k)
+      i = @cols - 1
+      while i >= @x + k
+        line[i] = line[i - k]
+        i -= 1
+      end
+      line.fill(Cell.new(0_u32, 0_u32, 0_u32, bg), @x, k)
+    else
+      split(line, @x + k, @x + k)
+      i = @x
+      while i < @cols - k
+        line[i] = line[i + k]
+        i += 1
+      end
+      line.fill(Cell.new(0_u32, 0_u32, 0_u32, bg), @cols - k, k)
+    end
+    wrap(@y, false)
+    @dirty[@y] = true
+  end
+
+  # This screen at another size: rows keep their text, cut or padded, from row `from` on.
+  pub def resized(cols : Int32, rows : Int32, from : Int32) : Screen
+    s = Screen.new(cols, rows)
+    n = Math.min(rows, @rows - from)
+    w = Math.min(cols, @cols)
+    n.times do |r|
+      s.row(r).copy_from(row(from + r)[0, w])
+      # A two-cell character cut in half.
+      s.row(r)[w - 1] = Cell.new if s.row(r)[w - 1].attr & WIDE != 0
+      s.wrap(r, wrapped?(from + r) && cols == @cols)
+    end
+    s.x = Math.min(@x, cols - 1)
+    s.y = (@y - from).clamp(0, rows - 1)
+    s
+  end
+
+  @cells : Slice(Cell)
+  # Row on screen => row in @cells.
+  @index : Slice(Int32)
+  @wrapped : Slice(Bool)
+  @dirty : Slice(Bool)
+end

@@ -1,0 +1,261 @@
+# The lines that scrolled off the top, packed: UTF-8 text and, for a line with colours,
+# runs of them. Lines live in 64 KB chunks, and the oldest chunk is reused for the
+# newest lines, so a full scrollback allocates nothing.
+
+module poise/scrollback
+
+import std/deque::{Deque}
+import std/slice::{Slice, Bytes}
+import poise/cell::*
+import poise/width::{width}
+
+CHUNK = 65_536
+# A run is cells (2 bytes), attributes (2), foreground (4) and background (4).
+RUN = 12
+WRAPPED = 1_u8
+STYLED  = 2_u8
+# More cells than a line has: a line without runs is one run.
+ALL = 0x7FFFFFFF
+
+# Lines grow from the front of data, their 2-byte offsets from its end.
+class Chunk
+  property first : Int64 = 0_i64
+  property count : Int32 = 0
+  property used : Int32 = 0
+  getter data : Bytes = Bytes.new(CHUNK)
+
+  def room : Int32
+    CHUNK - @count * 2 - @used
+  end
+
+  def offset(k : Int32) : Int32
+    get16(@data, CHUNK - 2 * (k + 1))
+  end
+
+  # Where line k ends.
+  def finish(k : Int32) : Int32
+    k + 1 < @count ? offset(k + 1) : @used
+  end
+
+  def add(line : Bytes) : Nil
+    put16(@data, CHUNK - 2 * (@count + 1), @used)
+    @data[@used, line.size].copy_from(line)
+    @used += line.size
+    @count += 1
+  end
+end
+
+pub class Scrollback
+  # Lines kept, and the number of the oldest: lines are numbered from 0 as they come.
+  getter size : Int32 = 0
+  getter first : Int64 = 0_i64
+
+  # Keeps at least the last max lines, whole chunks at a time.
+  def initialize(@max : Int32)
+    @chunks = Deque(Chunk).new
+    @line = Bytes.new(0)
+  end
+
+  # The number the next line gets.
+  pub def next : Int64
+    @first + @size
+  end
+
+  pub def bytes : Int64
+    @chunks.size.to_i64 * CHUNK
+  end
+
+  pub def push(cells : Slice(Cell), wrapped : Bool) : Nil
+    return if @max == 0
+    n = pack(cells, wrapped)
+    if @chunks.empty? || @chunks[@chunks.size - 1].room < n + 2
+      c = recycle || Chunk.new
+      c.first = self.next
+      c.count = 0
+      c.used = 0
+      @chunks.push(c)
+    end
+    @chunks[@chunks.size - 1].add(@line[0, n])
+    @size += 1
+  end
+
+  # Drops the oldest chunk if the others hold enough lines.
+  def recycle : Chunk?
+    return nil if @chunks.empty? || @size - @chunks[0].count < @max
+    c = @chunks.shift
+    @size -= c.count
+    @first += c.count
+    c
+  end
+
+  pub def clear : Nil
+    @first = self.next
+    @size = 0
+    @chunks.clear
+  end
+
+  # Unpacks line number n into cells, cut or padded to its size; true if the line goes
+  # on in the next one.
+  pub def read(n : Int64, into : Slice(Cell)) : Bool
+    if n < @first || n >= self.next
+      into.fill(Cell.new)
+      return false
+    end
+    lo = 0
+    hi = @chunks.size - 1
+    while lo < hi
+      mid = (lo + hi + 1) // 2
+      if @chunks[mid].first <= n
+        lo = mid
+      else
+        hi = mid - 1
+      end
+    end
+    c = @chunks[lo]
+    k = (n - c.first).to_i
+    unpack(c.data, c.offset(k), c.finish(k), into)
+  end
+
+  # Packs cells into @line and answers the length.
+  def pack(cells : Slice(Cell), wrapped : Bool) : Int32
+    size = cells.size
+    unless wrapped
+      while size > 0 && cells[size - 1].blank?
+        size -= 1
+      end
+    end
+    most = 3 + size * (RUN + 4)
+    @line = Bytes.new(most) if @line.size < most
+    runs = 0
+    i = 0
+    while i < size
+      runs += 1 if i == 0 || !cells[i].same_look?(cells[i - 1])
+      i += 1
+    end
+    plain = runs == 0 || (runs == 1 && cells[0].same_look?(Cell.new))
+    @line[0] = (wrapped ? WRAPPED : 0_u8) | (plain ? 0_u8 : STYLED)
+    at = 1
+    unless plain
+      put16(@line, 1, runs)
+      at = 3
+      start = 0
+      i = 1
+      while i <= size
+        if i == size || !cells[i].same_look?(cells[start])
+          c = cells[start]
+          put16(@line, at, i - start)
+          put16(@line, at + 2, (c.attr & 0xFF).to_i)
+          put32(@line, at + 4, c.fg)
+          put32(@line, at + 8, c.bg)
+          at += RUN
+          start = i
+        end
+        i += 1
+      end
+    end
+    i = 0
+    while i < size
+      c = cells[i]
+      at = put_char(@line, at, c.cp == 0 ? 32_u32 : c.cp) if c.attr & TAIL == 0
+      i += 1
+    end
+    at
+  end
+
+  def unpack(d : Bytes, from : Int32, to : Int32, into : Slice(Cell)) : Bool
+    flags = d[from]
+    at = from + 1
+    run = 0
+    left = ALL
+    attr = fg = bg = 0_u32
+    if flags & STYLED != 0
+      run = from + 3
+      at = run + get16(d, from + 1) * RUN
+      left = 0
+    end
+    x = 0
+    while at < to && x < into.size
+      if left <= 0
+        left += get16(d, run)
+        attr = get16(d, run + 2).to_u32
+        fg = get32(d, run + 4)
+        bg = get32(d, run + 8)
+        run += RUN
+      end
+      b = d[at].to_u32
+      if b < 0x80
+        cp = b
+        at += 1
+      elsif b < 0xE0
+        cp = (b & 0x1F) << 6 | (d[at + 1] & 0x3F)
+        at += 2
+      elsif b < 0xF0
+        cp = (b & 0x0F) << 12 | (d[at + 1] & 0x3F).to_u32 << 6 | (d[at + 2] & 0x3F)
+        at += 3
+      else
+        cp = (b & 0x07) << 18 | (d[at + 1] & 0x3F).to_u32 << 12 | (d[at + 2] & 0x3F).to_u32 << 6 | (d[at + 3] & 0x3F)
+        at += 4
+      end
+      if cp >= 0x1100 && width(cp.to_i) == 2
+        # Half of it does not fit: the line was wider when it was written.
+        break if x + 2 > into.size
+        into[x] = Cell.new(cp, attr | WIDE, fg, bg)
+        into[x + 1] = Cell.new(0_u32, attr | TAIL, fg, bg)
+        x += 2
+        left -= 2
+      else
+        into[x] = Cell.new(cp, attr, fg, bg)
+        x += 1
+        left -= 1
+      end
+    end
+    into.fill(Cell.new, x, into.size - x) if x < into.size
+    flags & WRAPPED != 0
+  end
+
+  @chunks : Deque(Chunk)
+  # The line being packed; kept, so packing allocates only for a longer line.
+  @line : Bytes
+end
+
+def put16(b : Bytes, at : Int32, v : Int32) : Nil
+  b[at] = (v & 0xFF).to_u8
+  b[at + 1] = (v >> 8).to_u8
+end
+
+def get16(b : Bytes, at : Int32) : Int32
+  b[at].to_i | b[at + 1].to_i << 8
+end
+
+def put32(b : Bytes, at : Int32, v : UInt32) : Nil
+  put16(b, at, (v & 0xFFFF).to_i)
+  put16(b, at + 2, (v >> 16).to_i)
+end
+
+def get32(b : Bytes, at : Int32) : UInt32
+  get16(b, at).to_u32 | get16(b, at + 2).to_u32 << 16
+end
+
+# cp as UTF-8 at at; answers where it ends.
+def put_char(b : Bytes, at : Int32, cp : UInt32) : Int32
+  if cp < 0x80
+    b[at] = cp.to_u8
+    return at + 1
+  end
+  if cp < 0x800
+    b[at] = (0xC0 | cp >> 6).to_u8
+    b[at + 1] = (0x80 | cp & 0x3F).to_u8
+    return at + 2
+  end
+  if cp < 0x10000
+    b[at] = (0xE0 | cp >> 12).to_u8
+    b[at + 1] = (0x80 | (cp >> 6) & 0x3F).to_u8
+    b[at + 2] = (0x80 | cp & 0x3F).to_u8
+    return at + 3
+  end
+  b[at] = (0xF0 | cp >> 18).to_u8
+  b[at + 1] = (0x80 | (cp >> 12) & 0x3F).to_u8
+  b[at + 2] = (0x80 | (cp >> 6) & 0x3F).to_u8
+  b[at + 3] = (0x80 | cp & 0x3F).to_u8
+  at + 4
+end

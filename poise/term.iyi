@@ -1,0 +1,908 @@
+# The terminal: bytes from the shell in, cells out. Knows nothing of any operating
+# system; `feed` it output, draw its rows, send `take_reply` back.
+
+module poise/term
+
+import std/math::{Math}
+import std/slice::{Slice, Bytes}
+import std/static_array
+import std/text
+import std/unicode::{Unicode}
+import poise/cell::*
+import poise/screen::{Screen}
+import poise/scrollback::{Scrollback}
+import poise/width::{width}
+
+pub MAX_COLS = 1000
+pub MAX_ROWS = 500
+MAX_PARAMS = 32
+MAX_TITLE  = 1024
+
+# DEC special graphics, for the bytes 0x60 to 0x7E.
+GRAPHICS = "◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·".chars
+
+enum State
+  Ground
+  Escape
+  # After ESC and one of ( ) * + # % and space: one more byte.
+  Designate
+  Csi
+  Osc
+  # DCS, SOS, PM, APC: skipped.
+  Skip
+  # ESC inside one of the last two.
+  End
+end
+
+pub enum CursorShape
+  Block
+  Underline
+  Bar
+end
+
+# What ESC 7 keeps.
+struct Saved
+  getter x : Int32
+  getter y : Int32
+  getter attr : UInt32
+  getter fg : UInt32
+  getter bg : UInt32
+  getter origin : Bool
+  getter graphics : Bool
+
+  def initialize(@x : Int32 = 0, @y : Int32 = 0, @attr : UInt32 = 0_u32, @fg : UInt32 = 0_u32, @bg : UInt32 = 0_u32, @origin : Bool = false, @graphics : Bool = false)
+  end
+end
+
+# A place in the text: a line's number (see `Term#top_line`) and a column.
+pub struct Place
+  getter line : Int64
+  getter col : Int32
+
+  def initialize(@line : Int64, @col : Int32)
+  end
+
+  pub def before?(o : Place) : Bool
+    @line < o.line || (@line == o.line && @col < o.col)
+  end
+end
+
+pub class Term
+  getter scrollback : Scrollback
+  getter title : String = ""
+  getter cursor_shape : CursorShape = CursorShape::Block
+  getter cursor_visible : Bool = true
+  # Arrow keys send ESC O, not ESC [.
+  getter app_cursor : Bool = false
+  # Pasted text goes between ESC [200~ and ESC [201~.
+  getter bracketed_paste : Bool = false
+  # Lines the view is scrolled back from the newest.
+  getter view : Int32 = 0
+  getter selection : Tuple(Place, Place)? = nil
+
+  def initialize(cols : Int32, rows : Int32, scrollback : Int32 = 10_000)
+    cols = cols.clamp(1, MAX_COLS)
+    rows = rows.clamp(1, MAX_ROWS)
+    @scrollback = Scrollback.new(scrollback)
+    @main = Screen.new(cols, rows)
+    @alt = Screen.new(cols, rows)
+    @s = @main
+    @tabs = default_tabs
+    @params = StaticArray(Int32, MAX_PARAMS).new(0)
+    @sub = StaticArray(Bool, MAX_PARAMS).new(false)
+    @scratch = Slice(Cell).new(cols, Cell.new)
+  end
+
+  pub def cols : Int32
+    @s.cols
+  end
+
+  pub def rows : Int32
+    @s.rows
+  end
+
+  pub def alternate? : Bool
+    @on_alt
+  end
+
+  # ---- What the window draws ----
+
+  # The number of the line at the top of the view. Lines are numbered as they were
+  # written, so a line keeps its number when it scrolls away.
+  pub def top_line : Int64
+    @scrollback.next - @view
+  end
+
+  # The cells of line n; valid until the next call.
+  pub def line(n : Int64) : Slice(Cell)
+    r = n - @scrollback.next
+    return @s.row(r.to_i) if r >= 0 && r < rows
+    @scrollback.read(n, @scratch)
+    @scratch
+  end
+
+  # The cursor's row in the view, or nil when it is hidden or scrolled out.
+  pub def cursor_row : Int32?
+    r = @s.y + @view
+    @cursor_visible && r < rows ? r : nil
+  end
+
+  pub def cursor_col : Int32
+    @s.x
+  end
+
+  pub def dirty?(r : Int32) : Bool
+    @view > 0 || @s.dirty?(r)
+  end
+
+  pub def clean : Nil
+    @s.clean
+  end
+
+  pub def touch_all : Nil
+    @s.touch_all
+  end
+
+  # Moves the view n lines back (or forward, n < 0).
+  pub def scroll_view(n : Int32) : Nil
+    most = alternate? ? 0 : @scrollback.size
+    to = (@view.to_i64 + n).clamp(0_i64, most.to_i64).to_i
+    return if to == @view
+    @view = to
+    touch_all
+  end
+
+  # ---- Selection ----
+
+  # Selects from one place to another, both included, in either order.
+  pub def select(a : Place, b : Place) : Nil
+    @selection = b.before?(a) ? {b, a} : {a, b}
+    touch_all
+  end
+
+  pub def deselect : Nil
+    return if @selection.nil?
+    @selection = nil
+    touch_all
+  end
+
+  # The selected columns of line n, end excluded; nil if there are none.
+  pub def selected(n : Int64) : Tuple(Int32, Int32)?
+    s = @selection
+    return nil unless s
+    a, b = s
+    return nil if n < a.line || n > b.line
+    {n == a.line ? a.col : 0, n == b.line ? Math.min(b.col + 1, cols) : cols}
+  end
+
+  # The selected text: a wrapped line is one line, spaces at a line's end are dropped.
+  pub def selected_text : String
+    s = @selection
+    return "" unless s
+    a, b = s
+    from = Math.max(a.line, @scrollback.first)
+    to = Math.min(b.line, @scrollback.next + rows - 1)
+    String.build do |io|
+      n = from
+      while n <= to
+        goes_on = false
+        cells = @scratch
+        r = n - @scrollback.next
+        if r >= 0
+          cells = @s.row(r.to_i)
+          goes_on = @s.wrapped?(r.to_i)
+        else
+          goes_on = @scrollback.read(n, @scratch)
+        end
+        x0, x1 = selected(n) || {0, 0}
+        unless goes_on
+          while x1 > x0 && cells[x1 - 1].cp <= 32 && cells[x1 - 1].attr & TAIL == 0
+            x1 -= 1
+          end
+        end
+        while x0 < x1
+          c = cells[x0]
+          io << (c.cp == 0 ? ' ' : c.cp.to_i.chr) if c.attr & TAIL == 0
+          x0 += 1
+        end
+        io << '\n' unless goes_on || n == to
+        n += 1
+      end
+    end
+  end
+
+  # ---- To the shell ----
+
+  # What the terminal answers to the shell's questions since the last call.
+  pub def take_reply : String
+    r = @reply
+    @reply = ""
+    r
+  end
+
+  # Text from the clipboard as the shell should get it: line ends as Enter, and no
+  # control characters, so a paste cannot end its own bracket or send keys.
+  pub def paste(text : String) : String
+    String.build do |io|
+      io << "\e[200~" if @bracketed_paste
+      cr = false
+      text.each_char do |c|
+        io << '\r' if c == '\r' || (c == '\n' && !cr)
+        cr = c == '\r'
+        o = c.ord
+        io << c if c == '\t' || (o >= 0x20 && o != 0x7F && !(o >= 0x80 && o < 0xA0))
+      end
+      io << "\e[201~" if @bracketed_paste
+    end
+  end
+
+  # ---- Size ----
+
+  # shortcut: lines are cut, not wrapped anew; the console on Windows sends the visible
+  # ones again. Rewrap the scrollback when someone misses it.
+  pub def resize(cols : Int32, rows : Int32) : Nil
+    cols = cols.clamp(1, MAX_COLS)
+    rows = rows.clamp(1, MAX_ROWS)
+    return if cols == self.cols && rows == self.rows
+    # Rows above the cursor that no longer fit scroll away.
+    over = Math.max(0, @main.y - rows + 1)
+    over.times { |r| keep(r) }
+    @main = @main.resized(cols, rows, over)
+    @alt = @alt.resized(cols, rows, Math.max(0, @alt.y - rows + 1))
+    @s = @on_alt ? @alt : @main
+    @tabs = default_tabs(cols)
+    @scratch = Slice(Cell).new(cols, Cell.new)
+    @view = Math.min(@view, @scrollback.size)
+    @selection = nil
+  end
+
+  def default_tabs(cols : Int32 = self.cols) : Slice(Bool)
+    Slice(Bool).new(cols) { |i| i % 8 == 0 }
+  end
+
+  # Main screen row r goes to the scrollback.
+  def keep(r : Int32) : Nil
+    @scrollback.push(@main.row(r), @main.wrapped?(r))
+    @view = Math.min(@view + 1, @scrollback.size) if @view > 0
+  end
+
+  # ---- Output ----
+
+  pub def feed(data : Bytes) : Nil
+    i = 0
+    n = data.size
+    while i < n
+      b = data[i]
+      if @state.ground? && @need == 0 && b >= 0x20 && b < 0x7F
+        j = i + 1
+        while j < n && data[j] >= 0x20 && data[j] < 0x7F
+          j += 1
+        end
+        ascii(data[i, j - i])
+        i = j
+      else
+        byte(b)
+        i += 1
+      end
+    end
+  end
+
+  def byte(b : UInt8) : Nil
+    case @state
+    when State::Ground
+      return utf8(b) if b >= 0x80 || @need > 0
+      b < 0x20 || b == 0x7F ? control(b) : ascii(Bytes.new(1, b))
+    when State::Osc
+      if b == 0x07
+        osc
+        @state = State::Ground
+      elsif b == 0x1B
+        @string_state = @state
+        @state = State::End
+      elsif b == 0x18 || b == 0x1A
+        @state = State::Ground
+      elsif @text.size < MAX_TITLE
+        @text << b
+      end
+    when State::Skip
+      if b == 0x1B
+        @string_state = @state
+        @state = State::End
+      elsif b == 0x18 || b == 0x1A
+        @state = State::Ground
+      end
+    when State::End
+      osc if b == 0x5C && @string_state.osc?
+      @state = State::Ground
+      # Not ESC \: the string was cut off by a new sequence.
+      unless b == 0x5C
+        @state = State::Escape
+        byte(b)
+      end
+    else
+      # Control characters work inside sequences too.
+      if b == 0x1B
+        @state = State::Escape
+      elsif b == 0x18 || b == 0x1A
+        @state = State::Ground
+      elsif b < 0x20
+        control(b)
+      elsif b < 0x7F
+        case @state
+        when State::Escape then escape(b)
+        when State::Csi    then csi_byte(b)
+        else
+          @graphics = b == 0x30 if @designate == 0x28
+          alignment if @designate == 0x23 && b == 0x38
+          @state = State::Ground
+        end
+      elsif b >= 0x80
+        @state = State::Ground
+        utf8(b)
+      end
+    end
+  end
+
+  # ---- Characters ----
+
+  def ascii(text : Bytes) : Nil
+    if @graphics || @insert
+      text.each { |b| char(@graphics && b >= 0x60 ? GRAPHICS[b.to_i - 0x60].ord : b.to_i) }
+      return
+    end
+    @last = text[text.size - 1].to_i
+    i = 0
+    while i < text.size
+      next_row if @s.wrap_next
+      room = @s.cols - @s.x
+      n = Math.min(room, text.size - i)
+      @s.ascii(@s.x, text[i, n], @attr, @fg, @bg)
+      i += n
+      if n < room
+        @s.x += n
+      else
+        @s.x = @s.cols - 1
+        @s.wrap_next = @autowrap
+        # Without wrapping, the last column shows the last character.
+        i = text.size - 1 if !@autowrap && i < text.size - 1
+      end
+    end
+  end
+
+  def utf8(b : UInt8) : Nil
+    if @need > 0
+      if b & 0xC0 == 0x80
+        @cp = @cp << 6 | (b & 0x3F)
+        @need -= 1
+        return if @need > 0
+        # Overlong forms, surrogates and what lies past the last code point.
+        bad = @cp < @least || (@cp >= 0xD800 && @cp < 0xE000) || @cp > 0x10FFFF
+        return char(bad ? 0xFFFD : @cp)
+      end
+      @need = 0
+      char(0xFFFD)
+      return byte(b) if b < 0x80
+    end
+    if b >= 0xC2 && b < 0xE0
+      start(1, b & 0x1F, 0x80)
+    elsif b >= 0xE0 && b < 0xF0
+      start(2, b & 0x0F, 0x800)
+    elsif b >= 0xF0 && b < 0xF5
+      start(3, b & 0x07, 0x10000)
+    else
+      char(0xFFFD)
+    end
+  end
+
+  def start(need : Int32, bits : UInt8, least : Int32) : Nil
+    @need = need
+    @cp = bits.to_i
+    @least = least
+  end
+
+  def char(cp : Int32) : Nil
+    # C1 controls written as UTF-8 show nothing.
+    return if cp >= 0x80 && cp < 0xA0
+    w = cp < 0x300 ? 1 : width(cp)
+    return combine(cp) if w == 0
+    @last = cp
+    w = 1 if @s.cols < 2
+    next_row if @s.wrap_next
+    if @s.x + w > @s.cols
+      # A two-cell character does not fit in the last column.
+      if @autowrap
+        next_row
+      else
+        @s.x = @s.cols - w
+      end
+    end
+    @s.shift(w, @bg) if @insert
+    @s.put(@s.x, cp.to_u32, w == 2, @attr, @fg, @bg)
+    if @s.x + w < @s.cols
+      @s.x += w
+    else
+      @s.x = @s.cols - 1
+      @s.wrap_next = @autowrap
+    end
+  end
+
+  # A combining mark joins the character before it when Unicode has the two as one.
+  # shortcut: the others, and emoji joiners, are dropped; cells hold one code point.
+  # Give cells a side table of clusters when a script that needs them is asked for.
+  def combine(mark : Int32) : Nil
+    x = @s.wrap_next ? @s.x : @s.x - 1
+    return if x < 0
+    line = @s.row(@s.y)
+    x -= 1 if x > 0 && line[x].attr & TAIL != 0
+    c = line[x]
+    return if c.cp <= 32
+    one = Unicode.normalize("#{c.cp.to_i.chr}#{mark.chr}")
+    return unless one.size == 1
+    one.each_char { |ch| line[x] = Cell.new(ch.ord.to_u32, c.attr, c.fg, c.bg) }
+    @s.touch(@s.y)
+  end
+
+  def next_row : Nil
+    @s.wrap(@s.y, true)
+    @s.x = 0
+    index
+  end
+
+  # ---- Control characters and escapes ----
+
+  def control(b : UInt8) : Nil
+    case b
+    when 0x08
+      move(@s.x - 1, @s.y)
+    when 0x09
+      tab(1)
+    when 0x0A, 0x0B, 0x0C
+      index
+    when 0x0D
+      move(0, @s.y)
+    when 0x1B
+      @state = State::Escape
+    end
+  end
+
+  def move(x : Int32, y : Int32) : Nil
+    @s.x = x.clamp(0, @s.cols - 1)
+    @s.y = y.clamp(0, @s.rows - 1)
+    @s.wrap_next = false
+  end
+
+  # CUP and its kin count from the scroll region with origin mode on.
+  def place(x : Int32, y : Int32) : Nil
+    return move(x, y) unless @origin
+    move(x, (y + @s.top).clamp(@s.top, @s.bottom))
+  end
+
+  # Up and down stop at the scroll region's edge when they start inside it.
+  def up(n : Int32) : Nil
+    move(@s.x, Math.max(@s.y - n, @s.y >= @s.top ? @s.top : 0))
+  end
+
+  def down(n : Int32) : Nil
+    move(@s.x, Math.min(@s.y + n, @s.y <= @s.bottom ? @s.bottom : @s.rows - 1))
+  end
+
+  def tab(n : Int32) : Nil
+    x = @s.x
+    step = n < 0 ? -1 : 1
+    Math.min(n.abs, @s.cols).times do
+      x += step
+      while x > 0 && x < @s.cols && !@tabs[x]
+        x += step
+      end
+    end
+    move(x, @s.y)
+  end
+
+  # Down one row, scrolling at the bottom of the region.
+  def index : Nil
+    @s.wrap_next = false
+    if @s.y == @s.bottom
+      scroll(1)
+    elsif @s.y < @s.rows - 1
+      @s.y += 1
+    end
+  end
+
+  def reverse_index : Nil
+    @s.wrap_next = false
+    if @s.y == @s.top
+      @s.scroll_down(@s.top, @s.bottom, 1, @bg)
+    elsif @s.y > 0
+      @s.y -= 1
+    end
+  end
+
+  # Scrolls the region up; rows that leave the top of the main screen are kept.
+  def scroll(n : Int32) : Nil
+    n = Math.min(n, @s.bottom - @s.top + 1)
+    n.times { |r| keep(r) } if @s.top == 0 && !alternate?
+    @s.scroll_up(@s.top, @s.bottom, n, @bg)
+  end
+
+  def escape(b : UInt8) : Nil
+    @state = State::Ground
+    case b
+    when '['.ord
+      @state = State::Csi
+      @count = 0
+      @started = false
+      @mark = 0_u8
+      @between = 0_u8
+      @params[0] = 0
+      @sub[0] = false
+    when ']'.ord
+      @state = State::Osc
+      @text.clear
+    when 'P'.ord, 'X'.ord, '^'.ord, '_'.ord
+      @state = State::Skip
+    when '('.ord, ')'.ord, '*'.ord, '+'.ord, '#'.ord, '%'.ord, ' '.ord
+      @state = State::Designate
+      @designate = b
+    when '7'.ord then save
+    when '8'.ord then restore
+    when 'D'.ord then index
+    when 'E'.ord
+      @s.x = 0
+      index
+    when 'H'.ord then @tabs[@s.x] = true
+    when 'M'.ord then reverse_index
+    when 'c'.ord then reset
+    end
+  end
+
+  def save : Nil
+    @saved = Saved.new(@s.x, @s.y, @attr, @fg, @bg, @origin, @graphics)
+  end
+
+  def restore : Nil
+    s = @saved
+    @attr = s.attr
+    @fg = s.fg
+    @bg = s.bg
+    @origin = s.origin
+    @graphics = s.graphics
+    move(s.x, s.y)
+  end
+
+  def reset : Nil
+    soft_reset
+    @s = @main
+    @on_alt = false
+    @view = 0
+    @selection = nil
+    @tabs = default_tabs
+    @title = ""
+    @saved = Saved.new
+    move(0, 0)
+    rows.times { |r| @s.erase(r, 0, cols, 0_u32) }
+    touch_all
+  end
+
+  def soft_reset : Nil
+    @attr = @fg = @bg = 0_u32
+    @graphics = @insert = @origin = @app_cursor = @bracketed_paste = false
+    @autowrap = @cursor_visible = true
+    @cursor_shape = CursorShape::Block
+    @s.top = 0
+    @s.bottom = rows - 1
+  end
+
+  # ESC # 8: the screen filled with E.
+  def alignment : Nil
+    rows.times do |r|
+      @s.row(r).fill(Cell.new(0x45_u32))
+      @s.wrap(r, false)
+    end
+    move(0, 0)
+    touch_all
+  end
+
+  # Only the title: 0 and 2. Others (links, colours, the clipboard) are ignored.
+  def osc : Nil
+    return if @text.size < 2 || @text[1] != 0x3B || (@text[0] != 0x30 && @text[0] != 0x32)
+    raw = String.build do |io|
+      i = 2
+      while i < @text.size
+        io.write_byte(@text[i]) if @text[i] >= 0x20
+        i += 1
+      end
+    end
+    # each_char reads invalid UTF-8 as U+FFFD, so the title is valid whatever came.
+    @title = String.build { |io| raw.each_char { |c| io << c } }
+  end
+
+  # ---- CSI ----
+
+  def csi_byte(b : UInt8) : Nil
+    if b >= 0x30 && b <= 0x39
+      @started = true
+      return if @count >= MAX_PARAMS
+      v = @params[@count] * 10 + (b - 0x30)
+      @params[@count] = Math.min(v, 65_535)
+    elsif b == 0x3B || b == 0x3A
+      @started = true
+      @count += 1 if @count < MAX_PARAMS
+      if @count < MAX_PARAMS
+        @params[@count] = 0
+        @sub[@count] = b == 0x3A
+      end
+    elsif b >= 0x3C && b <= 0x3F
+      @mark = b
+    elsif b < 0x30
+      @between = b
+    else
+      @state = State::Ground
+      @count = Math.min(@count + 1, MAX_PARAMS) if @started
+      csi(b)
+    end
+  end
+
+  # Parameter i, or least if it is missing or less.
+  def arg(i : Int32, least : Int32 = 0) : Int32
+    i < @count ? Math.max(@params[i], least) : least
+  end
+
+  def csi(b : UInt8) : Nil
+    if @between != 0
+      shape(arg(0)) if @between == 0x20 && b == 'q'.ord && @mark == 0
+      soft_reset if @between == 0x21 && b == 'p'.ord
+      return
+    end
+    if @mark != 0
+      return unless @mark == '?'.ord || (@mark == '>'.ord && b == 'c'.ord)
+      case b
+      when 'h'.ord then @count.times { |i| mode(@params[i], true) }
+      when 'l'.ord then @count.times { |i| mode(@params[i], false) }
+      when 'J'.ord then erase_display(arg(0))
+      when 'K'.ord then erase_line(arg(0))
+      when 'c'.ord then @reply += "\e[>0;0;0c" if @mark == '>'.ord && arg(0) == 0
+      end
+      return
+    end
+    n = arg(0, 1)
+    case b
+    when '@'.ord then @s.wrap_next = false; @s.shift(n, @bg)
+    when 'A'.ord then up(n)
+    when 'B'.ord, 'e'.ord then down(n)
+    when 'C'.ord, 'a'.ord then move(@s.x + n, @s.y)
+    when 'D'.ord then move(@s.x - n, @s.y)
+    when 'E'.ord then down(n); @s.x = 0
+    when 'F'.ord then up(n); @s.x = 0
+    when 'G'.ord, '`'.ord then move(n - 1, @s.y)
+    when 'H'.ord, 'f'.ord then place(arg(1, 1) - 1, n - 1)
+    when 'I'.ord then tab(n)
+    when 'J'.ord then erase_display(arg(0))
+    when 'K'.ord then erase_line(arg(0))
+    when 'L'.ord then insert_lines(n, true)
+    when 'M'.ord then insert_lines(n, false)
+    when 'P'.ord then @s.wrap_next = false; @s.shift(-n, @bg)
+    when 'S'.ord then scroll(n)
+    when 'T'.ord then @s.scroll_down(@s.top, @s.bottom, n, @bg)
+    when 'X'.ord then @s.wrap_next = false; @s.erase(@s.y, @s.x, @s.x + n, @bg)
+    when 'Z'.ord then tab(-n)
+    when 'b'.ord then repeat(n)
+    when 'c'.ord then @reply += "\e[?62;22c" if arg(0) == 0
+    when 'd'.ord then place(@s.x, n - 1)
+    when 'g'.ord
+      @tabs[@s.x] = false if arg(0) == 0
+      @tabs.fill(false) if arg(0) == 3
+    when 'h'.ord then @insert = true if arg(0) == 4
+    when 'l'.ord then @insert = false if arg(0) == 4
+    when 'm'.ord then sgr
+    when 'n'.ord
+      @reply += "\e[0n" if arg(0) == 5
+      @reply += "\e[#{@s.y + 1 - (@origin ? @s.top : 0)};#{@s.x + 1}R" if arg(0) == 6
+    when 'r'.ord then region(n - 1, arg(1) == 0 ? rows - 1 : arg(1) - 1)
+    when 's'.ord then save
+    when 'u'.ord then restore
+    end
+  end
+
+  def region(top : Int32, bottom : Int32) : Nil
+    bottom = Math.min(bottom, rows - 1)
+    return if top >= bottom
+    @s.top = top
+    @s.bottom = bottom
+    place(0, 0)
+  end
+
+  def shape(n : Int32) : Nil
+    @cursor_shape = n == 3 || n == 4 ? CursorShape::Underline : n == 5 || n == 6 ? CursorShape::Bar : CursorShape::Block
+  end
+
+  # As many as fill the screen are enough; more would only take time.
+  def repeat(n : Int32) : Nil
+    return if @last == 0
+    Math.min(n, rows * cols).times { char(@last) }
+  end
+
+  def insert_lines(n : Int32, insert : Bool) : Nil
+    return if @s.y < @s.top || @s.y > @s.bottom
+    @s.x = 0
+    @s.wrap_next = false
+    if insert
+      @s.scroll_down(@s.y, @s.bottom, n, @bg)
+    else
+      @s.scroll_up(@s.y, @s.bottom, n, @bg)
+    end
+  end
+
+  def erase_line(how : Int32) : Nil
+    @s.wrap_next = false
+    case how
+    when 0 then @s.erase(@s.y, @s.x, cols, @bg)
+    when 1 then @s.erase(@s.y, 0, @s.x + 1, @bg)
+    when 2 then @s.erase(@s.y, 0, cols, @bg)
+    end
+  end
+
+  def erase_display(how : Int32) : Nil
+    @s.wrap_next = false
+    case how
+    when 0
+      @s.erase(@s.y, @s.x, cols, @bg)
+      (@s.y + 1...rows).each { |r| @s.erase(r, 0, cols, @bg) }
+    when 1
+      (0...@s.y).each { |r| @s.erase(r, 0, cols, @bg) }
+      @s.erase(@s.y, 0, @s.x + 1, @bg)
+    when 2
+      rows.times { |r| @s.erase(r, 0, cols, @bg) }
+    when 3
+      @scrollback.clear
+      @view = 0
+      @selection = nil
+      touch_all
+    end
+  end
+
+  def mode(n : Int32, on : Bool) : Nil
+    case n
+    when 1 then @app_cursor = on
+    when 6
+      @origin = on
+      place(0, 0)
+    when 7 then @autowrap = on
+    when 25 then @cursor_visible = on
+    when 47, 1047 then alternate(on)
+    when 1048 then on ? save : restore
+    when 1049
+      save if on
+      alternate(on)
+      restore unless on
+    when 2004 then @bracketed_paste = on
+    end
+  end
+
+  # shortcut: one saved cursor for both screens; xterm keeps one each. Split it if a
+  # program that saves on the alternate screen comes back to a wrong place.
+  def alternate(on : Bool) : Nil
+    return if on == alternate?
+    x = @s.x
+    y = @s.y
+    @s = on ? @alt : @main
+    @on_alt = on
+    rows.times { |r| @s.erase(r, 0, cols, 0_u32) } if on
+    move(x, y)
+    @view = 0
+    @selection = nil
+    touch_all
+  end
+
+  def sgr : Nil
+    if @count == 0
+      @attr = @fg = @bg = 0_u32
+      return
+    end
+    i = 0
+    while i < @count
+      p = @params[i]
+      case p
+      when 0  then @attr = @fg = @bg = 0_u32
+      when 1  then @attr |= BOLD
+      when 2  then @attr |= DIM
+      when 3  then @attr |= ITALIC
+      when 4
+        # 4:0 is no underline; 4:3 and the other styles draw a plain one.
+        none = i + 1 < @count && @sub[i + 1] && @params[i + 1] == 0
+        @attr = none ? @attr & ~UNDERLINE : @attr | UNDERLINE
+      when 7  then @attr |= INVERSE
+      when 8  then @attr |= HIDDEN
+      when 9  then @attr |= STRIKE
+      when 21 then @attr |= UNDERLINE
+      when 22 then @attr &= ~(BOLD | DIM)
+      when 23 then @attr &= ~ITALIC
+      when 24 then @attr &= ~UNDERLINE
+      when 27 then @attr &= ~INVERSE
+      when 28 then @attr &= ~HIDDEN
+      when 29 then @attr &= ~STRIKE
+      when 30..37 then @fg = PALETTE | (p - 30)
+      when 39 then @fg = 0_u32
+      when 40..47 then @bg = PALETTE | (p - 40)
+      when 49 then @bg = 0_u32
+      when 90..97 then @fg = PALETTE | (p - 82)
+      when 100..107 then @bg = PALETTE | (p - 92)
+      when 38, 48
+        c, i = colour(i)
+        if c
+          p == 38 ? (@fg = c) : (@bg = c)
+        end
+      end
+      i += 1
+      # Sub-parameters nobody read belong to the parameter before them.
+      while i < @count && @sub[i]
+        i += 1
+      end
+    end
+  end
+
+  # The colour after a 38 or 48 at i, and the last parameter it took:
+  # 5;n, 2;r;g;b, 5:n, 2:r:g:b or 2::r:g:b.
+  def colour(i : Int32) : Tuple(UInt32?, Int32)
+    return {nil, i} if i + 1 >= @count
+    colons = @sub[i + 1]
+    last = i + 1
+    if colons
+      while last + 1 < @count && @sub[last + 1]
+        last += 1
+      end
+    end
+    case @params[i + 1]
+    when 5
+      return {nil, last} if i + 2 >= @count || (colons && last < i + 2)
+      return {PALETTE | Math.min(@params[i + 2], 255), Math.max(last, i + 2)}
+    when 2
+      # With a colour space before the channels there is one more.
+      at = colons && last - i >= 5 ? i + 3 : i + 2
+      return {nil, colons ? last : @count - 1} if at + 2 >= @count || (colons && last < at + 2)
+      r = Math.min(@params[at], 255).to_u32
+      g = Math.min(@params[at + 1], 255).to_u32
+      b = Math.min(@params[at + 2], 255).to_u32
+      return {RGB | r << 16 | g << 8 | b, Math.max(last, at + 2)}
+    end
+    {nil, last}
+  end
+
+  @main : Screen
+  @alt : Screen
+  # The one in use.
+  @s : Screen
+  @on_alt : Bool = false
+  @saved : Saved = Saved.new
+  @tabs : Slice(Bool)
+  @scratch : Slice(Cell)
+  @reply : String = ""
+
+  # How characters are written now.
+  @attr : UInt32 = 0_u32
+  @fg : UInt32 = 0_u32
+  @bg : UInt32 = 0_u32
+  @graphics : Bool = false
+  @insert : Bool = false
+  @autowrap : Bool = true
+  @origin : Bool = false
+  # The last character written, for REP.
+  @last : Int32 = 0
+
+  @state : State = State::Ground
+  @string_state : State = State::Ground
+  @designate : UInt8 = 0_u8
+  @text : Array(UInt8) = [] of UInt8
+  # A UTF-8 character under way: bytes to come, bits so far, its least valid value.
+  @need : Int32 = 0
+  @cp : Int32 = 0
+  @least : Int32 = 0
+
+  @params : StaticArray(Int32, 32)
+  # Whether the parameter followed a colon.
+  @sub : StaticArray(Bool, 32)
+  @count : Int32 = 0
+  @started : Bool = false
+  # < = > ? before the parameters, and the last byte between them and the final one.
+  @mark : UInt8 = 0_u8
+  @between : UInt8 = 0_u8
+end

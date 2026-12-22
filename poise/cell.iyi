@@ -1,0 +1,38 @@
+# One character cell: a code point and how it looks. 16 bytes.
+
+module poise/cell
+
+pub BOLD      = 0x01_u32
+pub DIM       = 0x02_u32
+pub ITALIC    = 0x04_u32
+pub UNDERLINE = 0x08_u32
+pub INVERSE   = 0x10_u32
+pub STRIKE    = 0x20_u32
+pub HIDDEN    = 0x40_u32
+# The left half of a two-cell character, and its right half (which holds no character).
+pub WIDE = 0x100_u32
+pub TAIL = 0x200_u32
+
+# A colour is 0 (the default), PALETTE | index or RGB | 0xRRGGBB.
+pub PALETTE = 0x01000000_u32
+pub RGB     = 0x02000000_u32
+
+pub struct Cell
+  # 0 for a cell nothing was written to.
+  getter cp : UInt32
+  getter attr : UInt32
+  getter fg : UInt32
+  getter bg : UInt32
+
+  def initialize(@cp : UInt32 = 0_u32, @attr : UInt32 = 0_u32, @fg : UInt32 = 0_u32, @bg : UInt32 = 0_u32)
+  end
+
+  # Draws nothing but the default background.
+  pub def blank? : Bool
+    (@cp == 0 || @cp == 32) && @bg == 0 && @attr & (UNDERLINE | INVERSE | STRIKE) == 0
+  end
+
+  pub def same_look?(o : Cell) : Bool
+    @fg == o.fg && @bg == o.bg && (@attr ^ o.attr) & 0xFF == 0
+  end
+end

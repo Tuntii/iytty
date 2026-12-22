@@ -1,0 +1,107 @@
+# Whatever arrives, the terminal must not fail, and how the bytes are cut into reads
+# must not matter.
+
+module test/fuzz_test
+
+import std/slice::{Slice, Bytes}
+import poise/term::{Term, Place}
+import poise/cell::*
+import test/helper::*
+
+class Random
+  def initialize(@x : UInt64)
+  end
+
+  def below(n : Int32) : Int32
+    @x ^= @x << 13
+    @x ^= @x >> 7
+    @x ^= @x << 17
+    (@x % n.to_u64).to_i
+  end
+end
+
+FINALS = "@ABCDEFGHIJKLMPSTXZ`abcdefghlmnpqrsu"
+PIECES = ["漢", "ş", "g\u{306}", "\r\n", "\t", "\b", "\e7", "\e8", "\eM", "\eD", "\e(0", "\e(B", "\ec", "\e]0;t\a",
+          "\e[?1049h", "\e[?1049l", "\e[?6h", "\e[?6l", "\e[?7l", "\e[?7h", "\e[4h", "\e[4l", "\e[3J", "\e#8", "\eP", "\e\\", "\u{18}"]
+
+def noise(r : Random, n : Int32) : Array(UInt8)
+  out_ = [] of UInt8
+  while out_.size < n
+    case r.below(6)
+    when 0
+      out_ << r.below(256).to_u8
+    when 1
+      PIECES[r.below(PIECES.size)].each_byte { |b| out_ << b }
+    when 2, 3
+      s = String.build do |io|
+        io << "\e[" << ["", "?", ">", ""][r.below(4)]
+        r.below(5).times { |i| io << [";", ":", ";"][r.below(3)] if i > 0; io << [0, 1, 2, 3, 5, 38, 48, 80, 99_999][r.below(9)] }
+        io << FINALS.byte_at(r.below(FINALS.bytesize)).to_i.chr
+      end
+      s.each_byte { |b| out_ << b }
+    else
+      r.below(30).times { out_ << (32 + r.below(95)).to_u8 }
+    end
+  end
+  out_
+end
+
+def slice(a : Array(UInt8), from : Int32, n : Int32) : Bytes
+  Slice(UInt8).new(n) { |i| a[from + i] }
+end
+
+def check(t : Term) : Nil
+  expect t.cursor_col >= 0 && t.cursor_col < t.cols, "cursor column #{t.cursor_col} of #{t.cols}"
+  n = t.top_line
+  while n < t.top_line + t.rows
+    cells = t.line(n)
+    expect_eq cells.size, t.cols, "a line's size"
+    # Every left half has its right half, and the other way round.
+    t.cols.times do |x|
+      next if t.cols == 1
+      if cells[x].attr & WIDE != 0
+        expect x + 1 < t.cols && cells[x + 1].attr & TAIL != 0, "a left half alone, line #{n} column #{x}"
+      end
+      if cells[x].attr & TAIL != 0
+        expect x > 0 && cells[x - 1].attr & WIDE != 0, "a right half alone, line #{n} column #{x}"
+      end
+    end
+    n += 1
+  end
+end
+
+200.times do |seed|
+  r = Random.new((seed + 1).to_u64 &* 0x9E3779B97F4A7C15_u64 | 1_u64)
+  cols = 2 + r.below(40)
+  rows = 1 + r.below(12)
+  whole = Term.new(cols, rows, 200)
+  cut = Term.new(cols, rows, 200)
+  10.times do
+    data = noise(r, 800)
+    whole.feed(slice(data, 0, data.size))
+    at = 0
+    while at < data.size
+      n = 1 + r.below(7)
+      n = data.size - at if n > data.size - at
+      cut.feed(slice(data, at, n))
+      at += n
+    end
+    check(whole)
+    expect_eq text(cut), text(whole), "seed #{seed}: cut into pieces"
+    expect_eq cut.title, whole.title, "seed #{seed}: title"
+    if r.below(3) == 0
+      cols = 2 + r.below(40)
+      rows = 1 + r.below(12)
+      whole.resize(cols, rows)
+      cut.resize(cols, rows)
+      check(whole)
+    end
+    back = r.below(50)
+    whole.scroll_view(back)
+    check(whole)
+    whole.select(Place.new(whole.top_line - r.below(9), r.below(cols)), Place.new(whole.top_line + r.below(20), r.below(cols)))
+    whole.selected_text
+    whole.scroll_view(-back - 200)
+    cut.scroll_view(-200)
+  end
+end
