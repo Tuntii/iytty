@@ -196,9 +196,9 @@ pub class Screen
   end
 
   # This screen at another size with its lines wrapped anew. Rows above the cursor that
-  # no longer fit are yielded, with whether they are wrapped; rows below it are cut. No
-  # rows come back from the scrollback: the Windows console keeps a screen of its own,
-  # changes it this way, and the two have to stay the same.
+  # no longer fit are yielded, with whether they are wrapped; rows below it are cut.
+  # shortcut: no rows come back from the scrollback when the window grows; take them from
+  # it here, and move the cursor down by as many, when that is missed.
   pub def reflowed(cols : Int32, rows : Int32, & : Slice(Cell), Bool -> Nil) : Screen
     last = @rows - 1
     while last > @y && row(last).all? { |c| c.blank? }

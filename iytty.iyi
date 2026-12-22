@@ -4,7 +4,7 @@ module iytty
 
 {% if flag?(:win32) %}
   import iytty/command::{command}
-  import iytty/win/pty::{command_line}
+  import iytty/win/host::{command_line}
   import iytty/win/window::{Window}
 
   wanted = command(command_line)
