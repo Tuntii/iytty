@@ -469,8 +469,8 @@ pub class Term
         else
           # More of a set's name is to come.
           return if b < 0x30
-          @sets = {b, @sets[1]} if @designate == 0x28
-          @sets = {@sets[0], b} if @designate == 0x29
+          use_sets({b, @sets[1]}, @shifted) if @designate == 0x28
+          use_sets({@sets[0], b}, @shifted) if @designate == 0x29
           alignment if @designate == 0x23 && b == 0x38
           @state = State::Ground
         end
@@ -484,9 +484,8 @@ pub class Term
   # ---- Characters ----
 
   def ascii(text : Bytes) : Nil
-    set = @shifted ? @sets[1] : @sets[0]
-    if set == 0x30 || set == 0x41 || @insert
-      text.each { |b| char(set == 0x30 && b >= 0x60 ? GRAPHICS[b.to_i - 0x60].ord : set == 0x41 && b == 0x23 ? '£'.ord : b.to_i) }
+    if @set != 0 || @insert
+      text.each { |b| char(@set == 0x30 && b >= 0x60 ? GRAPHICS[b.to_i - 0x60].ord : @set == 0x41 && b == 0x23 ? '£'.ord : b.to_i) }
       return
     end
     @last = text[text.size - 1].to_i
@@ -606,11 +605,18 @@ pub class Term
       index
     when 0x0D
       move(0, @s.y)
-    when 0x0E then @shifted = true
-    when 0x0F then @shifted = false
+    when 0x0E then use_sets(@sets, true)
+    when 0x0F then use_sets(@sets, false)
     when 0x1B
       @state = State::Escape
     end
+  end
+
+  def use_sets(sets : Tuple(UInt8, UInt8), shifted : Bool) : Nil
+    @sets = sets
+    @shifted = shifted
+    set = shifted ? sets[1] : sets[0]
+    @set = set == 0x30 || set == 0x41 ? set : 0_u8
   end
 
   pub def move(x : Int32, y : Int32) : Nil
@@ -716,8 +722,7 @@ pub class Term
     @fg = s.fg
     @bg = s.bg
     @origin = s.origin
-    @sets = s.sets
-    @shifted = s.shifted
+    use_sets(s.sets, s.shifted)
     move(s.x, s.y)
   end
 
@@ -739,9 +744,9 @@ pub class Term
 
   def soft_reset : Nil
     @attr = @fg = @bg = 0_u32
-    @sets = ASCII
+    use_sets(ASCII, false)
     @s.saved = Saved.new
-    @shifted = @insert = @origin = @app_cursor = @bracketed_paste = false
+    @insert = @origin = @app_cursor = @bracketed_paste = false
     @sgr_mouse = @utf8_mouse = @focus_events = @key_records = @synchronized = false
     @tracking = 0
     @autowrap = @cursor_visible = true
@@ -1226,6 +1231,8 @@ pub class Term
   @utf8_mouse : Bool = false
   @sets : Tuple(UInt8, UInt8) = ASCII
   @shifted : Bool = false
+  # The one in use, where it is not plain ASCII: 0 (lines) or A (British).
+  @set : UInt8 = 0_u8
   @titles : Array(String) = [] of String
   @copied : String? = nil
   @wanted : Tuple(Int32, Int32)? = nil

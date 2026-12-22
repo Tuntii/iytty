@@ -161,9 +161,11 @@ pub class Screen
         @index[top] = gone
       end
       into = @cells[gone * @cols, @cols].to_unsafe
+      # Built here, the compiler writes it whole and not in four parts.
+      empty = Cell.new(0_u32, 0_u32, blank.fg, blank.bg)
       i = 0
       while i < @cols
-        into[i] = blank
+        into[i] = empty
         i &+= 1
       end
       @wrapped[gone] = false
