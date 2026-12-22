@@ -71,6 +71,9 @@ pub class Term
   getter app_cursor : Bool = false
   # Pasted text goes between ESC [200~ and ESC [201~.
   getter bracketed_paste : Bool = false
+  # The Windows console wants keys as records (see `key_record`). It asks once, at the start,
+  # and for itself, so a program's reset leaves this on.
+  getter key_records : Bool = false
   # Lines the view is scrolled back from the newest.
   getter view : Int32 = 0
   getter selection : Tuple(Place, Place)? = nil
@@ -791,6 +794,7 @@ pub class Term
       alternate(on)
       restore unless on
     when 2004 then @bracketed_paste = on
+    when 9001 then @key_records = on
     end
   end
 

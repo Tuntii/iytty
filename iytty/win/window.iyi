@@ -8,7 +8,7 @@ import std/box::{Box}
 import std/float
 import std/math::{Math}
 import github.com/tuntii/kilim/kilim/win32::*
-import iytty/keys::{Key, key_sequence}
+import iytty/keys::*
 import iytty/term::{Term, Place, MouseAct}
 import iytty/win/pty::{Pty, PtyError}
 import iytty/win/renderer::{Renderer, fail}
@@ -40,6 +40,8 @@ MK_CONTROL = 0x08_u64
 
 WM_SETFOCUS      = 0x0007_u32
 WM_KILLFOCUS     = 0x0008_u32
+WM_KEYUP         = 0x0101_u32
+WM_SYSKEYUP      = 0x0105_u32
 WM_SYSCHAR       = 0x0106_u32
 WM_TIMER         = 0x0113_u32
 WM_ENTERSIZEMOVE = 0x0231_u32
@@ -51,6 +53,14 @@ KEYS = {
   0x24_u64 => Key::Home, 0x23_u64 => Key::End, 0x2D_u64 => Key::Insert, 0x2E_u64 => Key::Delete,
   0x21_u64 => Key::PageUp, 0x22_u64 => Key::PageDown,
 }
+
+# The key's character comes from an input method, or from a program that types.
+VK_PROCESSKEY = 0xE5_u64
+VK_PACKET     = 0xE7_u64
+VK_F4         = 0x73_u64
+# Keys that are held, and what they are in a key record; then those that are switched on.
+HELD     = {0xA5 => RIGHT_ALT, 0xA4 => LEFT_ALT, 0xA3 => RIGHT_CTRL, 0xA2 => LEFT_CTRL, VK_SHIFT => SHIFT}
+SWITCHED = {0x90 => NUM_LOCK, 0x91 => SCROLL, 0x14 => CAPS_LOCK}
 
 pub class Window
   # Opens a window with the command running in it.
@@ -146,7 +156,10 @@ pub class Window
     msg = LibWin::Msg.new
     while LibWin.PeekMessageW(pointerof(msg), null, 0_u32, 0_u32, PM_REMOVE) != 0
       # A key taken here makes no character.
-      next if (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) && key(msg.wparam)
+      case msg.message
+      when WM_KEYDOWN, WM_SYSKEYDOWN then next if key(msg)
+      when WM_KEYUP, WM_SYSKEYUP     then next if @term.key_records && record(msg, false)
+      end
       LibWin.TranslateMessage(pointerof(msg))
       LibWin.DispatchMessageW(pointerof(msg))
     end
@@ -329,7 +342,8 @@ pub class Window
   end
 
   # True if the key was one for the terminal or a sequence for the shell.
-  def key(vk : UInt64) : Bool
+  def key(msg : LibWin::Msg) : Bool
+    vk = msg.wparam
     shift = down?(VK_SHIFT)
     ctrl = down?(VK_CONTROL)
     alt = down?(VK_MENU)
@@ -347,10 +361,46 @@ pub class Window
       return true
     end
     # Alt+F4 closes the window.
-    return false if alt && vk == 0x73
+    return false if alt && vk == VK_F4
+    return record(msg, true) if @term.key_records
     k = vk >= 0x70 && vk <= 0x7B ? Key.new(Key::F1.value + (vk - 0x70).to_i) : KEYS[vk]?
     return false unless k
     send(key_sequence(k, shift, alt, ctrl, @term.app_cursor))
+    true
+  end
+
+  # Sends the key as the record the console would have made of it: Shift+Enter is not Enter
+  # then, and a program that wants to know when a key is let go does. False if Windows has
+  # to see the key first; what it types comes to `char`.
+  def record(msg : LibWin::Msg, down : Bool) : Bool
+    vk = msg.wparam
+    return false if vk == VK_PROCESSKEY || vk == VK_PACKET
+    if down?(VK_MENU) && !down?(VK_CONTROL)
+      # Alt+Space is the window's menu, and Alt with the number pad types a character by code.
+      return false if vk == VK_SPACE || (vk >= 0x60 && vk <= 0x69)
+    end
+    LibWin.TranslateMessage(pointerof(msg))
+    units = [] of Int32
+    dead = false
+    # What it typed is next in the queue; the number after each kind is its dead key.
+    c = LibWin::Msg.new
+    {WM_CHAR, WM_SYSCHAR}.each do |kind|
+      while down && LibWin.PeekMessageW(pointerof(c), @hwnd, kind, kind + 1, PM_REMOVE) != 0
+        c.message == kind ? units << (c.wparam & 0xFFFF).to_i : (dead = true)
+      end
+    end
+    # An accent waits for its letter, which then comes with it.
+    return true if dead && units.empty?
+    units << 0 if units.empty?
+    state = 0
+    HELD.each { |k, bit| state |= bit if down?(k) }
+    SWITCHED.each { |k, bit| state |= bit if LibWin.GetKeyState(k) & 1 != 0 }
+    state |= ENHANCED if msg.lparam & 1 << 24 != 0
+    scan = (msg.lparam >> 16 & 0xFF).to_i
+    times = down ? (msg.lparam & 0xFFFF).to_i : 1
+    text = units.map { |u| key_record(vk.to_i, scan, u, down, state, times) }.join
+    # Shift, Ctrl, Alt or a lock alone types nothing, and neither does letting go of a key.
+    down && !(vk >= 0x10 && vk <= 0x14) ? send(text) : @pty.write(text)
     true
   end
 

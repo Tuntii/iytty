@@ -4,6 +4,7 @@ module test/pty_test
 
 {% if flag?(:win32) %}
   import std/time::{Time}
+  import iytty/keys::{key_record, SHIFT, LEFT_CTRL}
   import iytty/term::{Term}
   import iytty/win/pty::{Pty, PtyError}
   import test/helper::*
@@ -65,5 +66,23 @@ module test/pty_test
     p.close
     ms = (Time.monotonic - t0).total_milliseconds
     expect ms < 2000, "closed in #{ms} ms"
+  end
+
+  # Keys as records, where the console asks for them: a program sees all of each.
+  t = Term.new(60, 20)
+  p = Pty.start("powershell.exe -NoProfile -Command \"'hazır'; 1..3 | % { $k = [Console]::ReadKey($true); '<' + $k.Modifiers + ' ' + $k.Key + ' ' + [int]$k.KeyChar + '>' }\"", 60, 20)
+  if p.is_a?(PtyError)
+    expect false, p.message
+  else
+    expect shows?(p, t, "haz"), "PowerShell starts: #{text(t)}"
+    if t.key_records
+      p.write(key_record(13, 28, 13, true, SHIFT) + key_record(13, 28, 13, false, SHIFT))
+      expect shows?(p, t, "<Shift Enter 13>"), "Shift+Enter: #{text(t)}"
+      p.write(key_record(13, 28, 10, true, LEFT_CTRL))
+      expect shows?(p, t, "<Control Enter 10>"), "Ctrl+Enter: #{text(t)}"
+      p.write(key_record(0x47, 34, 0x11F, true, 0))
+      expect shows?(p, t, " G 287>"), "ğ: #{text(t)}"
+    end
+    p.close
   end
 {% end %}
