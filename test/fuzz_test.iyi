@@ -22,7 +22,7 @@ end
 
 FINALS = "@ABCDEFGHIJKLMPSTXZ`abcdefghlmnpqrsu"
 PIECES = ["漢", "ş", "g\u{306}", "\r\n", "\t", "\b", "\e7", "\e8", "\eM", "\eD", "\e(0", "\e(B", "\ec", "\e]0;t\a",
-          "\e[?1049h", "\e[?1049l", "\e[?6h", "\e[?6l", "\e[?7l", "\e[?7h", "\e[4h", "\e[4l", "\e[3J", "\e#8", "\eP", "\e\\", "\u{18}"]
+          "\e[?1049h", "\e[?1049l", "\e[?6h", "\e[?6l", "\e[?1003h", "\e[?1006h", "\e[?7l", "\e[?7h", "\e[4h", "\e[4l", "\e[3J", "\e#8", "\eP", "\e\\", "\u{18}"]
 
 def noise(r : Random, n : Int32) : Array(UInt8)
   out_ = [] of UInt8

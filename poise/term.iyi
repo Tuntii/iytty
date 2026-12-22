@@ -43,6 +43,12 @@ pub enum CursorShape
   Bar
 end
 
+pub enum MouseAct
+  Press
+  Release
+  Move
+end
+
 # A place in the text: a line's number (see `Term#top_line`) and a column.
 pub struct Place
   getter line : Int64
@@ -205,6 +211,25 @@ pub class Term
     r = @reply
     @reply = ""
     r
+  end
+
+  # The program wants the mouse. Not while the view is scrolled back: what is there is not
+  # the program's any more.
+  pub def mouse? : Bool
+    @tracking > 0 && @sgr_mouse && @view == 0
+  end
+
+  # What it gets for the mouse at a cell of the view; nil if it wants no such event.
+  # Buttons: 0 left, 1 middle, 2 right, 3 none (moves only), 64 and 65 the wheel, up and down.
+  pub def mouse(act : MouseAct, button : Int32, col : Int32, row : Int32, alt : Bool, ctrl : Bool) : String?
+    return nil unless mouse?
+    if act.move?
+      return nil if @tracking < (button == 3 ? 1003 : 1002) || @mouse_at == {col, row}
+      button += 32
+    end
+    @mouse_at = {col, row}
+    button += (alt ? 8 : 0) + (ctrl ? 16 : 0)
+    "\e[<#{button};#{col + 1};#{row + 1}#{act.release? ? "m" : "M"}"
   end
 
   # Text from the clipboard as the shell should get it: line ends as Enter, and no
@@ -571,7 +596,8 @@ pub class Term
 
   def soft_reset : Nil
     @attr = @fg = @bg = 0_u32
-    @graphics = @insert = @origin = @app_cursor = @bracketed_paste = false
+    @graphics = @insert = @origin = @app_cursor = @bracketed_paste = @sgr_mouse = false
+    @tracking = 0
     @autowrap = @cursor_visible = true
     @cursor_shape = CursorShape::Block
     @s.top = 0
@@ -755,6 +781,10 @@ pub class Term
     when 7 then @autowrap = on
     when 25 then @cursor_visible = on
     when 47, 1047 then alternate(on)
+    # shortcut: only with SGR coordinates (1006), which vim and Claude Code ask for too.
+    # Add the older forms when a program that does not is met.
+    when 1000, 1002, 1003 then @tracking = on ? n : 0
+    when 1006 then @sgr_mouse = on
     when 1048 then on ? save : restore
     when 1049
       save if on
@@ -859,6 +889,11 @@ pub class Term
   @tabs : Slice(Bool)
   @scratch : Slice(Cell)
   @reply : String = ""
+  # The mouse mode in use: 1000 clicks, 1002 drags too, 1003 every move; or 0.
+  @tracking : Int32 = 0
+  @sgr_mouse : Bool = false
+  # The cell of the last mouse event: a move within it is none.
+  @mouse_at : Tuple(Int32, Int32) = {-1, -1}
 
   # How characters are written now.
   @attr : UInt32 = 0_u32

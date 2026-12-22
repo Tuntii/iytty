@@ -9,7 +9,7 @@ import std/float
 import std/math::{Math}
 import github.com/tuntii/kilim/kilim/win32::*
 import poise/keys::{Key, key_sequence}
-import poise/term::{Term, Place}
+import poise/term::{Term, Place, MouseAct}
 import poise/win/pty::{Pty, PtyError}
 import poise/win/renderer::{Renderer, fail}
 
@@ -29,6 +29,12 @@ FRAME_MS = 16_i64
 # Longest stretch of reading output before keys and the screen get their turn.
 READ_MS = 8_i64
 WHEEL_LINES = 3
+# How far the wheel turns for a notch; touchpads send parts of it.
+NOTCH = 120
+# In a mouse message's wparam.
+MK_LBUTTON = 0x01_u64
+MK_SHIFT   = 0x04_u64
+MK_CONTROL = 0x08_u64
 
 WM_SETFOCUS      = 0x0007_u32
 WM_KILLFOCUS     = 0x0008_u32
@@ -188,27 +194,17 @@ pub class Window
         char(wp.unsafe_to_u16, true)
         return 0_i64
       end
-    when WM_LBUTTONDOWN
-      LibWin.SetCapture(@hwnd)
-      @term.deselect
-      @anchor = place(lp)
-      @changed = true
+    when WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN
+      press(msg == WM_LBUTTONDOWN ? 0 : msg == WM_MBUTTONDOWN ? 1 : 2, wp, lp)
+      return 0_i64
+    when WM_LBUTTONUP, WM_MBUTTONUP, WM_RBUTTONUP
+      release(msg == WM_LBUTTONUP ? 0 : msg == WM_MBUTTONUP ? 1 : 2, wp, lp)
       return 0_i64
     when WM_MOUSEMOVE
-      drag(lp) if wp & 1 != 0
-      return 0_i64
-    when WM_LBUTTONUP
-      LibWin.ReleaseCapture
-      @anchor = nil
-      return 0_i64
-    when WM_RBUTTONDOWN
-      @term.selection ? copy : paste
+      moved(wp, lp)
       return 0_i64
     when WM_MOUSEWHEEL
-      # 120 is a notch; touchpads send parts of one.
-      @wheel += hi16(wp.unsafe_to_i64) * WHEEL_LINES
-      scroll(@wheel // 120)
-      @wheel = @wheel % 120
+      wheel(wp, lp)
       return 0_i64
     end
     LibWin.DefWindowProcW(@hwnd, msg, wp, lp)
@@ -233,12 +229,82 @@ pub class Window
     @changed = true
   end
 
-  # ---- Mouse ----
+  # ---- Mouse: the program's if it wants it, or else, and with Shift, for selecting ----
+
+  # The column and row of the view at a point of the window.
+  def cell(x : Int32, y : Int32) : Tuple(Int32, Int32)
+    {((x - @renderer.padding) // @renderer.cell_w).clamp(0, @term.cols - 1),
+     ((y - @renderer.padding) // @renderer.cell_h).clamp(0, @term.rows - 1)}
+  end
 
   def place(lp : Int64) : Place
-    x = (lo16(lp) - @renderer.padding) // @renderer.cell_w
-    y = (hi16(lp) - @renderer.padding) // @renderer.cell_h
-    Place.new(@term.top_line + y.clamp(0, @term.rows - 1), x.clamp(0, @term.cols - 1))
+    col, row = cell(lo16(lp), hi16(lp))
+    Place.new(@term.top_line + row, col)
+  end
+
+  # Tells the program; false if it does not want to know.
+  def tell(act : MouseAct, button : Int32, wp : UInt64, x : Int32, y : Int32) : Bool
+    col, row = cell(x, y)
+    s = @term.mouse(act, button, col, row, down?(VK_MENU), wp & MK_CONTROL != 0)
+    return false unless s
+    @pty.write(s)
+    true
+  end
+
+  def press(button : Int32, wp : UInt64, lp : Int64) : Nil
+    if wp & MK_SHIFT == 0 && tell(MouseAct::Press, button, wp, lo16(lp), hi16(lp))
+      @held |= 1 << button
+    elsif button == 0
+      @anchor = place(lp)
+    else
+      (@term.selection ? copy : paste) if button == 2
+      return
+    end
+    @term.deselect
+    @changed = true
+    LibWin.SetCapture(@hwnd)
+  end
+
+  # Whoever got the press gets the release, whatever Shift is now.
+  def release(button : Int32, wp : UInt64, lp : Int64) : Nil
+    if @held & 1 << button != 0
+      @held &= ~(1 << button)
+      tell(MouseAct::Release, button, wp, lo16(lp), hi16(lp))
+    elsif button == 0
+      @anchor = nil
+    end
+    LibWin.ReleaseCapture if @held == 0 && @anchor.nil?
+  end
+
+  def moved(wp : UInt64, lp : Int64) : Nil
+    if @anchor
+      drag(lp) if wp & MK_LBUTTON != 0
+    elsif @held != 0 || wp & MK_SHIFT == 0
+      # The lowest button held, or 3: none.
+      tell(MouseAct::Move, (@held | 8).trailing_zeros_count.to_i, wp, lo16(lp), hi16(lp))
+    end
+  end
+
+  # A program that wants the mouse gets a press per notch. The alternate screen has
+  # nothing to scroll back to, so a program there gets arrow keys, one a line.
+  def wheel(wp : UInt64, lp : Int64) : Nil
+    ours = wp & MK_SHIFT != 0
+    step = !ours && @term.mouse? ? NOTCH : NOTCH // WHEEL_LINES
+    @wheel += hi16(wp.unsafe_to_i64)
+    n = @wheel // step
+    @wheel = @wheel % step
+    if !ours && @term.mouse?
+      p = LibWin::Point.new
+      p.x = lo16(lp)
+      p.y = hi16(lp)
+      # Only the wheel's place is on the display, not in the window.
+      LibWin.ScreenToClient(@hwnd, pointerof(p))
+      n.abs.times { tell(MouseAct::Press, n > 0 ? 64 : 65, wp, p.x, p.y) }
+    elsif !ours && @term.alternate?
+      n.abs.times { @pty.write(key_sequence(n > 0 ? Key::Up : Key::Down, false, false, false, @term.app_cursor)) }
+    else
+      scroll(n)
+    end
   end
 
   def drag(lp : Int64) : Nil
@@ -367,7 +433,10 @@ pub class Window
   @focused : Bool = true
   @title : String = ""
   @size : Tuple(Int32, Int32) = {COLS, ROWS}
+  # Where a selection under way began.
   @anchor : Place? = nil
+  # The buttons whose press went to the program, a bit each.
+  @held : Int32 = 0
   @high : UInt16 = 0_u16
   @wheel : Int32 = 0
 end

@@ -38,6 +38,25 @@ module test/pty_test
     p.write("\u{3}")
     p.write("echo durdu\r")
     expect shows?(p, t, "|durdu"), "Ctrl+C stops it: #{text(t)}"
+
+    # A line that wraps, another width, and a prompt after it.
+    long = (0...100).map { |i| (97 + i % 26).chr }.join
+    p.write("echo #{long}\r")
+    expect shows?(p, t, "|#{long[60, 40]}|"), "a long line: #{text(t)}"
+    t.resize(45, 20)
+    p.resize(45, 20)
+    p.write("echo dar\r")
+    expect shows?(p, t, "|dar|"), "after a resize: #{text(t)}"
+    # What cmd's prompt can write, any program can: wants the mouse, on the alternate screen.
+    p.write("prompt $e[?1049h$e[?1003h$e[?1006h$$\r")
+    if Pty.newer?
+      expect shows?(p, t, "||||||||$"), "the alternate screen: #{text(t)}"
+      expect t.alternate? && t.mouse?, "modes come through"
+      p.write("prompt $e[?1049l$e[?1003l$$\r")
+      expect shows?(p, t, "|dar|"), "the main screen again: #{text(t)}"
+      expect_eq all(t).split("\n#{long}\n").size, 2, "the long line is there once and whole: #{all(t)}"
+    end
+
     # Closed while a program floods the console and nobody has read for a while.
     p.write("for /L %i in (1,1,9999999) do @echo satir %i\r")
     expect shows?(p, t, "satir 99"), "a flood: #{text(t)}"

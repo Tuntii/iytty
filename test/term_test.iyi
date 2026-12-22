@@ -2,7 +2,7 @@
 
 module test/term_test
 
-import poise/term::{Term, CursorShape}
+import poise/term::{Term, CursorShape, MouseAct}
 import poise/cell::*
 import test/helper::*
 
@@ -107,6 +107,25 @@ expect_eq t.paste("a\r\nb\nc\e[201~d\u{9b}"), "\e[200~a\rb\rc[201~d\e[201~", "pa
 feed(t, "\ec")
 expect_eq({t.app_cursor, t.bracketed_paste, t.cursor_visible, t.cursor_shape}, {false, false, true, CursorShape::Block}, "reset")
 expect_eq t.paste("a\tb"), "a\tb", "paste as it is"
+
+# The mouse: what is sent for a press, a drag, a move and the wheel in each mode.
+def events(modes : String) : Array(String?)
+  t = term(9, 5, modes)
+  [t.mouse(MouseAct::Press, 0, 1, 2, false, false), t.mouse(MouseAct::Move, 0, 1, 2, false, false), t.mouse(MouseAct::Move, 0, 2, 2, false, false),
+   t.mouse(MouseAct::Release, 0, 2, 2, false, false), t.mouse(MouseAct::Move, 3, 3, 2, false, false), t.mouse(MouseAct::Press, 65, 0, 0, true, true)]
+end
+down, drag, up, over, wheel = {"\e[<0;2;3M", "\e[<32;3;3M", "\e[<0;3;3m", "\e[<35;4;3M", "\e[<89;1;1M"}
+none = [nil, nil, nil, nil, nil, nil] of String?
+expect_eq events(""), none, "no mode"
+expect_eq events("\e[?1002h"), none, "without SGR coordinates"
+expect_eq events("\e[?1000;1006h"), [down, nil, nil, up, nil, wheel], "1000"
+expect_eq events("\e[?1002h\e[?1006h"), [down, nil, drag, up, nil, wheel], "1002"
+expect_eq events("\e[?1003h\e[?1006h"), [down, nil, drag, up, over, wheel], "1003"
+expect_eq events("\e[?1003h\e[?1006h\e[?1003l"), none, "off again"
+expect_eq events("\e[?1003h\e[?1006h\ec"), none, "reset"
+t = term(9, 2, "1\r\n2\r\n3\e[?1000;1006h")
+t.scroll_view(1)
+expect t.mouse(MouseAct::Press, 0, 0, 0, false, false).nil?, "the scrollback is not the program's"
 
 # Strings.
 expect_eq term(5, 1, "\e]0;Merhaba dünya\ax").title, "Merhaba dünya", "title, BEL"
