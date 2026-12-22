@@ -71,6 +71,44 @@ module test/host_test
     h.settle
   end
 
+  # Edits a line while the window changes. Rows that come back from the scrollback move the
+  # line, and the program has to find it again. The screen shows 1 to 40, a row each, then
+  # the text between and the prompt "> ".
+  def edit_and_resize(h : Host, what : String, between : String, sizes : Array(Tuple(Int32, Int32)), first : String = "") : Nil
+    t = h.console.term
+    see(h, "|40#{between.gsub("\n", "|")}>", "#{what}: a full screen")
+    quiet(h)
+    type(h, "echo son")
+    quiet(h)
+    left = right = ""
+    sizes.each_with_index do |size, i|
+      h.console.resize(size[0], size[1])
+      h.settle
+      quiet(h)
+      type(h, first)
+      # A change at the start draws all of the line anew.
+      press(h, 0x24)
+      5.times { press(h, 0x27) }
+      type(h, i.to_s)
+      press(h, 0x23)
+      type(h, i.to_s)
+      quiet(h)
+      left = "#{i}#{left}"
+      right += i.to_s
+      want = (1..40).map { |n| n }.join("\n") + between + "> echo #{left}son#{right}"
+      got = all(t)
+      ok = got.ends_with?(want) && t.cursor_row == t.rows - 1
+      h.close unless ok
+      expect ok, "#{what} at #{size[0]}x#{size[1]}, cursor #{cursor(t)}\n  screen #{text(t)}\n  all #{got.inspect}\n  want #{want.inspect}"
+    end
+    type(h, "\r")
+    see(h, "|#{left}son#{right}|", "#{what}: the line is run")
+    close(h, what)
+  end
+
+  # Taller, shorter, wider and taller, so narrow that the line wraps, and as at first.
+  SIZES = [{60, 30}, {60, 12}, {80, 25}, {14, 9}, {60, 20}]
+
   def close(h : Host, what : String) : Nil
     t0 = Time.monotonic
     h.close
@@ -130,6 +168,29 @@ module test/host_test
     see(h, "satir 99", "a flood")
     sleep 300
     close(h, "cmd")
+  end
+
+  # PowerShell 7 has a newer line editor than Windows' own.
+  {"powershell", "pwsh"}.each do |shell|
+    next unless "#{shell} resize".includes?(only)
+    h = Host.start("#{shell}.exe -NoLogo -NoProfile", 60, 20)
+    next if h.is_a?(ConsoleError)
+    see(h, "PS ", "#{shell}'s prompt")
+    quiet(h)
+    type(h, "function prompt { '> ' }#{"; Set-PSReadLineOption -PredictionSource None" if shell == "pwsh"}\r")
+    see(h, "|>", "a short prompt")
+    quiet(h)
+    type(h, "Clear-Host; 1..40\r")
+    edit_and_resize(h, shell, "\n", SIZES)
+  end
+
+  if "cmd resize".includes?(only)
+    h = start("cmd.exe /k prompt $g$s")
+    see(h, ">", "cmd's prompt")
+    type(h, "cls & for /L %i in (1,1,40) do @echo %i\r")
+    # Not from 14 columns, where the line wraps: it is away while the rows are laid out, so
+    # the screen is not full.
+    edit_and_resize(h, "cmd", "\n\n", SIZES[0, 4])
   end
 
   if "powershell".includes?(only)
@@ -201,6 +262,15 @@ module test/host_test
   end
 
   bash = "C:/Program Files/Git/bin/bash.exe"
+  if "bash resize".includes?(only) && File.exists?(bash)
+    h = start("\"#{bash}\" --norc --noprofile -i")
+    see(h, "$", "bash's prompt")
+    type(h, "PS1='> '; clear; seq 40\r")
+    # Other heights only: how readline draws a line anew at another width is its own matter.
+    # Git Bash drops the first byte after a resize: Ctrl+E is not missed.
+    edit_and_resize(h, "bash", "\n", [{60, 30}, {60, 12}, {60, 20}], "\u0005")
+  end
+
   if "bash".includes?(only) && File.exists?(bash)
     h = start("\"#{bash}\" --norc --noprofile -i")
     see(h, "$", "bash's prompt")

@@ -18,6 +18,11 @@ pub class Reflow
     @spots = StaticArray(Tuple(Int32, Int32), 2).new({-1, 0})
   end
 
+  # The row that what is added next starts in.
+  pub def at : Int32
+    @x == @cols ? @rows + 1 : @rows
+  end
+
   # Asks where column x of the row that is added next goes. Mark 0 is the cursor: its
   # cell, and the blanks before it, are kept even after the text's end.
   pub def mark(i : Int32, x : Int32) : Nil

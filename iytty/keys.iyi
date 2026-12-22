@@ -47,6 +47,19 @@ pub def key_sequence(key : Key, shift : Bool, alt : Bool, ctrl : Bool, app : Boo
   mods == 1 ? "\e[#{n}~" : "\e[#{n};#{mods}~"
 end
 
+# What a key held with Ctrl does to the font: 1 larger, -1 smaller, 0 its first size, nil
+# nothing. plus and minus are where the keyboard has those, as VkKeyScanW tells it: the key's
+# number, and 0x100 for Shift.
+pub def font_step(key : Int32, shift : Bool, plus : Int32, minus : Int32) : Int32?
+  at = key | (shift ? 0x100 : 0)
+  case at
+  # The key of + without Shift, as = on a US keyboard, and the number pad's.
+  when plus, 0xBB, 0x6B then 1
+  when minus, 0x6D      then -1
+  when 0x30, 0x60       then 0
+  end
+end
+
 # A key as a Windows console at the other end of a line asks for it, with mode 9001: all that
 # a program there can know of one. key and scan are its codes, unit the UTF-16 unit it types,
 # or 0, state what is held, as in Windows' own KEY_EVENT_RECORD.

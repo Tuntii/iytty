@@ -16,9 +16,12 @@ import iytty/term::{Term, CursorShape, MAX_COLS}
 # The first family installed is used. Cascadia Mono comes with Windows 11 and Windows
 # Terminal, Consolas with every Windows.
 FAMILIES = ["Cascadia Mono", "Consolas"]
-# In 1/96 inch: 12 points.
-FONT_SIZE = 16_f32
-PADDING   = 6_f32
+# The font's size in points, at first and at least and most.
+POINTS     = 12
+MIN_POINTS =  6
+MAX_POINTS = 72
+# In 1/96 inch.
+PADDING = 6_f32
 # Characters the font lacks, laid out once each.
 LAYOUTS_MAX = 4096
 
@@ -113,10 +116,17 @@ pub class Renderer
     made
   end
 
+  # Makes the font larger by so many points, or for 0 as large as at first.
+  pub def zoom(points : Int32) : Nil
+    @points = points == 0 ? POINTS : (@points + points).clamp(MIN_POINTS, MAX_POINTS)
+    scale(@dpi)
+  end
+
   # Sizes everything for a display of that DPI.
   pub def scale(dpi : UInt32) : Nil
+    @dpi = dpi
     k = dpi / 96_f32
-    @size = (FONT_SIZE * k).round
+    @size = (@points * dpi / 72_f32).round
     @padding = (PADDING * k).round.to_i
     m = LibGlyphs::FontMetrics.new
     # IDWriteFontFace::GetMetrics, ::GetGlyphIndices, ::GetDesignGlyphMetrics
@@ -400,7 +410,9 @@ pub class Renderer
   @advances : Float32*
   @w : Int32 = 1
   @h : Int32 = 1
-  @size : Float32 = FONT_SIZE
+  @dpi : UInt32 = 96_u32
+  @points : Int32 = POINTS
+  @size : Float32 = 0_f32
   @baseline : Float32 = 0_f32
   @stroke : Float32 = 1_f32
   @underline_y : Float32 = 0_f32

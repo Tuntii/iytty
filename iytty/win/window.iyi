@@ -11,6 +11,7 @@ import std/time::{Time}
 import github.com/tuntii/kilim/kilim/win32::*
 import iytty/console::{Console}
 import iytty/input::*
+import iytty/keys::{font_step}
 import iytty/term::{Term, Place, MouseAct, CursorShape}
 import iytty/win/driver::{ConsoleError}
 import iytty/win/host::{Host}
@@ -25,6 +26,7 @@ lib ::LibIytty
   fun SetWindowTextW(hwnd : Void*, text : UInt16*) : Int32
   fun SetTimer(hwnd : Void*, id : UInt64, ms : UInt32, callback : Void*) : UInt64
   fun KillTimer(hwnd : Void*, id : UInt64) : Int32
+  fun VkKeyScanW(unit : UInt16) : Int16
 end
 
 @[Link("kernel32")]
@@ -75,6 +77,7 @@ pub class Window
     inst = LibWin.GetModuleHandleW(Pointer(UInt16).new(0_u64))
     wc = LibWin::WndClassExW.new
     wc.cb_size = sizeof(LibWin::WndClassExW).to_u32
+    wc.style = CS_DBLCLKS
     # Not a closure, C calls it: the window is found through GWLP_USERDATA.
     wc.wnd_proc = ->(hwnd : Void*, msg : UInt32, wp : UInt64, lp : Int64) do
       me = LibWin.GetWindowLongPtrW(hwnd, GWLP_USERDATA)
@@ -232,7 +235,11 @@ pub class Window
       typed(Input.pressed(wp.unsafe_to_u16))
       return 0_i64
     when WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN
-      press(msg == WM_LBUTTONDOWN ? 0 : msg == WM_MBUTTONDOWN ? 1 : 2, wp, lp)
+      press(msg == WM_LBUTTONDOWN ? 0 : msg == WM_MBUTTONDOWN ? 1 : 2, wp, lp, false)
+      return 0_i64
+    when WM_LBUTTONDBLCLK, WM_MBUTTONDBLCLK, WM_RBUTTONDBLCLK
+      # The second press of a double click comes as this instead.
+      press(msg == WM_LBUTTONDBLCLK ? 0 : msg == WM_MBUTTONDBLCLK ? 1 : 2, wp, lp, true)
       return 0_i64
     when WM_LBUTTONUP, WM_MBUTTONUP, WM_RBUTTONUP
       release(msg == WM_LBUTTONUP ? 0 : msg == WM_MBUTTONUP ? 1 : 2, wp, lp)
@@ -278,8 +285,8 @@ pub class Window
     Place.new(term.top_line + row, col)
   end
 
-  # Tells the program; false if it does not want to know.
-  def tell(act : MouseAct, button : Int32, wp : UInt64, x : Int32, y : Int32) : Bool
+  # Tells the program; false if it does not want to know. twice: a double click's second press.
+  def tell(act : MouseAct, button : Int32, wp : UInt64, x : Int32, y : Int32, twice : Bool = false) : Bool
     col, row = cell(x, y)
     if @console.mouse_sequences?
       s = term.mouse(act, button, col, row, down?(VK_MENU), wp & MK_CONTROL != 0)
@@ -290,23 +297,24 @@ pub class Window
       @mouse_at = {col, row}
       buttons = (wp & (MK_LBUTTON | MK_RBUTTON)).to_u32 | (wp & MK_MBUTTON != 0 ? 4_u32 : 0_u32)
       buttons |= button == 64 ? 0x00780000_u32 : 0xFF880000_u32 if button >= 64
-      # shortcut: no double clicks, which a program can tell from the time between two;
-      # ask Windows for them (CS_DBLCLKS) when one that relies on them is met.
-      @console.input.push(Record.mouse(col, row, buttons, held, button >= 64 ? 4_u32 : act.move? ? 1_u32 : 0_u32), false)
+      what = button >= 64 ? 4_u32 : twice ? 2_u32 : act.move? ? 1_u32 : 0_u32
+      @console.input.push(Record.mouse(col, row, buttons, held, what), false)
     end
     true
   end
 
-  def press(button : Int32, wp : UInt64, lp : Int64) : Nil
-    if wp & MK_SHIFT == 0 && tell(MouseAct::Press, button, wp, lo16(lp), hi16(lp))
+  def press(button : Int32, wp : UInt64, lp : Int64, twice : Bool) : Nil
+    if wp & MK_SHIFT == 0 && tell(MouseAct::Press, button, wp, lo16(lp), hi16(lp), twice)
       @held |= 1 << button
+      term.deselect
     elsif button == 0
-      @anchor = place(lp)
+      @anchor = a = place(lp)
+      @by_word = twice
+      twice ? term.select_words(a, a) : term.deselect
     else
       (term.selection ? copy : paste) if button == 2
       return
     end
-    term.deselect
     @changed = true
     LibWin.SetCapture(@hwnd)
   end
@@ -364,7 +372,7 @@ pub class Window
     scroll(-1) if y > term.rows * @renderer.cell_h + 2 * @renderer.padding
     b = place(lp)
     return if b == a && term.selection.nil?
-    term.select(a, b)
+    @by_word ? term.select_words(a, b) : term.select(a, b)
     @changed = true
   end
 
@@ -402,8 +410,17 @@ pub class Window
 
   # The keys that are iytty's own.
   def own(vk : Int32, alt : Bool) : Bool
-    return false if alt || !down?(VK_SHIFT)
+    return false if alt
+    shift = down?(VK_SHIFT)
     ctrl = down?(VK_CONTROL)
+    # By the keyboard's layout: + is Shift+4 on a Turkish one.
+    step = ctrl ? font_step(vk, shift, LibIytty.VkKeyScanW(0x2B_u16).to_i, LibIytty.VkKeyScanW(0x2D_u16).to_i) : nil
+    if step
+      @renderer.zoom(step)
+      resize
+      return true
+    end
+    return false unless shift
     if ctrl && vk == 0x43
       copy
     elsif ctrl && vk == 0x56
@@ -489,6 +506,8 @@ pub class Window
   @size : Tuple(Int32, Int32) = {COLS, ROWS}
   # Where a selection under way began.
   @anchor : Place? = nil
+  # It began with a double click: whole words are selected.
+  @by_word : Bool = false
   # The buttons whose press went to the program, a bit each.
   @held : Int32 = 0
   # The cell of the last mouse event: a move within it is none.
