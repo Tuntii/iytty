@@ -7,7 +7,7 @@ module iytty/win/host
 import std/math::{Math}
 import std/slice::{Slice, Bytes}
 import std/time::{Time}
-import github.com/tuntii/kilim/kilim/win32::{com, null}
+import github.com/tuntii/kilim/kilim/win32::{com, from_wide, null}
 import iytty/console::{Console, Reply, INPUT}
 import iytty/win/driver::*
 
@@ -29,6 +29,7 @@ lib ::LibHost
   end
 
   fun CreateThread(attributes : Void*, stack : UInt64, start : Void*, argument : Void*, flags : Int32, id : Int32*) : Void*
+  fun GetCommandLineW : UInt16*
   fun GetCurrentProcessId : Int32
   fun LoadLibraryA(name : UInt8*) : Void*
   fun OpenProcess(access : UInt32, inherit : Int32, pid : UInt32) : Void*
@@ -46,6 +47,11 @@ CTRL_CLOSE = 2
 FLAGS = [1_u32, 2_u32, 4_u32]
 # How long programs have to end when the window closes, in ms: as long as Windows gives.
 CLOSE_MS = 5000
+
+# The line iytty itself was started with.
+pub def command_line : String
+  from_wide(LibHost.GetCommandLineW)
+end
 
 pub class Host
   getter console : Console

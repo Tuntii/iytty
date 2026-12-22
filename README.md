@@ -106,7 +106,7 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
   `codepage.iyi` turns text to and from UTF-8. `term.iyi` reads the escape sequences,
   `screen.iyi` is the grid, `scrollback.iyi` the packed history, `reflow.iyi` wraps rows to
   another width, `width.iyi` has the width of each character, `keys.iyi` what keys send,
-  `palette.iyi` the colours.
+  `palette.iyi` the colours, `command.iyi` finds what to run.
 - `iytty/win/`: `driver.iyi` exchanges messages with the console driver, `host.iyi` starts the
   shell and hands its calls to the core, `renderer.iyi` draws with Direct2D and DirectWrite,
   `window.iyi` is the window and its one thread.
