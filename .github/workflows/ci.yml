@@ -1,0 +1,89 @@
+# Builds and tests every push and pull request on Windows. A push to main becomes a
+# release, with the program attached, when its commits call for one (release.config.mjs).
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Read-only token by default; the release job asks for what it writes.
+permissions:
+  contents: read
+
+env:
+  IYI_VERSION: 0.22.0
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      # The installer downloads without retrying, and GitHub answers a 5xx now and then.
+      - name: Install iyi
+        shell: pwsh
+        run: |
+          foreach ($i in 1..5) {
+            try {
+              irm -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/iyilang/iyi/v$env:IYI_VERSION/install.ps1 | iex
+              break
+            } catch {
+              if ($i -eq 5) { throw }
+              Write-Host "install failed ($_), retrying in 20 s"
+              Start-Sleep 20
+            }
+          }
+          "$env:LOCALAPPDATA\Programs\iyi\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      # Before the tests: they run in parallel and must not all fetch kilim at once.
+      - name: Build
+        run: iyi build --release poise.iyi -o poise.exe
+      - name: Test
+        run: iyi test test
+      # What people download: it needs nothing but Windows' own DLLs, opens its window, runs a
+      # program and closes with it.
+      - name: Try it alone
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dumpbin = Get-Item "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          $needs = & $dumpbin /nologo /dependents poise.exe | Select-String '^\s+(\S+\.dll)$' | ForEach-Object { $_.Matches[0].Groups[1].Value }
+          "needs $needs"
+          if (-not $needs -or $needs -match 'vcruntime|msvcp') { throw 'needs a DLL that Windows does not have' }
+          New-Item -ItemType Directory try | Out-Null
+          Copy-Item poise.exe try
+          '@echo it ran> "%~dp0ran.txt"' | Out-File -Encoding ascii try\try.cmd
+          $p = Start-Process try\poise.exe -ArgumentList 'cmd.exe /c try.cmd' -WorkingDirectory try -PassThru
+          if (-not $p.WaitForExit(30000)) { $p.Kill(); throw 'poise did not close' }
+          Get-Content try\ran.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: poise
+          path: poise.exe
+
+  release:
+    needs: build
+    if: github.event_name == 'push'
+    # One at a time: two runs would version the same commits.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: poise
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: semantic-release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >-
+          npx --yes -p semantic-release@24 -p conventional-changelog-conventionalcommits@8
+          semantic-release
