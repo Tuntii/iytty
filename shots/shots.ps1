@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $out = "$PWD\out"; New-Item -ItemType Directory -Force $out | Out-Null
-Add-Type -ReferencedAssemblies System.Drawing.Common, System.Drawing.Primitives, System.Private.Windows.GdiPlus, System.Private.Windows.Core -IgnoreWarnings -TypeDefinition @"
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
 using System; using System.Drawing; using System.Runtime.InteropServices; using System.Threading;
 public static class G {
   [StructLayout(LayoutKind.Sequential)] public struct R { public int L,T,Ri,B; }
@@ -38,7 +38,7 @@ public static class G {
 }
 "@
 [G]::Aware()
-"shell: $((Get-Process explorer -ErrorAction SilentlyContinue).Count)"
+"explorers $((Get-Process explorer -ErrorAction SilentlyContinue).Count)"
 if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe; Start-Sleep 6 }
 [G]::Mode(1920, 1080); Start-Sleep 2
 $dir = "$PWD\show"; New-Item -ItemType Directory -Force $dir | Out-Null; Copy-Item iytty.exe $dir

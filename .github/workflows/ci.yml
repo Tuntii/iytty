@@ -15,7 +15,7 @@ jobs:
           foreach ($i in 1..5) { try { irm -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/iyilang/iyi/v$env:IYI_VERSION/install.ps1 | iex; break } catch { if ($i -eq 5) { throw }; Start-Sleep 20 } }
           "$env:LOCALAPPDATA\Programs\iyi\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
       - run: iyi build --release iytty.iyi -o iytty.exe
-      - shell: pwsh
+      - shell: powershell
         run: (Get-Item iytty.exe).Length; ./shots/shots.ps1
       - uses: actions/upload-artifact@v7
         if: always()
