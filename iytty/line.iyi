@@ -84,7 +84,7 @@ pub class Line
     when 0x25 then @at = ctrl ? word(-1) : Math.max(@at - 1, 0)
     when 0x27, 0x70
       # At the end, and F1 too, the next character of the last line.
-      last = @history.last? || ""
+      last = (@history.last? || "").chars
       if @at < @text.size
         @at = ctrl ? word(1) : @at + 1
       elsif last.size > @at

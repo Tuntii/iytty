@@ -50,7 +50,7 @@ pub class Macros
         k = c[i + 1]
         case k
         when '1'..'9' then io << (words[k.ord - 0x30]? || "")
-        when '*'      then io << line[words[0].size, line.size - words[0].size].lstrip
+        when '*'      then io << line[words[0].bytesize, line.bytesize - words[0].bytesize].lstrip
         when 'l', 'L' then io << '<'
         when 'g', 'G' then io << '>'
         when 'b', 'B' then io << '|'

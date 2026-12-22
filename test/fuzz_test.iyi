@@ -136,6 +136,9 @@ end
     data = slice(data, 0, data.size)
     # Back to plain writing, and off the end of a full row, where a wrap would be due.
     [first, after].each { |t| t.feed(data); feed(t, "\u{18}\e\\\e[?1049l\e[!p\e(B\e[C") }
+    # A two-cell character under the cursor would go to the next row where the one written
+    # over it still fits.
+    [first, after].each { |t| feed(t, "\e[X") } if step == steps - 1
     before = all(after)
     full = full?(after)
     cols = 2 + r.below(40)
@@ -159,9 +162,7 @@ end
     one, other = {all(after), all(first)}
     expect one.starts_with?(other) || other.starts_with?(one), "#{what}: the cursor\n#{one.inspect}\n#{other.inspect}"
     # It may be at the start of a row where the other waits at the end of the one above.
-    # And a two-cell character under the cursor goes to the next row where what was written
-    # over it still fits.
     gap = place(first) - place(after)
-    expect gap == 0 || (gap == 1 && first.cursor_col == 0) || (gap == -1 && after.cursor_col == 1), "#{what}: the cursor is #{gap} cells off"
+    expect gap == 0 || (gap == 1 && first.cursor_col == 0), "#{what}: the cursor is #{gap} cells off"
   end
 end

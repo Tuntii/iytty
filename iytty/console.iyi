@@ -262,11 +262,12 @@ pub class Console
   def window_size(cols : Int32, rows : Int32) : Bool
     return false if cols > @largest[0] || rows > @largest[1]
     # Nothing to see in: programs do this to be free to make the buffer smaller.
-    if cols < LEAST_COLS
-      @shrunk = {cols, rows}
-    elsif cols != term.cols || rows != term.rows
-      resize(cols, rows)
-    end
+    @shrunk = cols < LEAST_COLS ? {cols, rows} : nil
+    return true if @shrunk || (cols == term.cols && rows == term.rows)
+    # The buffer keeps its size, so the window can have its own back.
+    room = @asked || {term.cols, term.rows}
+    resize(cols, rows)
+    @asked = room
     true
   end
 
@@ -342,8 +343,9 @@ pub class Console
     c < 0x20 ? raw || !(c == 0x1B || (c >= 7 && c <= 13 && c != 11 && c != 12)) : c == 0x7F
   end
 
+  # What a cell shows for a unit; half of a character is none.
   def picture(c : UInt32) : UInt32
-    c < 0x20 ? PICTURES[c.to_i] : c == 0x7F ? 0x2302_u32 : c
+    c < 0x20 ? PICTURES[c.to_i] : c == 0x7F ? 0x2302_u32 : c >= 0xD800 && c < 0xE000 ? 0xFFFD_u32 : c
   end
 
   # ---- Calls ----
@@ -868,7 +870,7 @@ pub class Console
     cx0, cy0, cx1, cy1 = m[16] != 0 ? on_screen(s, m[8, 8]) : {0, 0, s.cols - 1, s.rows - 1}
     w = x1 - x0 + 1
     kept = Slice(Cell).new(w * (y1 - y0 + 1)) { |i| s.row(y0 + i // w)[x0 + i % w] }
-    blank = Cell.new(u <= 32 ? 0_u32 : u, l.attr, l.fg, l.bg)
+    blank = Cell.new(u <= 32 ? 0_u32 : picture(u), l.attr, l.fg, l.bg)
     (Math.max(y0, cy0)..Math.min(y1, cy1)).each do |y|
       (Math.max(x0, cx0)..Math.min(x1, cx1)).each { |x| s.row(y)[x] = blank }
       s.touch(y)

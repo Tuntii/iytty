@@ -456,17 +456,22 @@ expect_eq from16(r.data), " ll\0ll x\0", "no more than so many"
 call(c, 0x3000018, packed("1", 1), utf16("cmd.exe"), 0, INPUT)
 expect_eq call(c, 0x300001B, packed("4 1", 0, 1), utf16("cmd.exe"), 500, INPUT).data.size, 0, "forgotten"
 
+c = new_console
+add_macro(c, "k", "echo $*")
+ask(c)
+expect_eq type(c, "k ş ğüş\r"), "1:0:echo ş ğüş\r\n;", "words of any letters"
+
 # F1 and F6, and a line feed that is not Enter.
 c = new_console
 ask(c)
-type(c, "abcdef\r")
+type(c, "aşcdef\r")
 ask(c)
 press(c, 0x70)
 press(c, 0x70)
 expect_eq type(c, "X"), "", "typing goes on"
 press(c, 0x70)
 press(c, 0x75)
-expect_eq type(c, "\n\r"), "1:0:abXd\u{1a}\r\n;", "F1 copies a character, F6 is Ctrl+Z"
+expect_eq type(c, "\n\r"), "1:0:aşXd\u{1a}\r\n;", "F1 copies a character, F6 is Ctrl+Z"
 
 # F7: the lines typed before, in a box.
 c = new_console(46, 8)
@@ -534,7 +539,13 @@ expect_eq sized(c, 100, 51), {BAD, 100, 40}, "or higher"
 expect_eq sized(c, 1, 1), {0, 100, 40}, "a window of nothing is only the way to a smaller buffer"
 expect_eq sized(c, 60, 10, true), {0, 60, 10}, "the smaller buffer"
 expect_eq sized(c, 60, 10), {0, 60, 10}, "and the window again"
+expect_eq sized(c, 59, 10, true), {BAD, 60, 10}, "which ends the way there"
 expect_eq call(c, 0x200000E, packed("1 1 2 2 2 2", 1, 0, 5, 5, 4, 4)).status, BAD, "a window turned over"
+sized(c, 30, 5)
+expect_eq sized(c, 60, 10), {0, 60, 10}, "a smaller window can have its size back"
+sized(c, 1, 1)
+sized(c, 60, 10)
+expect_eq sized(c, 59, 10, true), {BAD, 60, 10}, "a window as large as it is ends that way too"
 call(c, 0x200000E, packed("1 1 2 2 2 2", 0, 0, 0, 0, -10, -2))
 expect_eq({c.term.cols, c.term.rows}, {50, 8}, "by how much")
 say(c, "\e[8;20;90t")
@@ -569,6 +580,17 @@ c.key(Record.key(true, 0x45, 0, 0_u16, LEFT_CTRL | LEFT_ALT))
 expect_eq({c.input.records.shift.unit, c.input.records.shift.unit}, {0x1B_u16, 0x05_u16}, "Ctrl+Alt+E")
 c.key(Record.key(true, 0x45, 0, 0_u16, LEFT_CTRL | RIGHT_ALT))
 expect c.input.records.empty?, "AltGr and a key without a third character"
+
+# Half of a character in a cell, by each call that puts one there, is none a mark can join.
+c = new_console
+half = Slice(UInt8).new(2) { |i| i == 0 ? 0xB3_u8 : 0xDE_u8 }
+call(c, 0x2000012, packed("2 2 4 4", 0, 0, 2, 0), half)
+call(c, 0x2000000, packed("2 2 4 2 2 4", 1, 0, 2, 0xDEB3, 0, 1))
+expect_eq c.term.line(c.term.top_line)[0].cp, 0xFFFD_u32, "half a character"
+expect_eq c.term.line(c.term.top_line)[1].cp, 0xFFFD_u32, "by filling"
+say(c, "\e[1;2H\u{301}\e[1;3H\u{301}\e[1;4H")
+call(c, 0x200000C, packed("2 2 2 2 2 2 2 2 1 1 2 2 2 2", 0, 0, 5, 3, 0, 0, 5, 3, 0, 1, 1, 0, 0xDEB3, 7))
+expect_eq text(c.term)[0, 3], "�", "by scrolling"
 
 # ---- Anything a program may send ----
 
