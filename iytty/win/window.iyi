@@ -22,6 +22,7 @@ import iytty/win/renderer::{Renderer}
 # come with Windows, so these functions of it are linked in, before iyi asks for the DLL.
 @[Link(ldflags: "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup")]
 @[Link(ldflags: "/INCLUDE:__C_specific_handler /INCLUDE:__current_exception /INCLUDE:__current_exception_context /INCLUDE:__std_type_info_destroy_list libvcruntime.lib")]
+@[Link(ldflags: "\"#{__DIR__}/iytty.res\"")]
 @[Link("user32")]
 lib ::LibIytty
   fun SetWindowTextW(hwnd : Void*, text : UInt16*) : Int32
@@ -29,6 +30,7 @@ lib ::LibIytty
   fun KillTimer(hwnd : Void*, id : UInt64) : Int32
   fun VkKeyScanW(unit : UInt16) : Int16
   fun GetSystemMetrics(index : Int32) : Int32
+  fun LoadImageW(instance : Void*, name : UInt16*, type : UInt32, width : Int32, height : Int32, flags : UInt32) : Void*
   fun IsZoomed(hwnd : Void*) : Int32
 end
 
@@ -94,12 +96,21 @@ WM_TIMER         = 0x0113_u32
 WM_ENTERSIZEMOVE = 0x0231_u32
 WM_EXITSIZEMOVE  = 0x0232_u32
 IDC_IBEAM        = 32513_u64
+IMAGE_ICON       = 1_u32
+SM_CXICON        = 11
+SM_CXSMICON      = 49
 
 # A key the input method took; its text comes as characters.
 VK_PROCESSKEY = 0xE5
 # Held keys as Windows' key records tell them, by the key's number. Locks count when on.
 HELD = {0xA5 => RIGHT_ALT, 0xA4 => LEFT_ALT, 0xA3 => RIGHT_CTRL, 0xA2 => LEFT_CTRL, 0x10 => SHIFT}
 LOCKS = {0x90 => 0x20_u32, 0x91 => 0x40_u32, 0x14 => 0x80_u32}
+
+# The program's icon (iytty.rc) in one of the sizes that Windows shows it in.
+def icon(inst : Void*, metric : Int32) : Void*
+  n = LibIytty.GetSystemMetrics(metric)
+  LibIytty.LoadImageW(inst, Pointer(UInt16).new(1_u64), IMAGE_ICON, n, n, 0_u32)
+end
 
 pub class Window
   # Opens a window with the command running in it.
@@ -121,6 +132,8 @@ pub class Window
     end
     wc.instance = inst
     wc.cursor = LibWin.LoadCursorW(null, IDC_IBEAM)
+    wc.icon = icon(inst, SM_CXICON)
+    wc.icon_sm = icon(inst, SM_CXSMICON)
     wc.class_name = @cls.to_unsafe
     fail("RegisterClassExW: error #{LibWin.GetLastError}") if LibWin.RegisterClassExW(pointerof(wc)) == 0
     @hwnd = LibWin.CreateWindowExW(0_u32, @cls.to_unsafe, @cls.to_unsafe, WS_OVERLAPPEDWINDOW,

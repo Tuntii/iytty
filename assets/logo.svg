@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="iytty">
+  <defs>
+    <path id="h" d="M128 210C120 210 112 204 104 197C68 166 38 138 38 97C38 66 60 47 86 47C105 47 120 57 128 72C136 57 151 47 170 47C196 47 218 66 218 97C218 138 188 166 152 197C144 204 136 210 128 210Z"/>
+    <linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FF5257"/><stop offset="1" stop-color="#D8121E"/></linearGradient>
+    <linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2A1118"/><stop offset="1" stop-color="#12080B"/></linearGradient>
+  </defs>
+  <g stroke-linejoin="round">
+    <use href="#h" fill="#5C0A12" stroke="#5C0A12" stroke-width="54"/>
+    <use href="#h" fill="none" stroke="url(#r)" stroke-width="36"/>
+    <use href="#h" fill="url(#s)"/>
+  </g>
+  <path d="M38 78C43 56 60 41 82 39" fill="none" stroke="#FFB3B0" stroke-width="7" stroke-linecap="round"/>
+  <g fill="none" stroke="#FFF4EC" stroke-width="15" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M66 117L85 94L104 117"/><path d="M152 117L171 94L190 117"/><path d="M111 144H145"/>
+  </g>
+  <g fill="#FF6F7D"><ellipse cx="76" cy="140" rx="12" ry="7.5"/><ellipse cx="180" cy="140" rx="12" ry="7.5"/></g>
+</svg>
