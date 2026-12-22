@@ -6,7 +6,7 @@ module poise/win/pty
 
 import std/deque::{Deque}
 import std/slice::{Slice, Bytes}
-import github.com/tuntii/kilim/kilim/win32::{com, null, wide}
+import github.com/tuntii/kilim/kilim/win32::{null, wide}
 
 @[Link("kernel32")]
 lib ::LibPty
@@ -38,6 +38,9 @@ lib ::LibPty
     thread_id : UInt32
   end
 
+  # A COORD by value is one 32-bit argument: columns in the low half, rows in the high.
+  fun CreatePseudoConsole(size : UInt32, input : Void*, output : Void*, flags : UInt32, console : Void**) : Int32
+  fun ResizePseudoConsole(console : Void*, size : UInt32) : Int32
   # From here the types are those iyi's own library declares these functions with.
   fun CreateNamedPipeW(name : UInt16*, open_mode : Int32, pipe_mode : Int32, max_instances : Int32, out_size : Int32, in_size : Int32, timeout : Int32, security : Void*) : Void*
   fun CreateFileW(name : UInt16*, access : Int32, share : Int32, security : Void*, disposition : Int32, flags : Int32, template : Void*) : Void*
@@ -52,7 +55,6 @@ lib ::LibPty
   fun ReadFile(handle : Void*, buffer : Void*, count : Int32, read : Int32*, overlapped : Void*) : Int32
   fun WriteFile(handle : Void*, buffer : Void*, count : Int32, written : Int32*, overlapped : Void*) : Int32
   fun CloseHandle(handle : Void*) : Int32
-  fun LoadLibraryExW(name : UInt16*, file : Void*, flags : UInt32) : Void*
   fun GetModuleHandleA(name : UInt8*) : Void*
   fun GetProcAddress(library : Void*, name : UInt8*) : Void*
   fun CreateThread(attributes : Void*, stack : UInt64, start : Void*, argument : Void*, flags : Int32, id : Int32*) : Void*
@@ -78,26 +80,6 @@ impl Error for PtyError
 end
 
 pub class Pty
-  # conpty.dll beside the program (and nowhere else) if there is one, or else Windows' own.
-  # The console in Windows 10 does not tell a terminal that a program wants the mouse, is on
-  # the alternate screen, or wrote a line that wrapped; Microsoft's package of a newer one does.
-  # Loading it again only finds it again.
-  def self.library : Void*
-    name = wide("conpty.dll")
-    # LOAD_LIBRARY_SEARCH_APPLICATION_DIR for it, LOAD_LIBRARY_SEARCH_SYSTEM32 for what it needs.
-    own = LibPty.LoadLibraryExW(name.to_unsafe, null, 0xA00_u32)
-    own.address == 0 ? LibPty.GetModuleHandleA("kernel32.dll".to_unsafe) : own
-  end
-
-  # Whether that is the newer one.
-  pub def self.newer? : Bool
-    entry("ConptyCreatePseudoConsole").address != 0
-  end
-
-  def self.entry(name : String) : Void*
-    LibPty.GetProcAddress(library, name.to_unsafe)
-  end
-
   # Signalled when output has arrived, and when a write is done.
   getter read_event : Void*
   getter write_event : Void*
@@ -123,9 +105,7 @@ pub class Pty
     theirs_in = LibPty.CreateFileW(to_w.to_unsafe, -2147483648, 0, null, 3, 0, null)
     return failed("CreateFileW") if theirs_in.address == INVALID_HANDLE
     console = null
-    # PSEUDOCONSOLE_GLYPH_WIDTH_WCSWIDTH: characters as wide as poise has them, each by itself.
-    flags = newer? ? 0x10_u32 : 0_u32
-    hr = com(Proc(UInt32, Void*, Void*, UInt32, Void**, Int32), entry("CreatePseudoConsole")).call(coord(cols, rows), theirs_in, theirs_out, flags, pointerof(console))
+    hr = LibPty.CreatePseudoConsole(coord(cols, rows), theirs_in, theirs_out, 0_u32, pointerof(console))
     LibPty.CloseHandle(theirs_in)
     LibPty.CloseHandle(theirs_out)
     return PtyError.new("CreatePseudoConsole: HRESULT 0x#{hr.unsafe_to_u32.to_s(16)}") if hr < 0
@@ -167,7 +147,6 @@ pub class Pty
     PtyError.new("#{what}: error #{LibPty.GetLastError}")
   end
 
-  # A COORD by value is one 32-bit argument: columns in the low half, rows in the high.
   def self.coord(cols : Int32, rows : Int32) : UInt32
     cols.to_u32 | rows.to_u32 << 16
   end
@@ -231,13 +210,14 @@ pub class Pty
   end
 
   pub def resize(cols : Int32, rows : Int32) : Nil
-    com(Proc(Void*, UInt32, Int32), Pty.entry("ResizePseudoConsole")).call(@console, Pty.coord(cols, rows))
+    LibPty.ResizePseudoConsole(@console, Pty.coord(cols, rows))
   end
 
   # Ends the console and the programs on it. ClosePseudoConsole does not return before
   # the console's last output is read, so a thread calls it while this one reads.
   pub def close : Nil
-    closer = LibPty.CreateThread(null, 0_u64, Pty.entry("ClosePseudoConsole"), @console, 0, Pointer(Int32).new(0_u64))
+    kernel = LibPty.GetModuleHandleA("kernel32.dll".to_unsafe)
+    closer = LibPty.CreateThread(null, 0_u64, LibPty.GetProcAddress(kernel, "ClosePseudoConsole".to_unsafe), @console, 0, Pointer(Int32).new(0_u64))
     # Not forever, should the console hang: 500 waits are 5 to 8 seconds.
     500.times { break if LibPty.WaitForSingleObject(closer, read ? 0 : 10) == 0 }
     LibPty.CloseHandle(@from)

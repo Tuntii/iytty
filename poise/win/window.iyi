@@ -13,8 +13,10 @@ import poise/term::{Term, Place, MouseAct}
 import poise/win/pty::{Pty, PtyError}
 import poise/win/renderer::{Renderer, fail}
 
-# A program with a window and no console.
+# A program with a window and no console. The compiler's runtime (vcruntime140.dll) does not
+# come with Windows, so these functions of it are linked in, before iyi asks for the DLL.
 @[Link(ldflags: "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup")]
+@[Link(ldflags: "/INCLUDE:__C_specific_handler /INCLUDE:__current_exception /INCLUDE:__current_exception_context /INCLUDE:__std_type_info_destroy_list libvcruntime.lib")]
 @[Link("user32")]
 lib ::LibPoise
   fun SetWindowTextW(hwnd : Void*, text : UInt16*) : Int32
