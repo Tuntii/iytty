@@ -36,12 +36,37 @@ lib ::LibClock
   fun SetWaitableTimer(timer : Void*, due : Int64*, period : Int32, routine : Void*, argument : Void*, resume : Int32) : Int32
 end
 
+@[Link("user32")]
+lib ::LibDisplay
+  # MONITORINFOEXW
+  struct Monitor
+    size : UInt32
+    areas : Int32[8]
+    flags : UInt32
+    name : UInt16[32]
+  end
+
+  # DEVMODEW
+  struct Mode
+    name : UInt16[32]
+    versions : UInt16[2]
+    size : UInt16
+    more : UInt16[57]
+    rate : UInt32
+    rest : UInt32[8]
+  end
+
+  fun MonitorFromWindow(hwnd : Void*, flags : UInt32) : Void*
+  fun GetMonitorInfoW(monitor : Void*, info : Monitor*) : Int32
+  fun EnumDisplaySettingsW(device : UInt16*, number : Int32, mode : Mode*) : Int32
+end
+
 COLS = 120
 ROWS = 30
-# Between frames while output keeps coming, in ms; a lone change is drawn at once.
-FRAME_MS = 16
+# A frame at 60 a second, in ms.
+FRAME_MS = 16.0
 # Longest stretch of answering programs before keys and the screen get their turn.
-READ_MS = 8_i64
+READ_MS = 8.0
 WHEEL_LINES = 3
 # How far the wheel turns for a notch; touchpads send parts of it.
 NOTCH = 120
@@ -147,7 +172,7 @@ pub class Window
   # Hands on input, answers programs and draws, as far as each is due.
   def work : Nil
     @host.settle
-    @host.work(READ_MS)
+    @host.work(@next_frame > now ? Math.min(@next_frame - now, READ_MS) : READ_MS)
     if term.title != @title
       @title = term.title
       t = wide(@title)
@@ -168,12 +193,34 @@ pub class Window
 
   def draw : Nil
     @seen = look
+    start = now
     @renderer.draw(term, @focused)
     @changed = false
-    @next_frame = now + FRAME_MS
-    # From now, in 100 ns.
-    due = FRAME_MS.to_i64 * -10_000
+    took = now - start
+    # A lone change is drawn at once. While more keep coming, there is a frame for each the
+    # display shows. Programs wait meanwhile, so if that took more than an eighth of the time
+    # there are 60 a second, and fewer still if those took more than a third.
+    wait = Math.max(period, Math.max(3 * took, Math.min(8 * took, FRAME_MS)))
+    # From when this one was due, not from when it was drawn, or there would be fewer.
+    @next_frame = (start - @next_frame < wait ? @next_frame : start) + wait
+    # From now, in 100 ns; a positive time would be a date.
+    due = Math.min((now - @next_frame) * 10_000, -1.0).to_i64
     LibClock.SetWaitableTimer(@timer, pointerof(due), 0, null, null, 0)
+  end
+
+  # How long the display shows a frame, in ms. Asked for each, which takes 5 µs: the window
+  # may be on another display by now.
+  def period : Float64
+    m = LibDisplay::Monitor.new
+    m.size = sizeof(LibDisplay::Monitor).to_u32
+    # MONITOR_DEFAULTTONEAREST
+    LibDisplay.GetMonitorInfoW(LibDisplay.MonitorFromWindow(@hwnd, 2_u32), pointerof(m))
+    mode = LibDisplay::Mode.new
+    mode.size = sizeof(LibDisplay::Mode).to_u16
+    # ENUM_CURRENT_SETTINGS
+    LibDisplay.EnumDisplaySettingsW(m.name.to_unsafe, -1, pointerof(mode))
+    # 0 and 1: the display's own rate, whatever it is.
+    mode.rate > 1 ? 1000.0 / mode.rate : FRAME_MS
   end
 
   # In ms. GetTickCount64 only moves every 15.6 of them.

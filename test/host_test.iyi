@@ -23,7 +23,7 @@ module test/host_test
     until text(h.console.term).includes?(want)
       return false if h.ended || (Time.monotonic - t0).total_seconds > 10
       h.wait(20)
-      h.work(20_i64)
+      h.work(20.0)
     end
     true
   end
@@ -32,7 +32,7 @@ module test/host_test
     200.times do
       return true if text(h.console.term).starts_with?(want)
       h.wait(20)
-      h.work(20_i64)
+      h.work(20.0)
     end
     false
   end
@@ -52,7 +52,7 @@ module test/host_test
     last = ""
     until (Time.monotonic - since).total_milliseconds > 300 || (Time.monotonic - start).total_seconds > 10
       h.wait(20)
-      h.work(20_i64)
+      h.work(20.0)
       now = text(h.console.term)
       next if now == last && h.console.input.records.empty?
       last = now
@@ -227,7 +227,7 @@ module test/host_test
     t0 = Time.monotonic
     until h.ended || (Time.monotonic - t0).total_seconds > 10
       h.wait(20)
-      h.work(20_i64)
+      h.work(20.0)
     end
     expect h.ended, "the console ends with its last program"
     close(h, "PowerShell")
@@ -253,7 +253,7 @@ module test/host_test
         t0 = Time.monotonic
         until h.console.term.title == i.to_s || h.ended || (Time.monotonic - t0).total_seconds > 10
           h.wait(20)
-          h.work(20_i64)
+          h.work(20.0)
         end
       end
       see(h, "|erken 0 son", "the input is not ready once it is read")
