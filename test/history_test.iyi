@@ -89,6 +89,17 @@ expect_eq back.map { |c| c.cp.to_i }.to_a, [65, 0xFFFD, 32, 32, 32, 32, 32, 66],
 s, _ = s.rewrapped(8, 3, 0_i64)
 expect_eq s.size, 3, "and can be wrapped anew"
 
+# Halves of two-cell characters without the other half, each in a colour of its own, and a
+# letter that is said to have two cells.
+s = Scrollback.new(1000, Clusters.new)
+flags = [WIDE, 0_u32, TAIL, WIDE, TAIL, WIDE, WIDE, TAIL]
+s.push(Slice(Cell).new(8) { |i| Cell.new([0x6F22, 97, 0, 98, 0, 0x6F22, 0x6F22, 0][i].to_u32, flags[i], PALETTE | (i + 1).to_u32) }, false)
+s.read(0_i64, back)
+expect_eq back.map { |c| c.cp.to_i }.to_a, [32, 97, 32, 98, 32, 32, 0x6F22, 0], "halves"
+expect_eq back.map { |c| (c.fg & 0xFF).to_i }.to_a, [1, 2, 3, 4, 5, 6, 7, 7], "and their colours"
+s, _ = s.rewrapped(8, 3, 0_i64)
+expect_eq s.size, 3, "halves can be wrapped anew"
+
 # The view.
 t = term(10, 3, lines(10))
 expect_eq text(t), "line 7|line 8|line 9", "the newest lines"

@@ -144,6 +144,9 @@ end
       slow.screen
       at += n
     end
+    # Lines that are packed another way can end a chunk elsewhere, so another line is the
+    # oldest one kept: what follows would differ by that.
+    break if fast.scrollback.first != slow.scrollback.first
     what = "seed #{seed} step #{step}"
     case r.below(5)
     when 0

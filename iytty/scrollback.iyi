@@ -224,26 +224,31 @@ pub class Scrollback
     at = i = 0
     while i < n
       c = from[i]
-      # A character looks as its left half does.
-      if c.attr & TAIL == 0
-        look(i, c.attr & 0xFF, c.fg, c.bg)
-        at = put_char(text, at, shown(c))
-        at = put_marks(text, at, c.cp) if cluster?(c.cp)
+      cp = shown(c)
+      w = cp < 0x300 ? 1 : width(cp.unsafe_to_i32)
+      if (w == 2) != (c.attr & WIDE != 0 && i &+ 1 < n && from[i &+ 1].attr & TAIL != 0)
+        # A half without the other: each takes the cell it had.
+        cp = 32_u32 if w == 2
+        w = 1
       end
-      i &+= 1
+      # A character looks as its left half does.
+      look(i, c.attr & 0xFF, c.fg, c.bg)
+      at = put_char(text, at, cp)
+      at = put_marks(text, at, c.cp) if cluster?(c.cp) && cp != 32
+      i &+= w
     end
     finish(at, n, wrapped, drop)
   end
 
-  # What a cell shows, as text. Programs can put halves of characters and marks into cells
-  # of their own; as text they would take other cells than they did.
+  # What a cell shows, as text. Programs can put marks into cells of their own; as text they
+  # would take none.
   @[AlwaysInline]
   def shown(c : Cell) : UInt32
     cp = @clusters.letter(c.cp)
     return cp if cp >= 32 && cp < 0x7F
     return 32_u32 if cp < 0xA0
     return 0xFFFD_u32 if cp >> 11 == 0x1B
-    cp < 0x300 || width(cp.unsafe_to_i32) == (c.attr & WIDE != 0 ? 2 : 1) ? cp : 32_u32
+    cp < 0x300 || width(cp.unsafe_to_i32) > 0 ? cp : 32_u32
   end
 
   def put_marks(text : UInt8*, at : Int32, cp : UInt32) : Int32

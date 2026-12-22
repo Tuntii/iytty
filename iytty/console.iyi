@@ -647,7 +647,8 @@ pub class Console
     w = width(cp.to_i) == 2 && x + 1 < s.cols ? 2 : 1
     back = s.y
     s.y = y
-    s.put(x, cp, w == 2, l.attr, l.fg, l.bg)
+    # Of the cell that was there only the look stays, not that it was half of a character.
+    s.put(x, cp, w == 2, l.attr & 0xFF, l.fg, l.bg)
     s.y = back
     w
   end
