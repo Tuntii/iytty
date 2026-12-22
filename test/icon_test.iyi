@@ -1,0 +1,24 @@
+# The icon that is linked into the program is the one in assets/.
+
+module test/icon_test
+
+import test/helper::*
+
+ico = File.read("#{__DIR__}/../assets/iytty.ico")
+res = File.read("#{__DIR__}/../iytty/win/iytty.res")
+
+def get32(s : String, at : Int32) : Int32
+  s.byte_at(at).to_i | (s.byte_at(at + 1).to_i << 8) | (s.byte_at(at + 2).to_i << 16) | (s.byte_at(at + 3).to_i << 24)
+end
+
+# One resource for each picture, in the same order: its size, the size of its header, the
+# header, the picture. An empty one of 32 bytes comes first.
+at = 32
+ico.byte_at(4).to_i.times do |i|
+  n = get32(ico, 14 + 16 * i)
+  from = get32(ico, 18 + 16 * i)
+  expect_eq get32(res, at), n, "size of picture #{i}"
+  at += get32(res, at + 4)
+  expect_eq res[at, n] == ico[from, n], true, "picture #{i}: run rc iytty.rc"
+  at += (n + 3) // 4 * 4
+end
