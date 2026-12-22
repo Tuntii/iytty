@@ -1,0 +1,34 @@
+# A file through the core, as Ghostty's own benchmark does it, so that the two can be run
+# side by side: 120x80, in reads of 64 KB.
+#   ghostty-bench +terminal-stream --data=FILE
+#   iyi run --release bench/stream.iyi FILE
+
+@[Unsafe("reads the file through kernel32 into a buffer of its own")]
+module bench/stream
+
+import std/float
+import std/slice::{Slice, Bytes}
+import std/time::{Time}
+import iytty/term::{Term}
+
+@[Link("kernel32")]
+lib ::LibStream
+  fun CreateFileA(name : UInt8*, access : UInt32, share : UInt32, security : Void*, how : UInt32, flags : UInt32, template : Void*) : Void*
+  # The types are those iyi's own library declares it with.
+  fun ReadFile(file : Void*, into : Void*, size : Int32, got : Int32*, overlapped : Void*) : Int32
+end
+
+t = Term.new(120, 80)
+none = Pointer(Void).new(0_u64)
+f = LibStream.CreateFileA(Program.args[0].to_unsafe, 0x80000000_u32, 1_u32, none, 3_u32, 0_u32, none)
+buffer = Slice(UInt8).new(65_536, 0_u8)
+bytes = 0_i64
+t0 = Time.monotonic
+while true
+  got = 0
+  break if LibStream.ReadFile(f, buffer.to_unsafe.as(Void*), 65_536, pointerof(got), none) == 0 || got == 0
+  t.feed(buffer[0, got])
+  bytes += got
+end
+s = (Time.monotonic - t0).total_seconds
+puts "#{(bytes / s / 1.0e6).round.to_i} MB/s, #{t.scrollback.next} lines"

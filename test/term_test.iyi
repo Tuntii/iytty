@@ -2,7 +2,8 @@
 
 module test/term_test
 
-import iytty/term::{Term, CursorShape, MouseAct}
+import iytty/palette::{COLOURS, TEXT, BACK, POINTER}
+import iytty/term::{Term, CursorShape, MouseAct, MAX_TITLE}
 import iytty/cell::*
 import test/helper::*
 
@@ -41,6 +42,10 @@ expect_eq cursor(feed(t, "\e[99999999999;2H")), {1, 4}, "a huge parameter"
 # Erasing.
 expect_eq text(term(5, 3, "aaaaa\r\nbbbbb\r\nccccc\e[2;3H\e[K")), "aaaaa|bb|ccccc", "EL 0"
 expect_eq text(term(5, 3, "aaaaa\r\nbbbbb\r\nccccc\e[2;3H\e[1K")), "aaaaa|   bb|ccccc", "EL 1"
+t = term(9, 2, "one two\e[3G\e[1K\r\n\r\nx")
+expect_eq line(t, 0_i64), "    two", "what is left of a row scrolls off whole"
+expect_eq text(t), "|x", "and the row that comes in is blank"
+expect_eq text(feed(term(9, 2, "\e[42mone two\e[2K\e[m\r\n"), "\r\nx")), "|x", "after a coloured one too"
 expect_eq text(term(5, 3, "aaaaa\r\nbbbbb\r\nccccc\e[2;3H\e[2K")), "aaaaa||ccccc", "EL 2"
 expect_eq text(term(5, 3, "aaaaa\r\nbbbbb\r\nccccc\e[2;3H\e[J")), "aaaaa|bb|", "ED 0"
 expect_eq text(term(5, 3, "aaaaa\r\nbbbbb\r\nccccc\e[2;3H\e[1J")), "|   bb|ccccc", "ED 1"
@@ -104,7 +109,7 @@ expect_eq term(5, 5, "\e[?996n\e[?995n").take_reply, "\e[?997;1n", "dark colours
 expect_eq term(5, 5, "\e]11;?\a\e]10;?\e\\").take_reply, "\e]11;rgb:0c0c/0c0c/0c0c\e\\\e]10;rgb:cccc/cccc/cccc\e\\", "the colours"
 expect_eq term(5, 5, "\e]4;1;?\a\e]12;?\a").take_reply, "\e]4;1;rgb:c5c5/0f0f/1f1f\e\\\e]12;rgb:ffff/ffff/ffff\e\\", "one of the palette, the cursor's"
 expect_eq term(5, 5, "\e]4;256;?\a\e]4;x;?\a\e]4;-1;?\a\e]4;?\a\e]11;#fff\a\e]13;?\a\e]?\a\e]\a").take_reply, "", "no such colour"
-expect_eq term(5, 5, "\e[?25$p\e[?25l\e[?25$p\e[?2026$p").take_reply, "\e[?25;1$y\e[?25;2$y\e[?2026;0$y", "a mode on, off and unknown"
+expect_eq term(5, 5, "\e[?25$p\e[?25l\e[?25$p\e[?2027$p").take_reply, "\e[?25;1$y\e[?25;2$y\e[?2027;0$y", "a mode on, off and unknown"
 expect_eq term(5, 5, "\e[4h\e[4$p\e[20$p\e[1$p").take_reply, "\e[4;1$y\e[20;2$y\e[1;0$y", "ANSI's modes"
 {1, 6, 7, 25, 1047, 1000, 1002, 1003, 1004, 1006, 2004, 9001}.each do |n|
   expect_eq term(5, 5, "\e[?#{n}h\e[?#{n}$p\e[?#{n}l\e[?#{n}$p").take_reply, "\e[?#{n};1$y\e[?#{n};2$y", "mode #{n}"
@@ -141,7 +146,11 @@ end
 down, drag, up, over, wheel = {"\e[<0;2;3M", "\e[<32;3;3M", "\e[<0;3;3m", "\e[<35;4;3M", "\e[<89;1;1M"}
 none = [nil, nil, nil, nil, nil, nil] of String?
 expect_eq events(""), none, "no mode"
-expect_eq events("\e[?1002h"), none, "without SGR coordinates"
+expect_eq events("\e[?1002h"), ["\e[M \"#", nil, "\e[M@##", "\e[M###", nil, "\e[My!!"], "without SGR coordinates"
+t = term(300, 1, "\e[?1000h")
+expect_eq({t.mouse(MouseAct::Press, 0, 94, 0, false, false), t.mouse(MouseAct::Press, 0, 95, 0, false, false)}, {"\e[M \u{7f}!", nil}, "one byte a coordinate has an end")
+feed(t, "\e[?1005h")
+expect_eq t.mouse(MouseAct::Press, 0, 200, 0, false, false), "\e[M \u{e9}!", "as UTF-8 there is more room"
 expect_eq events("\e[?1000;1006h"), [down, nil, nil, up, nil, wheel], "1000"
 expect_eq events("\e[?1002h\e[?1006h"), [down, nil, drag, up, nil, wheel], "1002"
 expect_eq events("\e[?1003h\e[?1006h"), [down, nil, drag, up, over, wheel], "1003"
@@ -157,6 +166,72 @@ expect_eq term(5, 1, "\e]2;t\e\\x").title, "t", "title, ST"
 expect_eq text(term(9, 1, "a\e]8;;http://x\e\\b\e]8;;\e\\\eP1$r0m\e\\\e_x\e\\c")), "abc", "links, DCS and APC show nothing"
 expect_eq text(term(9, 1, "a\e]0;x\e[1mb")), "ab", "a string cut off by a sequence"
 expect_eq text(term(9, 1, "\e(0lqk\e(Bq")), "┌─┐q", "line drawing"
+expect_eq text(term(9, 1, "\e)0a\u{e}q\u{f}q")), "a─q", "the other set, by SO and SI"
+expect_eq text(term(9, 1, "\e(A#\e(B#")), "£#", "the British set"
+expect_eq text(term(9, 1, "\e)0\u{e}\e7\u{f}\e[3Gq\e8q")), "─ q", "the cursor is saved with its set"
+expect_eq text(term(9, 1, "\e)0\u{e}\e[!pq")), "q", "a reset takes the sets back"
 expect_eq text(term(9, 1, "a\e[3\r1mb")), "b", "a control character inside a sequence"
 expect_eq text(term(9, 1, "a\e[31\u{18}mb")), "amb", "CAN ends a sequence"
 expect_eq text(term(2, 2, "\e#8")), "EE|EE", "DECALN"
+
+# What is cleared keeps the colours of the moment, the text's too: Windows' calls write
+# characters into cells and leave their colours.
+{"\e[2J", "\e[K", "\e[X", "\e[@", "\eM", "\e[2;1H\n\e[2;1H"}.each do |how|
+  t = term(3, 2, "\e[33;44m#{how}")
+  expect_eq t.line(t.top_line + t.screen.y)[0], Cell.new(0_u32, 0_u32, PALETTE | 3, PALETTE | 4), "colours of what #{how[1, 9]} clears"
+end
+
+# Resets, tab stops and the size.
+expect_eq text(term(5, 2, "\e[2;3H\e7\e[!p\e8x")), "x|", "a soft reset forgets the saved cursor"
+expect_eq text(term(20, 1, "\e[3g\e[?5W\tx")), "        x", "tab stops as at first"
+expect_eq term(20, 3, "\e[18t").take_reply, "\e[8;3;20t", "the size in cells"
+t = term(20, 3)
+expect t.take_wanted.nil?, "no size is asked for"
+feed(t, "\e[8;40;100t")
+expect_eq({t.take_wanted, t.take_wanted}, { {100, 40}, nil}, "a program asks for a size, once")
+feed(t, "\e[8;;90t")
+expect_eq t.take_wanted, {90, 3}, "only a width"
+
+# Titles are put away and taken back.
+t = term(5, 1, "\e]2;one\a\e[22;0t\e]2;two\a\e[22;2t\e]2;three\a")
+titles = Array(String).new(3) { feed(t, "\e[23;0t"); t.title }
+expect_eq titles, ["two", "one", "one"], "titles"
+feed(t, "\e[22t" * 5000)
+expect_eq t.title, "one", "no end of titles put away"
+
+# Colours: set, asked for and taken back.
+t = term(5, 1, "\e]4;1;rgb:12/34/56;200;#abcdef\a\e]10;#fff;rgb:0000/8080/ffff\e\\\e]12;rgb:f/0/8\a")
+expect_eq({t.palette[1], t.palette[200], t.palette[TEXT], t.palette[BACK], t.palette[POINTER]}, {0x123456_u32, 0xABCDEF_u32, 0xFFFFFF_u32, 0x0080FF_u32, 0xFF0088_u32}, "colours a program sets")
+feed(t, "\e]4;1;?;200;?\a\e]11;?\a")
+expect_eq t.take_reply, "\e]4;1;rgb:1212/3434/5656\e\\\e]4;200;rgb:abab/cdcd/efef\e\\\e]11;rgb:0000/8080/ffff\e\\", "and asks for"
+feed(t, "\e]104;1\a\e]110\a")
+expect_eq({t.palette[1], t.palette[200], t.palette[TEXT], t.palette[BACK]}, {COLOURS[1], 0xABCDEF_u32, COLOURS[TEXT], 0x0080FF_u32}, "some of them taken back")
+feed(t, "\e]104\a\e]111\a\e]112\a")
+expect_eq t.palette, COLOURS, "all of them"
+feed(t, "\e]4;1;#123456\a\ec")
+expect_eq t.palette, COLOURS, "a reset takes them back too"
+{"4", "4;", "4;1", "4;256;#111111", "4;-1;#111111", "4;x;#111111", "4;1;red", "4;1;#12345", "4;1;#gggggg", "4;1;rgb:1/2", "4;1;rgb:1/2/", "4;1;rgb:12345/1/1", "4;1;rgb:-1/1/1", "10;", "13;#111111", "104;999"}.each do |bad|
+  feed(t, "\e]#{bad}\a")
+  expect_eq t.palette, COLOURS, "not a colour: #{bad}"
+end
+expect_eq COLOURS[1], 0xC50F1F_u32, "one terminal's colours are not another's"
+
+# The clipboard: programs may fill it, never read it.
+t = term(5, 1, "\e]52;c;TWVyaGFiYSBkw7xueWE=\a")
+expect_eq({t.take_copied, t.take_copied}, {"Merhaba dünya", nil}, "text for the clipboard, once")
+{"52;c;?", "52;c;", "52;c", "52;c;!!!!", "52;c;QQ=A", "52;c;AAAA"}.each do |bad|
+  feed(t, "\e]#{bad}\a")
+  expect t.take_copied.nil? && t.take_reply.empty?, "no text: #{bad}"
+end
+feed(t, "\e]52;;#{"QUJD" * 30_000}\e\\")
+expect_eq (t.take_copied || "").size, 90_000, "a long text"
+feed(t, "\e]2;#{"a" * 5000}\a")
+expect_eq t.title.size, MAX_TITLE, "a title has an end"
+
+# A frame in parts.
+t = term(5, 1, "\e[?2026$p\e[?2026h\e[?2026$p")
+expect_eq({t.take_reply, t.synchronized}, {"\e[?2026;2$y\e[?2026;1$y", true}, "a frame begins")
+feed(t, "\e[?2026l")
+expect !t.synchronized, "and ends"
+feed(t, "\e[?2026h\ec")
+expect !t.synchronized, "a reset ends it"

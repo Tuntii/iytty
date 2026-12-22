@@ -6,6 +6,7 @@
 module iytty/win/driver
 
 import std/slice::{Slice, Bytes}
+import std/time::{Time}
 import github.com/tuntii/kilim/kilim/win32::{null, wide}
 
 @[Link("ntdll")]
@@ -100,6 +101,12 @@ lib ::LibDriver
   fun GetProcAddress(library : Void*, name : UInt8*) : Void*
 end
 
+{% if flag?(:x86_64) %}
+lib ::LibPause
+  fun pause = "llvm.x86.sse2.pause" : Void
+end
+{% end %}
+
 READ_IO      = 0x500006_u32
 COMPLETE_IO  = 0x50000B_u32
 READ_INPUT   = 0x50000F_u32
@@ -121,6 +128,8 @@ STATUS_PENDING   = 0x103_u64
 # The descriptor before a message, and room for it with a small write's text.
 pub HEAD = 40
 BUFFER = 16_384
+# In ms, more than it takes to fall asleep and be woken.
+SOON = 0.04
 
 pub struct ConsoleError
   getter message : String
@@ -227,6 +236,19 @@ pub class Driver
     return true if @reading.value.status == 0
     @ended = true
     false
+  end
+
+  # Stays awake for the next one: a program that calls once mostly calls again within
+  # microseconds, sooner than this thread could be woken for it.
+  pub def soon? : Bool
+    start = Time.monotonic
+    until message?
+      return false if @ended || (Time.monotonic - start).total_milliseconds > SOON
+      {% if flag?(:x86_64) %}
+        8.times { LibPause.pause }
+      {% end %}
+    end
+    true
   end
 
   pub def id : UInt64

@@ -1,440 +1,264 @@
-# Draws a Term's rows into a window with Direct2D and DirectWrite. One unit is one
-# device pixel; the window keeps its last frame, so only rows that changed are drawn.
+# Draws a Term's rows into a window. A frame is put together in memory, only where a cell
+# looks different than before, and that much of it is copied to the window.
 
-@[Unsafe("holds Direct2D and DirectWrite COM objects as raw pointers")]
+@[Unsafe("puts pixels into the window's frame through pointers")]
 module iytty/win/renderer
 
 import std/float
 import std/math::{Math}
-import std/slice::{Slice}
-import github.com/tuntii/kilim/kilim/win32::{com, slot, release, null, guid, point, wide, D2DERR_RECREATE_TARGET}
 import iytty/cell::*
-import iytty/clusters::{cluster?}
-import iytty/palette::{colours, BACKGROUND, CURSOR, SELECTION}
-import iytty/term::{Term, CursorShape, MAX_COLS}
+import iytty/clusters::{Clusters}
+import iytty/palette::{colours, BACK, POINTER, SELECTION}
+import iytty/term::{Term, CursorShape}
+import iytty/win/font::{Font, Sheet}
 
-# The first family installed is used. Cascadia Mono comes with Windows 11 and Windows
-# Terminal, Consolas with every Windows.
-FAMILIES = ["Cascadia Mono", "Consolas"]
-# The font's size in points, at first and at least and most.
-POINTS     = 12
-MIN_POINTS =  6
-MAX_POINTS = 72
-# In 1/96 inch.
 PADDING = 6_f32
-# Characters the font lacks, laid out once each.
-LAYOUTS_MAX = 4096
+SRCCOPY = 0x00CC0020_u32
 
-lib ::LibGlyphs
-  # DWRITE_GLYPH_RUN
-  struct Run
-    face : Void*
-    size : Float32
-    count : UInt32
-    glyphs : UInt16*
-    advances : Float32*
-    offsets : Void*
-    sideways : Int32
-    bidi : UInt32
+# Look#what is a character, from bit 21 on what its cell's attributes add to it (none of
+# them in bits 27 and 28), and there a cursor, if it is not the block of a focused window.
+STYLE  = BOLD | ITALIC | UNDERLINE | STRIKE | WIDE | TAIL
+SHIFT  = 21
+LETTER = (1_u32 << SHIFT) - 1
+LINES  = (UNDERLINE | STRIKE) << SHIFT
+BOX    = 1_u32 << 27
+BAR    = 2_u32 << 27
+FLOOR  = 3_u32 << 27
+
+@[Link("gdi32")]
+lib ::LibGdi
+  fun BitBlt(to : Void*, x : Int32, y : Int32, w : Int32, h : Int32, from : Void*, from_x : Int32, from_y : Int32, how : UInt32) : Int32
+end
+
+# All that a cell's pixels depend on.
+struct Look
+  # A two-cell character's right half has the character and style of its left, and TAIL.
+  getter what : UInt32
+  getter fg : UInt32
+  getter bg : UInt32
+
+  def initialize(@what : UInt32, @fg : UInt32, @bg : UInt32)
   end
 
-  # DWRITE_FONT_METRICS
-  struct FontMetrics
-    units : UInt16
-    ascent : UInt16
-    descent : UInt16
-    line_gap : Int16
-    cap_height : UInt16
-    x_height : UInt16
-    underline_at : Int16
-    underline : UInt16
-    strike_at : Int16
-    strike : UInt16
-  end
-
-  # DWRITE_GLYPH_METRICS
-  struct GlyphMetrics
-    left : Int32
-    advance : UInt32
-    right : Int32
-    top : Int32
-    advance_y : UInt32
-    bottom : Int32
-    origin_y : Int32
+  def attr : UInt32
+    @what >> SHIFT
   end
 end
 
 pub class Renderer
-  getter cell_w : Int32 = 1
-  getter cell_h : Int32 = 1
   getter padding : Int32 = 0
+  # The frame.
+  getter sheet : Sheet
 
-  def initialize(@hwnd : Void*, dpi : UInt32)
-    @factory = @dwrite = @collection = @target = @brush = @format = null
-    @faces = [] of Void*
-    @layouts = {} of UInt32 => Void*
-    # ID2D1Factory, IDWriteFactory
-    iid = guid(0x06152247_u32, 0x6f50_u16, 0x465a_u16, StaticArray[0x92_u8, 0x45_u8, 0x11_u8, 0x8b_u8, 0xfd_u8, 0x3b_u8, 0x60_u8, 0x07_u8])
-    must(LibD2D.D2D1CreateFactory(0_u32, pointerof(iid), null, pointerof(@factory)), "D2D1CreateFactory")
-    iid = guid(0xb859ee5a_u32, 0xd838_u16, 0x4b5b_u16, StaticArray[0xa2_u8, 0xe8_u8, 0x1a_u8, 0xdc_u8, 0x7d_u8, 0x93_u8, 0xdb_u8, 0x48_u8])
-    must(LibDWrite.DWriteCreateFactory(0_u32, pointerof(iid), pointerof(@dwrite)), "DWriteCreateFactory")
-    # IDWriteFactory::GetSystemFontCollection
-    must(com(Proc(Void*, Void**, Int32, Int32), slot(@dwrite, 3)).call(@dwrite, pointerof(@collection), 0), "GetSystemFontCollection")
-    @family = pick_family
-    # Regular, bold, italic, bold italic: a face is @faces[bold + 2 * italic].
-    4.times { |i| @faces << face(i & 1 == 1 ? 700_u32 : 400_u32, i & 2 == 2 ? 2_u32 : 0_u32) }
-    @codes = Pointer(UInt32).malloc(MAX_COLS.to_u64)
-    @glyphs = Pointer(UInt16).malloc(MAX_COLS.to_u64)
-    @advances = Pointer(Float32).malloc(MAX_COLS.to_u64)
-    scale(dpi)
+  def initialize(@hwnd : Void*, dpi : UInt32, @font : Font = Font.new(dpi))
+    @padding = (PADDING * dpi / 96).round.to_i
+    @sheet = Sheet.new(1, 1)
+    @shown = Pointer(Look).new(0_u64)
+    @reach = Pointer(UInt8).new(0_u64)
   end
 
-  def pick_family : String
-    FAMILIES.each do |f|
-      return f if family_index(f) >= 0
-    end
-    fail("no font: neither #{FAMILIES.join(" nor ")} is installed")
+  pub def cell_w : Int32
+    @font.cell_w
   end
 
-  def family_index(name : String) : Int32
-    w = wide(name)
-    index = 0_u32
-    exists = 0
-    # IDWriteFontCollection::FindFamilyName
-    com(Proc(Void*, UInt16*, UInt32*, Int32*, Int32), slot(@collection, 5)).call(@collection, w.to_unsafe, pointerof(index), pointerof(exists))
-    exists == 0 ? -1 : index.to_i
-  end
-
-  def face(weight : UInt32, style : UInt32) : Void*
-    family = font = made = null
-    # IDWriteFontCollection::GetFontFamily, IDWriteFontFamily::GetFirstMatchingFont, IDWriteFont::CreateFontFace
-    must(com(Proc(Void*, UInt32, Void**, Int32), slot(@collection, 4)).call(@collection, family_index(@family).to_u32, pointerof(family)), "GetFontFamily")
-    must(com(Proc(Void*, UInt32, UInt32, UInt32, Void**, Int32), slot(family, 7)).call(family, weight, 5_u32, style, pointerof(font)), "GetFirstMatchingFont")
-    must(com(Proc(Void*, Void**, Int32), slot(font, 13)).call(font, pointerof(made)), "CreateFontFace")
-    release(font)
-    release(family)
-    made
+  pub def cell_h : Int32
+    @font.cell_h
   end
 
   # Makes the font larger by so many points, or for 0 as large as at first.
   pub def zoom(points : Int32) : Nil
-    @points = points == 0 ? POINTS : (@points + points).clamp(MIN_POINTS, MAX_POINTS)
-    scale(@dpi)
+    @font.zoom(points)
+    @all = true
   end
 
   # Sizes everything for a display of that DPI.
   pub def scale(dpi : UInt32) : Nil
-    @dpi = dpi
-    k = dpi / 96_f32
-    @size = (@points * dpi / 72_f32).round
-    @padding = (PADDING * k).round.to_i
-    m = LibGlyphs::FontMetrics.new
-    # IDWriteFontFace::GetMetrics, ::GetGlyphIndices, ::GetDesignGlyphMetrics
-    com(Proc(Void*, LibGlyphs::FontMetrics*, Nil), slot(@faces[0], 8)).call(@faces[0], pointerof(m))
-    code = 0x4D_u32
-    glyph = 0_u16
-    g = LibGlyphs::GlyphMetrics.new
-    must(com(Proc(Void*, UInt32*, UInt32, UInt16*, Int32), slot(@faces[0], 11)).call(@faces[0], pointerof(code), 1_u32, pointerof(glyph)), "GetGlyphIndices")
-    must(com(Proc(Void*, UInt16*, UInt32, LibGlyphs::GlyphMetrics*, Int32, Int32), slot(@faces[0], 10)).call(@faces[0], pointerof(glyph), 1_u32, pointerof(g), 0), "GetDesignGlyphMetrics")
-    unit = @size / m.units
-    @cell_w = Math.max(1, (g.advance * unit).round.to_i)
-    @cell_h = Math.max(1, ((m.ascent + m.descent + m.line_gap) * unit).round.to_i)
-    @baseline = (m.ascent * unit + m.line_gap * unit / 2).round
-    @stroke = Math.max(1_f32, (m.underline * unit).round)
-    @underline_y = Math.min(@baseline - (m.underline_at * unit).round, @cell_h - @stroke)
-    @strike_y = @baseline - (m.strike_at * unit).round
-    MAX_COLS.times { |i| @advances[i] = @cell_w.to_f32 }
-    drop_layouts
-    release(@format)
-    @format = null
-    family = wide(@family)
-    locale = wide("")
-    # IDWriteFactory::CreateTextFormat, IDWriteTextFormat::SetWordWrapping(NO_WRAP)
-    create = com(Proc(Void*, UInt16*, Void*, UInt32, UInt32, UInt32, Float32, UInt16*, Void**, Int32), slot(@dwrite, 15))
-    must(create.call(@dwrite, family.to_unsafe, null, 400_u32, 0_u32, 5_u32, @size, locale.to_unsafe, pointerof(@format)), "CreateTextFormat")
-    com(Proc(Void*, UInt32, Int32), slot(@format, 5)).call(@format, 1_u32)
+    @font.scale(dpi)
+    @padding = (PADDING * dpi / 96).round.to_i
     @all = true
   end
 
   # The window's client area in pixels changed.
   pub def resize(w : Int32, h : Int32) : Nil
-    @w = Math.max(w, 1)
-    @h = Math.max(h, 1)
-    @all = true
-    return if @target.address == 0
-    size = LibD2D::SizeU.new
-    size.width = @w.to_u32
-    size.height = @h.to_u32
-    # ID2D1HwndRenderTarget::Resize
-    drop_target if com(Proc(Void*, LibD2D::SizeU*, Int32), slot(@target, 58)).call(@target, pointerof(size)) < 0
-  end
-
-  def attach : Nil
-    props = LibD2D::RenderTargetProps.new
-    # One unit is one pixel, whatever the display's scale.
-    props.dpi_x = 96_f32
-    props.dpi_y = 96_f32
-    win = LibD2D::HwndProps.new
-    win.hwnd = @hwnd
-    win.width = @w.to_u32
-    win.height = @h.to_u32
-    # D2D1_PRESENT_OPTIONS_RETAIN_CONTENTS | IMMEDIATELY: rows that did not change stay,
-    # and a frame does not wait for the display (the window spaces frames itself).
-    win.present = 3_u32
-    # ID2D1Factory::CreateHwndRenderTarget
-    must(com(Proc(Void*, LibD2D::RenderTargetProps*, LibD2D::HwndProps*, Void**, Int32), slot(@factory, 14)).call(@factory, pointerof(props), pointerof(win), pointerof(@target)), "CreateHwndRenderTarget")
-    c = LibD2D::ColorF.new
-    c.a = 1_f32
-    # ID2D1RenderTarget::CreateSolidColorBrush, ::SetAntialiasMode(ALIASED): edges are on pixels.
-    must(com(Proc(Void*, LibD2D::ColorF*, Void*, Void**, Int32), slot(@target, 8)).call(@target, pointerof(c), null, pointerof(@brush)), "CreateSolidColorBrush")
-    com(Proc(Void*, UInt32, Nil), slot(@target, 32)).call(@target, 1_u32)
+    @sheet.close
+    @sheet = Sheet.new(Math.max(w, 1), Math.max(h, 1))
     @all = true
   end
 
-  # Draws what changed since the last frame. False if the graphics device was lost and
-  # the frame has to be drawn again.
-  pub def draw(t : Term, focused : Bool) : Bool
-    attach if @target.address == 0
-    # ID2D1RenderTarget::BeginDraw
-    com(Proc(Void*, Nil), slot(@target, 48)).call(@target)
-    if @all
-      fill(0, 0, @w, @h, BACKGROUND)
-      t.touch_all
-      @all = false
-    end
+  # Draws what changed since the last frame.
+  pub def draw(t : Term, focused : Bool) : Nil
+    begin_anew(t) if @all || @size != {t.cols, t.rows} || @back != t.palette[BACK] || @pointer != t.palette[POINTER]
+    @left = @cols
+    @top = @rows
+    @right = @bottom = -1
     at = t.cursor_row
-    t.rows.times do |r|
+    @rows.times do |r|
       # The row the cursor was on and the one it is on may have changed no cell.
       draw_row(t, r, at == r, focused) if t.dirty?(r) || at == r || @cursor_was == r
     end
     @cursor_was = at
-    # ID2D1RenderTarget::EndDraw
-    hr = com(Proc(Void*, UInt64*, UInt64*, Int32), slot(@target, 49)).call(@target, Pointer(UInt64).new(0_u64), Pointer(UInt64).new(0_u64))
-    if hr == D2DERR_RECREATE_TARGET
-      drop_target
-      return false
-    end
-    must(hr, "EndDraw")
     t.clean
-    true
+    if @all
+      show
+    elsif @bottom >= 0
+      # In one piece: of several a display could show the first without the rest.
+      copy(@padding + @left * cell_w, @padding + @top * cell_h, (@right - @left + 1) * cell_w, (@bottom - @top + 1) * cell_h)
+    end
+    @all = false
+  end
+
+  # The last frame again.
+  pub def show : Nil
+    copy(0, 0, @sheet.w, @sheet.h)
+  end
+
+  def copy(x : Int32, y : Int32, w : Int32, h : Int32) : Nil
+    dc = LibWin.GetDC(@hwnd)
+    LibGdi.BitBlt(dc, x, y, w, h, @sheet.dc, x, y, SRCCOPY)
+    LibWin.ReleaseDC(@hwnd, dc)
+    # Windows may copy later than it is asked to, and the next frame writes to the same pixels.
+    LibGlyphs.GdiFlush
+  end
+
+  def begin_anew(t : Term) : Nil
+    @size = {t.cols, t.rows}
+    @back = t.palette[BACK]
+    @pointer = t.palette[POINTER]
+    # The window may be too small for them.
+    @cols = Math.min(t.cols, (@sheet.w - @padding) // cell_w)
+    @rows = Math.min(t.rows, (@sheet.h - @padding) // cell_h)
+    n = Math.max(@cols, 0) * Math.max(@rows, 0)
+    @shown = Pointer(Look).malloc(n.to_u64)
+    @reach = Pointer(UInt8).malloc(n.to_u64)
+    n.times { |i| @shown[i] = Look.new(0_u32, 0_u32, @back) }
+    @font.shades.fill(@sheet.pixels, @sheet.w, @sheet.w, @sheet.h, @back)
+    t.touch_all
+    @all = true
   end
 
   def draw_row(t : Term, r : Int32, cursor : Bool, focused : Bool) : Nil
     n = t.top_line + r
     cells = t.line(n)
-    y = @padding + r * @cell_h
-    clip(@padding, y, cells.size * @cell_w, @cell_h)
-    fill(@padding, y, cells.size * @cell_w, @cell_h, BACKGROUND)
+    shown = @shown + r * @cols
     from, to = t.selected(n) || {0, 0}
-    cx = cursor ? t.cursor_col : -1
-    block = cursor && focused && t.cursor_shape.block?
-    x = 0
-    # Runs of cells that look the same.
-    while x < cells.size
-      start = x
+    at = cursor ? t.cursor_col : -2
+    kind = !focused ? BOX : t.cursor_shape.block? ? 0_u32 : t.cursor_shape.bar? ? BAR : FLOOR
+    first = @cols
+    last = -1
+    fg = bg = what = 0_u32
+    @cols.times do |x|
       c = cells[x]
-      picked = x >= from && x < to
-      here = block && x == cx
-      x += 1
-      while x < cells.size && !here && c.same_look?(cells[x]) && picked == (x >= from && x < to) && !(block && x == cx)
-        x += 1
-      end
+      fg, bg = colours(c, t.palette) unless x > 0 && c.same_look?(cells[x - 1])
+      tail = c.attr & TAIL != 0
+      what = tail ? what | TAIL << SHIFT : c.cp | (c.attr & STYLE) << SHIFT
+      over = fg
+      under = x >= from && x < to ? SELECTION : bg
       # A two-cell character under the cursor is one block.
-      x += 1 if here && c.attr & WIDE != 0
-      fg, bg = colours(c)
-      bg = SELECTION if picked
-      fg, bg = bg, CURSOR if here
-      fill(@padding + start * @cell_w, y, (x - start) * @cell_w, @cell_h, bg) if bg != BACKGROUND
-      glyphs(t, cells, start, x, y, fg)
-      line(start, x, y + @underline_y.to_i, fg) if c.attr & UNDERLINE != 0
-      line(start, x, y + @strike_y.to_i, fg) if c.attr & STRIKE != 0
+      if x == at || (tail && x == at + 1)
+        over, under = under, @pointer if kind == 0
+        what |= kind
+      end
+      if what & LETTER <= 32
+        what &= LINES | FLOOR
+        over = 0_u32 if what & LINES == 0
+      end
+      look = Look.new(what, over, under)
+      next if look == shown[x]
+      shown[x] = look
+      first = x if last < 0
+      last = x
     end
-    outline(t, cx, y, cells[cx].attr & WIDE != 0 ? 2 : 1, focused) if cursor && !block
-    # ID2D1RenderTarget::PopAxisAlignedClip
-    com(Proc(Void*, Nil), slot(@target, 46)).call(@target)
+    paint(t.clusters, r, Math.max(first - 1, 0), Math.min(last + 1, @cols - 1)) if last >= 0
   end
 
-  def line(from : Int32, to : Int32, y : Int32, c : UInt32) : Nil
-    fill(@padding + from * @cell_w, y, (to - from) * @cell_w, @stroke.to_i, c)
+  # The cells from a to b of a row.
+  def paint(clusters : Clusters, r : Int32, a : Int32, b : Int32) : Nil
+    shown = @shown + r * @cols
+    reach = @reach + r * @cols
+    row = @sheet.pixels + (@padding + r * cell_h) * @sheet.w + @padding
+    (a..b).each { |x| reach[x] = cell(clusters, shown[x], row + x * cell_w) }
+    # Ink that goes on over its cell's edge, into a cell of the same background.
+    (Math.max(a - 1, 0)..Math.min(b + 1, @cols - 1)).each do |x|
+      next if reach[x] == 0
+      over(clusters, shown, x, -1, row) if reach[x] & 1 != 0 && x > a && x - 1 <= b
+      over(clusters, shown, x, 1, row) if reach[x] & 2 != 0 && x < b && x + 1 >= a
+    end
+    (a..b).each { |x| lines(shown[x], row + x * cell_w) if shown[x].what & (LINES | FLOOR) != 0 }
+    @left = Math.min(@left, a)
+    @right = Math.max(@right, b)
+    @top = Math.min(@top, r)
+    @bottom = Math.max(@bottom, r)
   end
 
-  # Every cursor but the block of a focused window.
-  def outline(t : Term, col : Int32, y : Int32, cells : Int32, focused : Bool) : Nil
-    x = @padding + col * @cell_w
-    w = cells * @cell_w
-    s = @stroke.to_i
-    if !focused
-      fill(x, y, w, s, CURSOR)
-      fill(x, y + @cell_h - s, w, s, CURSOR)
-      fill(x, y, s, @cell_h, CURSOR)
-      fill(x + w - s, y, s, @cell_h, CURSOR)
-    elsif t.cursor_shape.bar?
-      fill(x, y, s, @cell_h, CURSOR)
-    else
-      fill(x, y + @cell_h - s, w, s, CURSOR)
+  # The ink of cell x that is in the one to its left (-1) or right (1).
+  def over(clusters : Clusters, shown : Look*, x : Int32, side : Int32, row : UInt32*) : Nil
+    look = shown[x]
+    return if shown[x + side].bg != look.bg
+    # Where the character begins.
+    at = look.attr & TAIL != 0 ? x - 1 : x
+    ink = @font.ink(look.what & LETTER, look.attr, clusters)
+    from = (x + side - at) * cell_w
+    @font.shades.blend(ink, look.fg, row + at * cell_w, @sheet.w, from, from + cell_w)
+  end
+
+  # Paints a cell's background and character. 1 if its ink goes on to the left of the cell,
+  # 2 if to the right, 3 if both.
+  def cell(clusters : Clusters, look : Look, to : UInt32*) : UInt8
+    w = cell_w
+    if look.what & LETTER == 0
+      @font.shades.fill(to, @sheet.w, w, cell_h, look.bg)
+      return 0_u8
+    end
+    ink = @font.ink(look.what & LETTER, look.attr, clusters)
+    tail = look.attr & TAIL != 0
+    wide = look.attr & WIDE != 0
+    @font.shades.paint(ink, tail ? w : 0, look.fg, look.bg, to, @sheet.w, w, cell_h)
+    reach = 0_u8
+    reach |= 1 if ink.x < 0 && !tail
+    reach |= 2 if ink.x + ink.w > (wide ? 2 * w : w) && wide == tail
+    reach
+  end
+
+  # Under and through the text, and every cursor but a block.
+  def lines(look : Look, to : UInt32*) : Nil
+    w = cell_w
+    h = cell_h
+    s = @font.stroke
+    stride = @sheet.w
+    shades = @font.shades
+    tail = look.attr & TAIL != 0
+    shades.fill(to + @font.underline_y * stride, stride, w, s, look.fg) if look.attr & UNDERLINE != 0
+    shades.fill(to + @font.strike_y * stride, stride, w, s, look.fg) if look.attr & STRIKE != 0
+    case look.what & FLOOR
+    when BOX
+      shades.fill(to, stride, w, s, @pointer)
+      shades.fill(to + (h - s) * stride, stride, w, s, @pointer)
+      shades.fill(to, stride, s, h, @pointer) unless tail
+      shades.fill(to + (w - s), stride, s, h, @pointer) if tail || look.attr & WIDE == 0
+    when BAR
+      shades.fill(to, stride, s, h, @pointer) unless tail
+    when FLOOR
+      shades.fill(to + (h - s) * stride, stride, w, s, @pointer)
     end
   end
 
-  # The characters of cells[from, to) on the row at y, all in one look.
-  def glyphs(t : Term, cells : Slice(Cell), from : Int32, to : Int32, y : Int32, fg : UInt32) : Nil
-    n = to - from
-    text = false
-    n.times do |i|
-      c = cells[from + i]
-      text = true if c.cp > 32
-      # Two-cell characters and clusters are laid out one by one, below.
-      @codes[i] = c.cp <= 32 || apart?(c) ? 32_u32 : c.cp
-    end
-    return unless text
-    a = cells[from].attr
-    face = @faces[(a & BOLD != 0 ? 1 : 0) + (a & ITALIC != 0 ? 2 : 0)]
-    com(Proc(Void*, UInt32*, UInt32, UInt16*, Int32), slot(face, 11)).call(face, @codes, n.to_u32, @glyphs)
-    brush(fg)
-    blank = 0_u16
-    n.times do |i|
-      c = cells[from + i]
-      next if c.cp <= 32 || (!apart?(c) && @glyphs[i] != 0)
-      # The font lacks it: a system font has it. Its place in the run stays empty.
-      other(t, c, @padding + (from + i) * @cell_w, y)
-      blank = glyph(face, 32_u32) if blank == 0
-      @glyphs[i] = blank
-    end
-    run = LibGlyphs::Run.new
-    run.face = face
-    run.size = @size
-    run.count = n.to_u32
-    run.glyphs = @glyphs
-    run.advances = @advances
-    # ID2D1RenderTarget::DrawGlyphRun(baseline, run, brush, DWRITE_MEASURING_MODE_NATURAL)
-    com(Proc(Void*, UInt64, LibGlyphs::Run*, Void*, UInt32, Nil), slot(@target, 29)).call(@target, point((@padding + from * @cell_w).to_f32, y + @baseline), pointerof(run), @brush, 0_u32)
-  end
-
-  def apart?(c : Cell) : Bool
-    c.attr & WIDE != 0 || cluster?(c.cp)
-  end
-
-  def glyph(face : Void*, code : UInt32) : UInt16
-    g = 0_u16
-    com(Proc(Void*, UInt32*, UInt32, UInt16*, Int32), slot(face, 11)).call(face, pointerof(code), 1_u32, pointerof(g))
-    g
-  end
-
-  def other(t : Term, c : Cell, x : Int32, y : Int32) : Nil
-    layout = @layouts[key(c)]? || lay_out(t, c)
-    return if layout.address == 0
-    # ID2D1RenderTarget::DrawTextLayout(origin, layout, brush, options). Only two-cell
-    # emoji have their own colours (ENABLE_COLOR_FONT 4); a narrow symbol takes the text's.
-    com(Proc(Void*, UInt64, Void*, Void*, UInt32, Nil), slot(@target, 28)).call(@target, point(x.to_f32, y.to_f32), layout, @brush, c.attr & WIDE != 0 ? 4_u32 : 0_u32)
-  end
-
-  def key(c : Cell) : UInt32
-    c.cp | (c.attr & (BOLD | ITALIC)) << 24
-  end
-
-  # The layout is as high as a cell, its line centred, so tall fallback fonts fit.
-  def lay_out(t : Term, c : Cell) : Void*
-    drop_layouts if @layouts.size >= LAYOUTS_MAX
-    w = wide(t.clusters.text(c.cp))
-    made = null
-    width = (c.attr & WIDE != 0 ? 2 : 1) * @cell_w
-    # IDWriteFactory::CreateTextLayout; IDWriteTextFormat::SetTextAlignment(CENTER), ::SetParagraphAlignment(CENTER)
-    com(Proc(Void*, UInt16*, UInt32, Void*, Float32, Float32, Void**, Int32), slot(@dwrite, 18)).call(@dwrite, w.to_unsafe, (w.size - 1).to_u32, @format, width.to_f32, @cell_h.to_f32, pointerof(made))
-    unless made.address == 0
-      com(Proc(Void*, UInt32, Int32), slot(made, 3)).call(made, 2_u32)
-      com(Proc(Void*, UInt32, Int32), slot(made, 4)).call(made, 2_u32)
-      # IDWriteTextLayout::SetFontWeight, ::SetFontStyle, for a range: its start, then its length.
-      all = (w.size - 1).to_u64 << 32
-      com(Proc(Void*, UInt32, UInt64, Int32), slot(made, 32)).call(made, 700_u32, all) if c.attr & BOLD != 0
-      com(Proc(Void*, UInt32, UInt64, Int32), slot(made, 33)).call(made, 2_u32, all) if c.attr & ITALIC != 0
-    end
-    @layouts[key(c)] = made
-    made
-  end
-
-  def drop_layouts : Nil
-    @layouts.each_value { |l| release(l) }
-    @layouts.clear
-  end
-
-  def drop_target : Nil
-    release(@brush)
-    release(@target)
-    @brush = @target = null
-  end
-
-  def clip(x : Int32, y : Int32, w : Int32, h : Int32) : Nil
-    r = rect(x, y, w, h)
-    # ID2D1RenderTarget::PushAxisAlignedClip(ALIASED)
-    com(Proc(Void*, LibD2D::RectF*, UInt32, Nil), slot(@target, 45)).call(@target, pointerof(r), 1_u32)
-  end
-
-  def fill(x : Int32, y : Int32, w : Int32, h : Int32, c : UInt32) : Nil
-    brush(c)
-    r = rect(x, y, w, h)
-    # ID2D1RenderTarget::FillRectangle
-    com(Proc(Void*, LibD2D::RectF*, Void*, Nil), slot(@target, 17)).call(@target, pointerof(r), @brush)
-  end
-
-  def rect(x : Int32, y : Int32, w : Int32, h : Int32) : LibD2D::RectF
-    r = LibD2D::RectF.new
-    r.left = x.to_f32
-    r.top = y.to_f32
-    r.right = (x + w).to_f32
-    r.bottom = (y + h).to_f32
-    r
-  end
-
-  def brush(c : UInt32) : Nil
-    f = LibD2D::ColorF.new
-    f.r = (c >> 16 & 0xFF) / 255_f32
-    f.g = (c >> 8 & 0xFF) / 255_f32
-    f.b = (c & 0xFF) / 255_f32
-    f.a = 1_f32
-    # ID2D1SolidColorBrush::SetColor
-    com(Proc(Void*, LibD2D::ColorF*, Nil), slot(@brush, 8)).call(@brush, pointerof(f))
-  end
-
-  @factory : Void*
-  @dwrite : Void*
-  @collection : Void*
-  @target : Void*
-  @brush : Void*
-  # For the characters the font lacks.
-  @format : Void*
-  @faces : Array(Void*)
-  @layouts : Hash(UInt32, Void*)
-  @family : String = ""
-  # A run's code points, glyphs and advances.
-  @codes : UInt32*
-  @glyphs : UInt16*
-  @advances : Float32*
-  @w : Int32 = 1
-  @h : Int32 = 1
-  @dpi : UInt32 = 96_u32
-  @points : Int32 = POINTS
-  @size : Float32 = 0_f32
-  @baseline : Float32 = 0_f32
-  @stroke : Float32 = 1_f32
-  @underline_y : Float32 = 0_f32
-  @strike_y : Float32 = 0_f32
+  @font : Font
   # The next frame draws the whole window.
   @all : Bool = true
+  # The terminal's columns and rows, and those there is room for.
+  @size : Tuple(Int32, Int32) = {0, 0}
+  @cols : Int32 = 0
+  @rows : Int32 = 0
+  # Of every cell in the frame its look, and where its ink goes over its edges.
+  @shown : Look*
+  @reach : UInt8*
   @cursor_was : Int32? = nil
-end
-
-def must(hr : Int32, what : String) : Nil
-  fail("#{what}: HRESULT 0x#{hr.unsafe_to_u32.to_s(16)}") if hr < 0
-end
-
-@[Link("user32")]
-lib ::LibBox
-  fun MessageBoxW(hwnd : Void*, text : UInt16*, title : UInt16*, type : UInt32) : Int32
-end
-
-# A window program has no console to print to.
-pub def fail(message : String) : NoReturn
-  text = wide(message)
-  title = wide("iytty")
-  LibBox.MessageBoxW(null, text.to_unsafe, title.to_unsafe, 0x10_u32)
-  exit 1
+  # The background's and the cursor's colours in the last frame.
+  @back : UInt32 = 0_u32
+  @pointer : UInt32 = 0_u32
+  # The cells changed since the last frame are within these.
+  @left : Int32 = 0
+  @right : Int32 = 0
+  @top : Int32 = 0
+  @bottom : Int32 = 0
 end

@@ -1,0 +1,193 @@
+# A frame of which only what changed was drawn is the same as one drawn anew. Only on
+# Windows, whose letters it takes.
+
+@[Unsafe("makes a window and compares its frames through pointers")]
+module test/renderer_test
+
+{% if flag?(:win32) %}
+  import std/slice::{Slice}
+  import github.com/tuntii/kilim/kilim/win32::{null, wide, WS_POPUP}
+  import iytty/clusters::{Clusters}
+  import iytty/palette::{BACKGROUND, CURSOR}
+  import iytty/term::{Term, Place}
+  import iytty/win/font::{Font, Smoothing}
+  import iytty/win/renderer::{Renderer}
+  import test/helper::*
+
+  # Never shown.
+  def window : Void*
+    name = wide("STATIC")
+    LibWin.CreateWindowExW(0_u32, name.to_unsafe, name.to_unsafe, WS_POPUP, 0, 0, 100, 100, null, null, null, null)
+  end
+
+  # The first cell that differs, or nil.
+  def difference(a : Renderer, b : Renderer) : String?
+    w = a.sheet.w
+    (w * a.sheet.h).times do |i|
+      next if a.sheet.pixels[i] == b.sheet.pixels[i]
+      x = i % w - a.padding
+      y = i // w - a.padding
+      return "cell #{x // a.cell_w}, #{y // a.cell_h}, its pixel #{x % a.cell_w}, #{y % a.cell_h}: 0x#{a.sheet.pixels[i].to_s(16)}, not 0x#{b.sheet.pixels[i].to_s(16)}"
+    end
+    nil
+  end
+
+  # A frame of the text, 30 columns wide and 2 rows high.
+  def frame(r : Renderer, s : String, focused : Bool = true) : Nil
+    t = term(30, 2, "\e[?25l" + s)
+    r.resize(30 * r.cell_w + 2 * r.padding, 2 * r.cell_h + 2 * r.padding)
+    r.draw(t, focused)
+  end
+
+  def pixel(r : Renderer, col : Int32, x : Int32, y : Int32) : UInt32
+    r.sheet.pixels[(r.padding + y) * r.sheet.w + r.padding + col * r.cell_w + x]
+  end
+
+  # The pixels of a cell in the first row.
+  def cell(r : Renderer, col : Int32) : Array(UInt32)
+    Array(UInt32).new(r.cell_w * r.cell_h) { |i| pixel(r, col, i % r.cell_w, i // r.cell_w) }
+  end
+
+  font = Font.new(96_u32, Smoothing::Rgb, 1_f32)
+  r = Renderer.new(window, 96_u32, font)
+  mid = {r.cell_w // 2, r.cell_h // 2}
+  empty = Array(UInt32).new(r.cell_w * r.cell_h, BACKGROUND)
+
+  frame(r, "\e[38;2;1;2;3m█\e[48;2;4;5;6m \e[48;2;7;8;9m \e[m a")
+  expect_eq pixel(r, 0, *mid), 0x010203_u32, "covered: the text's colour"
+  expect_eq cell(r, 1), Array(UInt32).new(r.cell_w * r.cell_h, 0x040506_u32), "a space: its background"
+  expect_eq cell(r, 2), Array(UInt32).new(r.cell_w * r.cell_h, 0x070809_u32), "another background, the same text colour"
+  expect_eq cell(r, 3), empty, "no colours: the default background"
+  expect cell(r, 4) != empty, "a letter has ink"
+
+  frame(r, "漢😀")
+  4.times { |i| expect cell(r, i) != empty, "half #{i} of two-cell characters has ink" }
+  expect cell(r, 0) != cell(r, 1), "halves differ"
+
+  hows = [{Smoothing::Rgb, 1_f32}, {Smoothing::Rgb, 0.5_f32}, {Smoothing::Rgb, 0_f32}, {Smoothing::Bgr, 1_f32}, {Smoothing::Grey, 1_f32}, {Smoothing::None, 1_f32}]
+  fonts = hows.map { |how, level| Font.new(96_u32, how, level) }
+
+  # What a letter covers of the red, green and blue of its pixels.
+  full, half, none, right, grey, hard = fonts.map do |f|
+    i = f.ink('W'.ord.to_u32, 0_u32, Clusters.new)
+    Array(Tuple(Int32, Int32, Int32)).new(i.w * i.h) { |n| {i.bytes[n * 3].to_i, i.bytes[n * 3 + 1].to_i, i.bytes[n * 3 + 2].to_i} }
+  end
+  most = [full, half, none, grey, hard].map { |ps| ps.map { |red, _, blue| (red - blue).abs }.max }
+  expect most[0] > 100 && (most[0] // 2 - most[1]).abs <= 2, "the level says how much colour there is"
+  expect_eq most[2..], [0, 0, 0], "no colours"
+  # Windows may cover a letter a little differently when asked again.
+  expect right.zip(full).all? { |a, b| (a[0] - b[2]).abs <= 8 && (a[2] - b[0]).abs <= 8 }, "red on the right"
+  expect hard.all? { |red, _, _| red == 0 || red == 255 }, "not smoothed"
+
+  # Lines and blocks meet those next to them, whatever the font's size and the smoothing.
+  fonts.each_with_index do |f, i|
+    r2 = Renderer.new(window, 96_u32, f)
+    [-5, -4, -3, -2, -1, 0, 1, 2, 4, 7, 10, 20].each do |step|
+      at = "#{hows[i]}, #{step}"
+      r2.zoom(step)
+      ["─", "═", "█", "▄", "╬"].each do |c|
+        frame(r2, c)
+        r2.cell_h.times { |y| expect_eq pixel(r2, 0, 0, y), pixel(r2, 0, r2.cell_w - 1, y), "#{at}: both ends of #{c}, row #{y}" }
+      end
+      frame(r2, "│")
+      rows = [0, r2.cell_h // 2, r2.cell_h - 1].map { |y| Array(UInt32).new(r2.cell_w) { |x| pixel(r2, 0, x, y) } }
+      expect_eq [rows[0], rows[2]], [rows[1], rows[1]], "#{at}: both ends of │"
+      frame(r2, "\e[38;2;1;2;3m█")
+      expect_eq cell(r2, 0), Array(UInt32).new(r2.cell_w * r2.cell_h, 0x010203_u32), "#{at}: a block is full"
+      r2.zoom(0)
+    end
+  end
+
+  # Letters wider than a cell go on in the next one, if that has the same background.
+  over = 0
+  (33..126).each do |c|
+    frame(r, " #{c.chr} ")
+    both = {cell(r, 0), cell(r, 2)}
+    over += 1 if both != {empty, empty}
+    frame(r, " \e[41m#{c.chr}\e[m ")
+    expect_eq({cell(r, 0), cell(r, 2)}, {empty, empty}, "#{c.chr} stays on its background")
+  end
+  expect over > 0, "no letter is wider than its cell"
+
+  frame(r, "\e[4ma\e[m \e[?25h")
+  expect_eq pixel(r, 2, 0, 0), CURSOR, "a block"
+  expect_eq pixel(r, 2, *mid), CURSOR, "a block is filled"
+  frame(r, "\e[?25h", false)
+  expect_eq pixel(r, 0, 0, 0), CURSOR, "a box"
+  expect_eq pixel(r, 0, *mid), BACKGROUND, "a box is empty"
+  frame(r, "\e[5 q\e[?25h")
+  expect_eq({pixel(r, 0, 0, 0), pixel(r, 0, *mid)}, {CURSOR, BACKGROUND}, "a bar")
+  frame(r, "\e[3 q\e[?25h")
+  expect_eq({pixel(r, 0, 0, r.cell_h - 1), pixel(r, 0, *mid)}, {CURSOR, BACKGROUND}, "an underline")
+  frame(r, "漢\r\e[?25h")
+  expect_eq pixel(r, 1, r.cell_w - 1, 0), CURSOR, "a block over both halves"
+
+  # A larger font: letters reach further down than the old cells, and no old ones are left.
+  frame(r, "aM漢")
+  first = Array(Array(UInt32)).new(4) { |i| cell(r, i) }
+  h = r.cell_h
+  [12, 1000].each do |step|
+    r.zoom(step)
+    t = term(30, 2, "aM漢")
+    r.draw(t, true)
+    r2 = Renderer.new(window, 96_u32, font)
+    r2.resize(r.sheet.w, r.sheet.h)
+    r2.draw(t, true)
+    expect_eq difference(r, r2), nil, "all of the window is drawn after a change by #{step}"
+    frame(r, "\e[?25laM漢")
+    4.times { |i| expect cell(r, i)[h * r.cell_w..].any? { |p| p != BACKGROUND }, "cell #{i} is larger by #{step}" }
+  end
+  r.zoom(0)
+  frame(r, "aM漢")
+  first.each_with_index { |c, i| expect_eq cell(r, i), c, "cell #{i} as at first" }
+
+  # Windows with room for no cell, for one and for some of them.
+  t = term(30, 20, "\e[41m" + "abc" * 200)
+  [{1, 1}, {100, 1}, {1, 100}, {r.padding + r.cell_w, r.padding + r.cell_h}, {101, 57}].each do |w, h|
+    r.resize(w, h)
+    r.draw(t, true)
+    (w * h).times { |i| expect_eq r.sheet.pixels[i], BACKGROUND, "#{w}x#{h}: the edge" if i % w < r.padding || i // w < r.padding }
+  end
+
+  # At 150% letters go less often over their cells' edges.
+  [96_u32, 144_u32].each do |dpi|
+    # One font for both: asked twice, Windows may cover a letter a little differently.
+    font = Font.new(dpi)
+    bit_by_bit = Renderer.new(window, dpi, font)
+    anew = Renderer.new(window, dpi, font)
+    40.times do |seed|
+      r = Dice.new((seed + 1).to_u64 &* 0x9E3779B97F4A7C15_u64 | 1_u64)
+      t = Term.new(4 + r.below(30), 1 + r.below(8), 50)
+      w = t.cols * anew.cell_w + 2 * anew.padding
+      h = t.rows * anew.cell_h + 2 * anew.padding
+      bit_by_bit.resize(w, h)
+      focused = true
+      40.times do |step|
+        case r.below(12)
+        when 0
+          focused = !focused
+        when 1
+          t.scroll_view(r.below(5) - 2)
+        when 2
+          t.select(Place.new(t.top_line + r.below(t.rows), r.below(t.cols)), Place.new(t.top_line + r.below(t.rows), r.below(t.cols)))
+        when 3
+          t.deselect
+        when 4
+          t.resize(1 + r.below(t.cols), t.rows) if r.below(4) == 0
+          feed(t, "\e[#{r.below(7)} q\e[?25#{r.below(4) == 0 ? 'l' : 'h'}")
+        when 5
+          # Letters that go over their cells' edges, next to each other in all colours.
+          6.times { feed(t, "\e[#{[0, 1, 3, 4, 7, 9][r.below(6)]};#{30 + r.below(8)};#{40 + r.below(10)}m#{["W", "km", "漢", "─┼", "@", "x\u{301}"][r.below(6)]}") }
+        else
+          data = noise(r, 40)
+          t.feed(Slice(UInt8).new(data.size) { |i| data[i] })
+        end
+        bit_by_bit.draw(t, focused)
+        anew.resize(w, h)
+        anew.draw(t, focused)
+        d = difference(bit_by_bit, anew)
+        expect d.nil?, "dpi #{dpi}, seed #{seed}, step #{step}: #{d}"
+      end
+    end
+  end
+{% end %}

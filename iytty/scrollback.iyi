@@ -2,7 +2,7 @@
 # runs of them. Lines live in 64 KB chunks, and the oldest chunk is reused for the
 # newest lines, so a full scrollback allocates nothing.
 
-@[Unsafe("a line of plain ASCII is packed through raw pointers: every line of a large output goes this way")]
+@[Unsafe("lines are packed and read through raw pointers, inside chunks whose room is checked first: every line of a large output goes this way")]
 module iytty/scrollback
 
 import std/deque::{Deque}
@@ -10,26 +10,38 @@ import std/math::{Math}
 import std/slice::{Slice, Bytes}
 import iytty/cell::*
 import iytty/clusters::{Clusters, MAX_MARKS, cluster?}
-import iytty/reflow::{Reflow}
+import iytty/utf8::{character, copy, length, marks}
 import iytty/width::{width}
 
 CHUNK = 65_536
+# A line is its head, its text and, if STYLED, its runs and how many they are. The head
+# is the number of cells with these two.
+STYLED  = 0x4000
+WRAPPED = 0x8000
+CELLS   = 0x3FFF
 # A run is cells (2 bytes), attributes (2), foreground (4) and background (4).
 RUN = 12
-WRAPPED = 1_u8
-STYLED  = 2_u8
-# More cells than a line has: a line without runs is one run.
-ALL = 0x7FFFFFFF
+# Text is copied eight bytes at a time, so up to seven more than there are.
+SPARE = 8
 
 # Lines grow from the front of data, their 2-byte offsets from its end.
 class Chunk
   property first : Int64 = 0_i64
-  property count : Int32 = 0
-  property used : Int32 = 0
-  getter data : Bytes = Bytes.new(CHUNK)
+  getter count : Int32 = 0
+  getter used : Int32 = 0
+  # The most cells a line has, and whether one goes on in the next.
+  getter widest : Int32 = 0
+  getter joined : Bool = false
+  getter data : UInt8* = Pointer(UInt8).malloc((CHUNK + SPARE).to_u64)
 
+  def clear : Nil
+    @count = @used = @widest = 0
+    @joined = false
+  end
+
+  # For one more line.
   def room : Int32
-    CHUNK - @count * 2 - @used
+    CHUNK - @count * 2 - @used - 2 - SPARE
   end
 
   def offset(k : Int32) : Int32
@@ -37,108 +49,404 @@ class Chunk
   end
 
   # Where line k ends.
-  def finish(k : Int32) : Int32
+  def stop(k : Int32) : Int32
     k + 1 < @count ? offset(k + 1) : @used
   end
 
-  def add(line : Bytes) : Nil
+  # A line of that size is behind the others now.
+  def add(size : Int32) : Nil
     put16(@data, CHUNK - 2 * (@count + 1), @used)
-    @data[@used, line.size].copy_from(line)
-    @used += line.size
+    head = get16(@data, @used)
+    @widest = Math.max(@widest, head & CELLS)
+    @joined = true if head & WRAPPED != 0
+    @used += size
     @count += 1
+  end
+
+  # Without the last line.
+  def drop : Nil
+    @count -= 1
+    @used = offset(@count)
   end
 end
 
 pub class Scrollback
-  # Lines kept, and the number of the oldest: lines are numbered from 0 as they come.
-  getter size : Int32 = 0
+  # The number of the oldest line: they are numbered from 0 as they come.
   getter first : Int64 = 0_i64
+  # So many of the last lines are the screen's, which takes them back.
+  property lent : Int32 = 0
+  # Of a line that `wrap` has under way: whether there is one, its cells and bytes so far.
+  getter open : Bool = false
+  getter x : Int32 = 0
+  getter at : Int32 = 0
+  # A chunk without lines, for the next that is needed.
+  property spare : Chunk? = nil
 
   # Keeps at least the last max lines, whole chunks at a time.
   def initialize(@max : Int32, @clusters : Clusters)
     @chunks = Deque(Chunk).new
-    @line = Bytes.new(0)
+    @line = @into = Pointer(UInt8).new(0_u64)
+    @looks = Pointer(UInt32).new(0_u64)
   end
 
-  # The number the next line gets.
+  pub def none? : Bool
+    @max == 0
+  end
+
+  # Lines kept, without those lent.
+  pub def size : Int32
+    @all - @lent
+  end
+
+  # The number after the last one's.
   pub def next : Int64
-    @first + @size
+    @first + size
   end
 
   pub def bytes : Int64
     @chunks.size.to_i64 * CHUNK
   end
 
-  # drop: the oldest lines may go to make room.
+  # ---- A line, piece by piece ----
+
+  # Begins a line of up to that many cells. Answers where its text goes, in UTF-8.
+  pub def start(cells : Int32) : UInt8*
+    # A run and the longest cluster for each cell; that of the widest line fits a chunk.
+    most = 4 + cells * (RUN + 4 * (1 + MAX_MARKS))
+    if cells > @widest
+      @widest = cells
+      @line = Pointer(UInt8).malloc((most + SPARE).to_u64)
+      @looks = Pointer(UInt32).malloc((4 * cells + 4).to_u64)
+    end
+    c = @last
+    # Where it will stay, if it is sure to fit there.
+    @into = c && c.room >= most ? c.data + c.used : @line
+    @count = 0
+    @into + 2
+  end
+
+  # From cell x on, the text looks like this.
+  pub def look(x : Int32, attr : UInt32, fg : UInt32, bg : UInt32) : Nil
+    k = @count
+    to = @looks + k &* 4
+    if k > 0
+      return if to[-3] == attr && to[-2] == fg && to[-1] == bg
+      if to[-4] == x
+        # Nothing looks like the last one.
+        to += -4
+        k &-= 1
+        if k > 0 && to[-3] == attr && to[-2] == fg && to[-1] == bg
+          @count = k
+          return
+        end
+      end
+    end
+    to[0] = x.to_u32
+    to[1] = attr
+    to[2] = fg
+    to[3] = bg
+    @count = k &+ 1
+  end
+
+  # Ends it, with that many bytes of text in x cells. drop: the oldest lines may go to
+  # make room.
+  pub def finish(size : Int32, x : Int32, wrapped : Bool, drop : Bool = true) : Nil
+    text = @into + 2
+    last = @looks + (@count &- 1) &* 4
+    while x > 0
+      if last[0] == x
+        # Nothing looks like that any more.
+        last += -4
+        @count &-= 1
+      end
+      # Blanks at the end that show nothing go.
+      break if wrapped || text[size &- 1] != 32 || last[3] != 0 || last[1] & (UNDERLINE | INVERSE | STRIKE) != 0
+      size &-= 1
+      x &-= 1
+    end
+    head = x | (wrapped ? WRAPPED : 0)
+    size &+= 2
+    if x > 0 && (@count > 1 || last[1] | last[2] | last[3] != 0)
+      head |= STYLED
+      k = 0
+      while k < @count
+        r = @looks + k &* 4
+        stop = k &+ 1 < @count ? r[4].unsafe_to_i32 : x
+        put16(@into, size, stop &- r[0].unsafe_to_i32)
+        put16(@into, size &+ 2, r[1].unsafe_to_i32)
+        put32(@into, size &+ 4, r[2])
+        put32(@into, size &+ 8, r[3])
+        size &+= RUN
+        k &+= 1
+      end
+      put16(@into, size, @count)
+      size &+= 2
+    end
+    put16(@into, 0, head)
+    add(@into, size, drop)
+  end
+
+  # A packed line, in its place already or not.
+  def add(line : UInt8*, size : Int32, drop : Bool) : Nil
+    c = @last
+    if c.nil? || c.room < size
+      c = @spare || (drop ? recycle : nil) || Chunk.new
+      @spare = nil
+      c.first = @first + @all
+      c.clear
+      @chunks.push(c)
+      @last = c
+    end
+    to = c.data + c.used
+    move(to, line, size) if to != line
+    c.add(size)
+    @all += 1
+  end
+
+  # ---- Lines ----
+
   pub def push(cells : Slice(Cell), wrapped : Bool, drop : Bool = true) : Nil
     return if @max == 0
-    n = pack(cells, wrapped)
-    if @chunks.empty? || @chunks[@chunks.size - 1].room < n + 2
-      c = (drop ? recycle : nil) || Chunk.new
-      c.first = self.next
-      c.count = 0
-      c.used = 0
-      @chunks.push(c)
+    text = start(cells.size)
+    from = cells.to_unsafe
+    n = cells.size
+    if wrapped
+      while n > 0 && from[n - 1].attr & PAD != 0
+        n -= 1
+      end
+    else
+      while n > 0 && from[n - 1].blank? && from[n - 1].attr & TAIL == 0
+        n -= 1
+      end
     end
-    @chunks[@chunks.size - 1].add(@line[0, n])
-    @size += 1
+    look(0, 0_u32, 0_u32, 0_u32)
+    return finish(n, n, wrapped, drop) if ascii(from, n, text)
+    at = i = 0
+    while i < n
+      c = from[i]
+      cp = shown(c)
+      w = cp < 0x300 ? 1 : width(cp.unsafe_to_i32)
+      if (w == 2) != (c.attr & WIDE != 0 && i &+ 1 < n && from[i &+ 1].attr & TAIL != 0)
+        # A half without the other: each takes the cell it had.
+        cp = 32_u32 if w == 2
+        w = 1
+      end
+      # A character looks as its left half does.
+      look(i, c.attr & 0xFF, c.fg, c.bg)
+      at = put_char(text, at, cp)
+      at = put_marks(text, at, c.cp) if cluster?(c.cp) && cp != 32
+      i &+= w
+    end
+    finish(at, n, wrapped, drop)
+  end
+
+  # What a cell shows, as text. Programs can put marks into cells of their own; as text they
+  # would take none.
+  @[AlwaysInline]
+  def shown(c : Cell) : UInt32
+    cp = @clusters.letter(c.cp)
+    return cp if cp >= 32 && cp < 0x7F
+    return 32_u32 if cp < 0xA0
+    return 0xFFFD_u32 if cp >> 11 == 0x1B
+    cp < 0x300 || width(cp.unsafe_to_i32) > 0 ? cp : 32_u32
+  end
+
+  def put_marks(text : UInt8*, at : Int32, cp : UInt32) : Int32
+    first = true
+    @clusters.text(cp).each_char do |ch|
+      at = put_char(text, at, ch.ord.to_u32) unless first
+      first = false
+    end
+    at
+  end
+
+  # The text of n cells if they are all ASCII in the default look; false if not.
+  def ascii(from : Cell*, n : Int32, text : UInt8*) : Bool
+    i = 0
+    while i < n
+      c = from[i]
+      return false if c.cp >= 0x7F || c.attr | c.fg | c.bg != 0
+      text[i] = c.cp == 0 ? 32_u8 : c.cp.unsafe_to_u8
+      i &+= 1
+    end
+    true
   end
 
   # Whether the newest line goes on in the one that comes next.
   pub def goes_on? : Bool
-    return false if @size == 0
-    c = @chunks[@chunks.size - 1]
-    c.data[c.offset(c.count - 1)] & WRAPPED != 0
+    c = @last
+    c ? get16(c.data, c.offset(c.count - 1)) & WRAPPED != 0 : false
   end
 
   # The newest line does not go on: what comes next is another one.
   pub def cut : Nil
-    return if @size == 0
-    c = @chunks[@chunks.size - 1]
-    c.data[c.offset(c.count - 1)] &= ~WRAPPED
+    return unless c = @last
+    at = c.offset(c.count - 1)
+    put16(c.data, at, get16(c.data, at) & ~WRAPPED)
   end
 
   # Takes the newest line back into cells, as `read` does. There must be one.
   pub def pop(into : Slice(Cell)) : Bool
-    on = read(self.next - 1, into)
-    c = @chunks[@chunks.size - 1]
-    c.count -= 1
-    c.used = c.offset(c.count)
-    @chunks.pop if c.count == 0
-    @size -= 1
+    c = @last
+    raise "no line to take back" unless c
+    on = unpack(c, c.count - 1, into)
+    c.drop
+    @all -= 1
+    if c.count == 0
+      @chunks.pop
+      @last = @chunks.empty? ? nil : @chunks[@chunks.size - 1]
+      @spare = c
+    end
     on
   end
 
   # Drops the oldest chunk if the others hold enough lines.
   def recycle : Chunk?
-    return nil if @chunks.empty? || @size - @chunks[0].count < @max
+    return nil if @chunks.empty? || self.size - @chunks[0].count < @max
     c = @chunks.shift
-    @size -= c.count
+    @all -= c.count
     @first += c.count
     c
   end
 
   pub def clear : Nil
-    @first = self.next
-    @size = 0
+    @first += @all
+    @all = 0
     @chunks.clear
+    @last = nil
   end
 
   # The same text in lines of another width, numbered from 0, and the number that line n
   # has there. Nothing is dropped, though it may be more lines than are kept otherwise: a
-  # window made narrow and wide again loses nothing.
+  # window made narrow and wide again loses nothing. This one is of no use afterwards.
   pub def rewrapped(was : Int32, cols : Int32, n : Int64) : Tuple(Scrollback, Int64)
     s = Scrollback.new(@max, @clusters)
-    f = Reflow.new(cols)
-    cells = Slice(Cell).new(was, Cell.new)
+    to = 0_i64
     at = @first
-    while at < self.next
-      f.mark(1, 0) if at == n
-      f.add(cells, read(at, cells)) { |row, on| s.push(row, on, false) }
-      at += 1
+    while c = @chunks.shift?
+      # Lines that fit stay as they are; one that filled its row may have colours to its
+      # end, which go to the new one's.
+      if !s.open && !c.joined && c.widest <= cols && c.widest < was
+        to = s.next + n - at if n >= at && n < at + c.count
+        at += c.count
+        s.adopt(c)
+        next
+      end
+      c.count.times do |k|
+        from = c.offset(k)
+        head = get16(c.data, from)
+        line = s.next
+        if s.open || head & WRAPPED != 0 || head & CELLS > cols || head & CELLS == was
+          line = s.wrap(c, k, was, cols)
+        else
+          s.add(c.data + from, c.stop(k) - from, false)
+        end
+        to = line if at == n
+        at += 1
+      end
+      s.spare = c
     end
-    f.finish { |row, on| s.push(row, on, false) }
-    {s, Math.max(f.spot(1)[0], 0).to_i64}
+    s.finish(s.at, s.x, true, false) if s.open
+    {s, to}
+  end
+
+  # Adds the text of line k of c, which was that wide, to the line under way, which goes on
+  # in the next one when it is cols wide. Answers the number of the line it begins in.
+  # Does with packed lines what Reflow does with cells.
+  def wrap(c : Chunk, k : Int32, was : Int32, cols : Int32) : Int64
+    d = c.data
+    from = c.offset(k)
+    stop = c.stop(k)
+    head = get16(d, from)
+    from += 2
+    cells = head & CELLS
+    wide = cells == was
+    run = 0
+    left = CELLS
+    attr = fg = bg = 0_u32
+    if head & STYLED != 0
+      run = stop - 2 - get16(d, stop - 2) * RUN
+      stop = run
+      left = 0
+    end
+    # Blanks at a line's end are not text, whatever their colour.
+    blanks = 0
+    if head & WRAPPED == 0
+      while blanks < cells && d[stop - 1 - blanks] == 32
+        blanks += 1
+      end
+      stop -= blanks
+    end
+    begin_line(cols) unless @open
+    @open = true
+    turn(cols) if @x == cols
+    look(@x, attr, fg, bg)
+    first = -1_i64
+    while from < stop
+      if left == 0
+        left, attr, fg, bg = run(d, run)
+        run += RUN
+        look(@x, attr, fg, bg)
+      end
+      size, n = copy(d + from, stop - from, @into + 2 + @at, Math.min(left, cols - @x))
+      if n == 0
+        # No room, or for half a character only.
+        turn(cols)
+        look(0, attr, fg, bg)
+        next
+      end
+      first = self.next if first < 0
+      size += marks(d + from + size, stop - from - size, @into + 2 + @at + size)
+      from += size
+      left -= n
+      @at += size
+      @x += n
+    end
+    first = self.next if first < 0
+    return first if head & WRAPPED != 0
+    # As many of the blanks as fit. In a wider row the last one goes on, so a coloured bar
+    # stays as wide as the window.
+    while blanks > 0 && @x < cols
+      if left == 0
+        left, attr, fg, bg = run(d, run)
+        run += RUN
+      end
+      n = Math.min(blanks, left)
+      blanks -= n
+      left -= n
+      n = cols if blanks == 0 && wide
+      n = Math.min(n, cols - @x)
+      look(@x, attr, fg, bg)
+      n.times { |i| @into[2 + @at + i] = 32_u8 }
+      @at += n
+      @x += n
+    end
+    finish(@at, @x, false, false)
+    @open = false
+    first
+  end
+
+  def begin_line(cols : Int32) : Nil
+    start(cols)
+    @x = @at = 0
+  end
+
+  def turn(cols : Int32) : Nil
+    finish(@at, @x, true, false)
+    begin_line(cols)
+  end
+
+  # The run at `at`: its cells and how they look.
+  def run(d : UInt8*, at : Int32) : Tuple(Int32, UInt32, UInt32, UInt32)
+    {get16(d, at), get16(d, at + 2).to_u32, get32(d, at + 4), get32(d, at + 8)}
+  end
+
+  # Takes a chunk whose lines stay as they are.
+  def adopt(c : Chunk) : Nil
+    c.first = @first + @all
+    @chunks.push(c)
+    @last = c
+    @all += c.count
   end
 
   # Unpacks line number n into cells, cut or padded to its size; true if the line goes
@@ -159,179 +467,105 @@ pub class Scrollback
       end
     end
     c = @chunks[lo]
-    k = (n - c.first).to_i
-    unpack(c.data, c.offset(k), c.finish(k), into)
+    unpack(c, (n - c.first).to_i, into)
   end
 
-  # Packs cells into @line and answers the length.
-  def pack(cells : Slice(Cell), wrapped : Bool) : Int32
-    size = cells.size
-    if wrapped
-      while size > 0 && cells[size - 1].attr & PAD != 0
-        size -= 1
-      end
-    else
-      while size > 0 && cells[size - 1].blank?
-        size -= 1
-      end
-    end
-    # A run and the longest cluster for each cell; that of the widest line fits a chunk.
-    most = 3 + size * (RUN + 4 * (1 + MAX_MARKS))
-    @line = Bytes.new(most) if @line.size < most
-    return size + 1 if ascii(cells[0, size], wrapped)
-    # i stays below size, which cells[0, size] has checked.
-    from = cells.to_unsafe
-    runs = 0
-    i = 0
-    while i < size
-      runs += 1 if i == 0 || !from[i].same_look?(from[i &- 1])
-      i += 1
-    end
-    plain = runs == 0 || (runs == 1 && from[0].same_look?(Cell.new))
-    @line[0] = (wrapped ? WRAPPED : 0_u8) | (plain ? 0_u8 : STYLED)
-    at = 1
-    unless plain
-      put16(@line, 1, runs)
-      at = 3
-      start = 0
-      i = 1
-      while i <= size
-        if i == size || !from[i].same_look?(from[start])
-          c = from[start]
-          put16(@line, at, i - start)
-          put16(@line, at + 2, (c.attr & 0xFF).to_i)
-          put32(@line, at + 4, c.fg)
-          put32(@line, at + 8, c.bg)
-          at += RUN
-          start = i
-        end
-        i += 1
-      end
-    end
-    i = 0
-    while i < size
-      c = from[i]
-      if cluster?(c.cp)
-        @clusters.text(c.cp).each_byte { |b| @line[at] = b; at += 1 }
-      elsif c.attr & TAIL == 0
-        at = put_char(@line, at, c.cp == 0 ? 32_u32 : c.cp)
-      end
-      i += 1
-    end
-    at
-  end
-
-  # Packs cells if they are all ASCII in the default look; false (and nothing done) if not.
-  def ascii(cells : Slice(Cell), wrapped : Bool) : Bool
-    n = cells.size
-    from = cells.to_unsafe
-    # @line holds at least 3 + 16 bytes a cell (pack).
-    into = @line.to_unsafe
-    i = 0
-    while i < n
-      c = from[i]
-      return false if c.cp >= 0x80 || (c.attr & 0xFF) | c.fg | c.bg != 0
-      into[i &+ 1] = c.cp == 0 ? 32_u8 : c.cp.to_u8
-      i &+= 1
-    end
-    into[0] = wrapped ? WRAPPED : 0_u8
-    true
-  end
-
-  def unpack(d : Bytes, from : Int32, to : Int32, into : Slice(Cell)) : Bool
-    flags = d[from]
-    at = from + 1
+  def unpack(c : Chunk, k : Int32, into : Slice(Cell)) : Bool
+    d = c.data
+    at = c.offset(k)
+    stop = c.stop(k)
+    head = get16(d, at)
+    at += 2
     run = 0
-    left = ALL
+    left = CELLS
     attr = fg = bg = 0_u32
-    if flags & STYLED != 0
-      run = from + 3
-      at = run + get16(d, from + 1) * RUN
+    if head & STYLED != 0
+      run = stop - 2 - get16(d, stop - 2) * RUN
+      stop = run
       left = 0
     end
+    to = into.to_unsafe
     x = 0
-    while at < to
-      b = d[at].to_u32
-      if b < 0x80
-        cp = b
-        at += 1
-      elsif b < 0xE0
-        cp = (b & 0x1F) << 6 | (d[at + 1] & 0x3F)
-        at += 2
-      elsif b < 0xF0
-        cp = (b & 0x0F) << 12 | (d[at + 1] & 0x3F).to_u32 << 6 | (d[at + 2] & 0x3F)
-        at += 3
-      else
-        cp = (b & 0x07) << 18 | (d[at + 1] & 0x3F).to_u32 << 12 | (d[at + 2] & 0x3F).to_u32 << 6 | (d[at + 3] & 0x3F)
-        at += 4
-      end
+    while at < stop
+      cp = d[at].to_i
       w = 1
-      if cp >= 0x300
-        w = width(cp.to_i)
-        if w == 0 && x > 0
-          mark(into, x, cp.to_i)
+      if cp < 0x80
+        at &+= 1
+      else
+        cp = character(d, at, stop)
+        at &+= length(cp)
+        w = width(cp) if cp >= 0x300
+        if w == 0
+          mark(to, x, cp) if x > 0
           next
         end
       end
-      break if x >= into.size
-      if left <= 0
-        left += get16(d, run)
-        attr = get16(d, run + 2).to_u32
-        fg = get32(d, run + 4)
-        bg = get32(d, run + 8)
-        run += RUN
+      # Half of it does not fit: the line was wider when it was written.
+      break if x &+ w > into.size
+      if left == 0
+        left, attr, fg, bg = run(d, run)
+        run &+= RUN
       end
-      if w == 2
-        # Half of it does not fit: the line was wider when it was written.
-        break if x + 2 > into.size
-        into[x] = Cell.new(cp, attr | WIDE, fg, bg)
-        into[x + 1] = Cell.new(0_u32, attr | TAIL, fg, bg)
-        x += 2
-        left -= 2
-      else
-        into[x] = Cell.new(cp, attr, fg, bg)
-        x += 1
-        left -= 1
-      end
+      to[x] = Cell.new(cp.to_u32, w == 2 ? attr | WIDE : attr, fg, bg)
+      to[x &+ 1] = Cell.new(0_u32, attr | TAIL, fg, bg) if w == 2
+      x &+= w
+      left &-= w
     end
-    wrapped = flags & WRAPPED != 0
+    wrapped = head & WRAPPED != 0
     into.fill(wrapped ? Cell.new(0_u32, PAD) : Cell.new, x, into.size - x) if x < into.size
     wrapped
   end
 
   # Gives the character that ends before column x its mark.
-  def mark(into : Slice(Cell), x : Int32, cp : Int32) : Nil
-    x -= into[x - 1].attr & TAIL != 0 ? 2 : 1
-    c = into[x]
-    into[x] = Cell.new(@clusters.join(c.cp, cp), c.attr, c.fg, c.bg)
+  def mark(line : Cell*, x : Int32, cp : Int32) : Nil
+    x -= line[x - 1].attr & TAIL != 0 ? 2 : 1
+    c = line[x]
+    line[x] = Cell.new(@clusters.join(c.cp, cp), c.attr, c.fg, c.bg)
   end
 
   @clusters : Clusters
   @chunks : Deque(Chunk)
-  # The line being packed; kept, so packing allocates only for a longer line.
-  @line : Bytes
+  # Lines in them.
+  @all : Int32 = 0
+  @last : Chunk? = nil
+  # The line under way: where it is, and its looks: from which cell on, attributes and
+  # colours, four numbers each.
+  @into : UInt8*
+  @looks : UInt32*
+  @count : Int32 = 0
+  # A line that may not fit where the last ones are, and the most cells it has room for.
+  @line : UInt8*
+  @widest : Int32 = -1
 end
 
-def put16(b : Bytes, at : Int32, v : Int32) : Nil
-  b[at] = (v & 0xFF).to_u8
-  b[at + 1] = (v >> 8).to_u8
+# n bytes, and up to seven more.
+def move(to : UInt8*, from : UInt8*, n : Int32) : Nil
+  i = 0
+  while i < n
+    (to + i).as(UInt64*).value = (from + i).as(UInt64*).value
+    i &+= 8
+  end
 end
 
-def get16(b : Bytes, at : Int32) : Int32
-  b[at].to_i | b[at + 1].to_i << 8
+def put16(b : UInt8*, at : Int32, v : Int32) : Nil
+  (b + at).as(UInt16*).value = v.unsafe_to_u16
 end
 
-def put32(b : Bytes, at : Int32, v : UInt32) : Nil
-  put16(b, at, (v & 0xFFFF).to_i)
-  put16(b, at + 2, (v >> 16).to_i)
+def get16(b : UInt8*, at : Int32) : Int32
+  (b + at).as(UInt16*).value.to_i
 end
 
-def get32(b : Bytes, at : Int32) : UInt32
-  get16(b, at).to_u32 | get16(b, at + 2).to_u32 << 16
+def put32(b : UInt8*, at : Int32, v : UInt32) : Nil
+  (b + at).as(UInt32*).value = v
+end
+
+def get32(b : UInt8*, at : Int32) : UInt32
+  (b + at).as(UInt32*).value
 end
 
 # cp as UTF-8 at at; answers where it ends.
-def put_char(b : Bytes, at : Int32, cp : UInt32) : Int32
+@[AlwaysInline]
+def put_char(b : UInt8*, at : Int32, cp : UInt32) : Int32
   if cp < 0x80
     b[at] = cp.to_u8
     return at + 1

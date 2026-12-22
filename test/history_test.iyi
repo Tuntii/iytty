@@ -66,6 +66,40 @@ while kept > 0
 end
 expect_eq({s.size, s.goes_on?}, {0, false}, "none left")
 
+# Lines that are lent are not among those kept.
+s = Scrollback.new(1000, Clusters.new)
+while s.bytes < 2 * 65_536
+  s.push(plain, false)
+end
+chunk = s.size - 1
+s = Scrollback.new(2 * chunk - 20, Clusters.new)
+s.lent = 40
+(9 * chunk).times do |i|
+  s.push(plain, false)
+  expect s.size >= 2 * chunk - 20 || s.size == i + 1 - 40, "kept #{s.size} lines and 40 lent"
+end
+
+# Programs can put anything into a cell: a half of a character, a mark, a wide character
+# where there is one cell for it. In the scrollback each takes the cell it had.
+s = Scrollback.new(1000, Clusters.new)
+odd = Slice(Cell).new(8) { |i| Cell.new([65, 0xD83D, 0x301, 0x7F, 0x9B, 0x6F22, 0x200B, 66][i].to_u32) }
+s.push(odd, false)
+s.read(0_i64, back)
+expect_eq back.map { |c| c.cp.to_i }.to_a, [65, 0xFFFD, 32, 32, 32, 32, 32, 66], "odd cells"
+s, _ = s.rewrapped(8, 3, 0_i64)
+expect_eq s.size, 3, "and can be wrapped anew"
+
+# Halves of two-cell characters without the other half, each in a colour of its own, and a
+# letter that is said to have two cells.
+s = Scrollback.new(1000, Clusters.new)
+flags = [WIDE, 0_u32, TAIL, WIDE, TAIL, WIDE, WIDE, TAIL]
+s.push(Slice(Cell).new(8) { |i| Cell.new([0x6F22, 97, 0, 98, 0, 0x6F22, 0x6F22, 0][i].to_u32, flags[i], PALETTE | (i + 1).to_u32) }, false)
+s.read(0_i64, back)
+expect_eq back.map { |c| c.cp.to_i }.to_a, [32, 97, 32, 98, 32, 32, 0x6F22, 0], "halves"
+expect_eq back.map { |c| (c.fg & 0xFF).to_i }.to_a, [1, 2, 3, 4, 5, 6, 7, 7], "and their colours"
+s, _ = s.rewrapped(8, 3, 0_i64)
+expect_eq s.size, 3, "halves can be wrapped anew"
+
 # The view.
 t = term(10, 3, lines(10))
 expect_eq text(t), "line 7|line 8|line 9", "the newest lines"
@@ -80,6 +114,14 @@ t.scroll_view(-1000)
 expect_eq text(t), "line 8|line 9|line 10", "the bottom"
 feed(t, "\e[3J")
 expect_eq t.scrollback.size, 0, "ED 3 clears it"
+
+# A frame after much output draws every row, though the first one read brings them back.
+t = term(10, 4, lines(4))
+t.clean
+expect !t.changed?, "nothing to draw"
+feed(t, "\r\n" + lines(500))
+expect t.changed?, "much to draw"
+4.times { |r| expect t.dirty?(r), "row #{r} is drawn"; line(t, t.top_line + r) }
 
 # Selection: across lines, a wrapped line, two-cell characters, either direction.
 t = term(6, 3, "one   \r\nabcdefgh\r\n漢字 x")

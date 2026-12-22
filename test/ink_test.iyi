@@ -1,0 +1,74 @@
+# Ink becomes the pixels Direct2D makes of it.
+
+@[Unsafe("reads and writes pixels through pointers")]
+module test/ink_test
+
+import iytty/ink::{Cover, Ink, Shades}
+import test/helper::*
+
+def bytes(a : Array(Int32)) : UInt8*
+  p = Pointer(UInt8).malloc(a.size.to_u64)
+  a.each_with_index { |v, i| p[i] = v.to_u8 }
+  p
+end
+
+# A row of pixels that are covered so.
+def painted(s : Shades, colour : UInt32, under : UInt32, covered : Array(Int32), coloured : Bool = false) : Array(UInt32)
+  n = covered.size // (coloured ? 4 : 3)
+  to = Pointer(UInt32).malloc(n.to_u64)
+  s.paint(Ink.new(0, 0, n, 1, bytes(covered), coloured), 0, colour, under, to, n, n, 1)
+  Array(UInt32).new(n) { |i| to[i] }
+end
+
+def near?(a : UInt32, b : UInt32) : Bool
+  [16, 8, 0].all? { |k| ((a >> k & 0xFF).to_i - (b >> k & 0xFF).to_i).abs <= 2 }
+end
+
+s = Shades.new(1.8_f32, 0.5, false)
+
+# Text colour, background, coverage, and the pixel in a window Direct2D drew (gamma 1.8,
+# contrast 0.5): light text on dark, then dark on light.
+[{0x48F32A_u32, 0x0C0C0C_u32, [213, 128, 43], 0x3BAF10_u32},
+ {0x82B9F5_u32, 0x0C0C0C_u32, [92, 116, 139], 0x3D70B6_u32},
+ {0xA8937A_u32, 0x0C0C0C_u32, [128, 85, 128], 0x6C4848_u32},
+ {0xE05B3E_u32, 0x0C0C0C_u32, [151, 128, 104], 0xB13620_u32},
+ {0x06140C_u32, 0xF4F0CE_u32, [213, 128, 43], 0x3C94B1_u32},
+ {0x2F145E_u32, 0xCBF0F7_u32, [104, 128, 172], 0x8F948F_u32},
+ {0x36146C_u32, 0xC4F0CC_u32, [128, 85, 128], 0x81B297_u32},
+ {0x5214A4_u32, 0xA8F0E8_u32, [151, 128, 104], 0x7594C2_u32}].each do |colour, under, covered, want|
+  got = painted(s, colour, under, covered)[0]
+  expect near?(got, want), "0x#{colour.to_s(16)} on 0x#{under.to_s(16)}: 0x#{got.to_s(16)}, not 0x#{want.to_s(16)}"
+end
+
+# More pairs of colours than are kept.
+r = Dice.new(1_u64)
+6000.times do |i|
+  colour = r.below(0x1000000).to_u32
+  under = r.below(8).to_u32 * 0x1F2F3F
+  colour, under = under, colour if i.odd?
+  expect_eq painted(s, colour, under, [0, 0, 0, 255, 255, 255]), [under, colour], "not covered and covered"
+end
+
+expect_eq painted(s, 0xFFFFFF_u32, 0x204060_u32, [0, 0, 0, 0, 1, 2, 3, 255, 64, 0, 0, 128], true),
+  [0x204060_u32, 0x030201_u32, 0x102070_u32], "an emoji's own colours: none, opaque, half"
+
+# Columns -1 to 4 and rows 1 to 3 of a cell 3 wide: ink in columns -1 and 3, in row 2.
+c = Cover.new(-1, 1, 6, 3, bytes([0] * 18 + [0, 0, 9] + [0] * 9 + [7, 0, 0] + [0] * 3 + [0] * 18))
+k = c.ink(-3, 6, 0, 3, 4)
+expect_eq({k.x, k.y, k.w, k.h}, {-1, 2, 5, 1}, "all there is, over both edges")
+expect_eq({k.bytes[2], k.bytes[12]}, {9_u8, 7_u8}, "in its places")
+k = c.ink(0, 3, 0, 3, 4)
+expect_eq({k.x, k.w, k.h}, {0, 3, 0}, "nothing but the cell")
+k = c.ink(-1, 1, 0, 1, 3)
+expect_eq({k.x, k.y, k.w, k.h}, {-1, 2, 2, 1}, "over the left edge only")
+
+# A column at a cell's edge, then with half the colours.
+c2 = Cover.new(0, 0, 3, 1, bytes([0, 50, 200, 255, 255, 255, 80, 40, 0]))
+c2.even(2)
+c2.fade(0.5_f32)
+k = c2.ink(0, 3, 0, 3, 1)
+expect_eq Array(Int32).new(9) { |i| k.bytes[i].to_i }, [25, 50, 125, 255, 255, 255, 80, 80, 80], "even, and faded"
+
+c.add(Cover.new(3, 2, 2, 1, bytes([5, 6, 0, 1, 1, 1])))
+k = c.ink(-3, 6, 0, 3, 4)
+expect_eq({k.x, k.w, k.bytes[12], k.bytes[13], k.bytes[15]}, {-1, 6, 7_u8, 6_u8, 1_u8}, "two fonts: what covers more")

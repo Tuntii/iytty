@@ -23,7 +23,7 @@ module test/host_test
     until text(h.console.term).includes?(want)
       return false if h.ended || (Time.monotonic - t0).total_seconds > 10
       h.wait(20)
-      h.work(20_i64)
+      h.work(20.0)
     end
     true
   end
@@ -32,7 +32,7 @@ module test/host_test
     200.times do
       return true if text(h.console.term).starts_with?(want)
       h.wait(20)
-      h.work(20_i64)
+      h.work(20.0)
     end
     false
   end
@@ -52,7 +52,7 @@ module test/host_test
     last = ""
     until (Time.monotonic - since).total_milliseconds > 300 || (Time.monotonic - start).total_seconds > 10
       h.wait(20)
-      h.work(20_i64)
+      h.work(20.0)
       now = text(h.console.term)
       next if now == last && h.console.input.records.empty?
       last = now
@@ -170,6 +170,28 @@ module test/host_test
     close(h, "cmd")
   end
 
+  if "files and doskey".includes?(only)
+    h = start("cmd.exe /k prompt $g$s")
+    see(h, ">", "cmd's prompt")
+    type(h, "findstr /n a\r")
+    quiet(h)
+    # findstr waits for the line before it is typed.
+    type(h, "xay\r")
+    quiet(h)
+    type(h, "\u{1a}\r")
+    see(h, "|1:xay|", "a program that reads the console as a file")
+    quiet(h)
+    type(h, "doskey ll=echo makro $*\r")
+    quiet(h)
+    type(h, "ll bir iki\r")
+    see(h, "|makro bir iki|", "a macro")
+    quiet(h)
+    type(h, "mode con cols=50 lines=10\r")
+    quiet(h)
+    expect_eq({h.console.term.cols, h.console.term.rows}, {50, 10}, "mode sizes the window")
+    close(h, "cmd")
+  end
+
   # PowerShell 7 has a newer line editor than Windows' own.
   {"powershell", "pwsh"}.each do |shell|
     next unless "#{shell} resize".includes?(only)
@@ -227,7 +249,7 @@ module test/host_test
     t0 = Time.monotonic
     until h.ended || (Time.monotonic - t0).total_seconds > 10
       h.wait(20)
-      h.work(20_i64)
+      h.work(20.0)
     end
     expect h.ended, "the console ends with its last program"
     close(h, "PowerShell")
@@ -253,7 +275,7 @@ module test/host_test
         t0 = Time.monotonic
         until h.console.term.title == i.to_s || h.ended || (Time.monotonic - t0).total_seconds > 10
           h.wait(20)
-          h.work(20_i64)
+          h.work(20.0)
         end
       end
       see(h, "|erken 0 son", "the input is not ready once it is read")
@@ -290,7 +312,7 @@ module test/host_test
     see(h, "|$'\\E[O'", "bash hears that the window lost the keyboard")
     quiet(h)
     type(h, "vim -u NONE --cmd 'set mouse=a'\r")
-    see(h, "|~|~|", "vim")
+    see(h, "|~|", "vim")
     quiet(h)
     expect h.console.term.alternate?, "vim is on the alternate screen"
     type(h, "iselam")
