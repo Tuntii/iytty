@@ -74,3 +74,36 @@ expect_eq bytes([0xC3, 0x1B, 0x5B, 0x31, 0x6D, 0x62]), "#{bad}b", "a sequence af
 t = term(20, 1)
 "aş漢😀".each_byte { |b| t.feed(Slice(UInt8).new(1, b)) }
 expect_eq text(t), "aş漢😀", "byte by byte"
+
+# Every character up to U+1FFFF, at every place among others: read with those around it,
+# which goes several bytes at a time, it takes the cells it does byte by byte. Then the
+# first ones again, some of them cut short or with bytes too many.
+def encoded(cp : Int32) : Array(Int32)
+  return [cp] if cp < 0x80
+  return [0xC0 | cp >> 6, 0x80 | cp & 0x3F] if cp < 0x800
+  return [0xE0 | cp >> 12, 0x80 | cp >> 6 & 0x3F, 0x80 | cp & 0x3F] if cp < 0x10000
+  [0xF0 | cp >> 18, 0x80 | cp >> 12 & 0x3F, 0x80 | cp >> 6 & 0x3F, 0x80 | cp & 0x3F]
+end
+
+together = term(61, 4, "", 100_000)
+alone = term(61, 4, "", 100_000)
+0x220.times do |page|
+  data = [] of UInt8
+  0x100.times do |k|
+    cp = page % 0x200 * 0x100 + k
+    next if cp < 0x20
+    b = encoded(cp)
+    b = b[0, b.size - 1] if page >= 0x200 && cp % 61 == 0
+    b = [0xE0, 0x80] + b if page >= 0x200 && cp % 67 == 0
+    b.each { |x| data << x.to_u8 }
+    (cp % 11 % 5).times { |i| data << (0x61 + i).to_u8 }
+    data << 13_u8 << 10_u8 if k % 32 == 31
+  end
+  bytes = Slice(UInt8).new(data.size) { |i| data[i] }
+  together.feed(bytes)
+  bytes.size.times { |i| alone.feed(bytes[i, 1]); alone.screen }
+end
+expect_eq cursor(together), cursor(alone), "the cursor after every character"
+a, b = {all(together).split("\n"), all(alone).split("\n")}
+expect_eq a.size, b.size, "as many lines"
+a.each_with_index { |l, i| expect_eq l, b[i], "line #{i} of every character" }

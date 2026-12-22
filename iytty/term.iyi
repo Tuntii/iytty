@@ -14,6 +14,7 @@ import iytty/clusters::{Clusters, cluster?}
 import iytty/palette::{COLOURS, FOREGROUND, BACKGROUND, CURSOR}
 import iytty/screen::{Screen, Saved}
 import iytty/scrollback::{Scrollback}
+import iytty/utf8::{character}
 import iytty/width::{width}
 
 # Two, so that every character fits.
@@ -382,30 +383,37 @@ pub class Term
   # ---- Output ----
 
   pub def feed(data : Bytes) : Nil
-    i = 0
-    n = data.size
     p = data.to_unsafe
+    n = data.size
+    i = 0
     while i < n
+      i = step(p, i, n)
+    end
+  end
+
+  # Reads text, a sequence or a control character at i; answers what it read up to. What
+  # the end of the data cuts off, and what is rare, goes a byte at a time.
+  def step(p : UInt8*, i : Int32, n : Int32) : Int32
+    to = i
+    if @state.ground? && @need == 0
       b = p[i]
-      if @state.ground? && @need == 0 && b >= 0x20 && b < 0x7F
-        j = i + 1
-        while j < n && p[j] >= 0x20 && p[j] < 0x7F
-          j &+= 1
-        end
-        ascii(data[i, j - i])
-        i = j
-      else
-        byte(b)
-        i += 1
+      if b >= 0x20
+        to = write(p, i, n)
+      elsif b == 0x1B
+        to = sequence(p, i, n)
       end
     end
+    return to if to > i
+    byte(p[i])
+    i + 1
   end
 
   def byte(b : UInt8) : Nil
     case @state
     when State::Ground
       return utf8(b) if b >= 0x80 || @need > 0
-      b < 0x20 || b == 0x7F ? control(b) : ascii(Bytes.new(1, b))
+      return control(b) if b < 0x20 || b == 0x7F
+      char(@graphics && b >= 0x60 ? GRAPHICS[b.to_i - 0x60].ord : b.to_i)
     when State::Osc, State::Dcs
       if b == 0x07 && @state.osc?
         osc
@@ -460,29 +468,39 @@ pub class Term
 
   # ---- Characters ----
 
-  def ascii(text : Bytes) : Nil
-    if @graphics || @insert
-      text.each { |b| char(@graphics && b >= 0x60 ? GRAPHICS[b.to_i - 0x60].ord : b.to_i) }
-      return
+  # Writes text as far as the row goes and nothing but plain characters come.
+  def write(p : UInt8*, i : Int32, n : Int32) : Int32
+    return i if @graphics || @insert || !@autowrap
+    if @s.wrap_next
+      # A mark still joins the character in the last column.
+      return i unless own?(p, i, n)
+      next_row
     end
-    @last = text[text.size - 1].to_i
-    i = 0
-    while i < text.size
-      next_row if @s.wrap_next
-      room = @s.cols - @s.x
-      n = Math.min(room, text.size - i)
-      @s.ascii(@s.x, text[i, n], @attr, @fg, @bg)
-      i += n
-      if n < room
-        @s.x += n
-      else
-        @s.x = @s.cols - 1
-        @s.wrap_next = @autowrap
-        next_row if @eager && @autowrap
-        # Without wrapping, the last column shows the last character.
-        i = text.size - 1 if !@autowrap && i < text.size - 1
-      end
+    to = @s.write(p, i, n, @attr, @fg, @bg)
+    return i if to == i
+    @last = last(p, to)
+    if @s.x == @s.cols
+      @s.x -= 1
+      @s.wrap_next = true
+      next_row if @eager
     end
+    to
+  end
+
+  # Whether a character with cells of its own begins at p[i].
+  def own?(p : UInt8*, i : Int32, n : Int32) : Bool
+    return p[i] >= 0x20 && p[i] != 0x7F if p[i] < 0x80
+    cp = character(p, i, n)
+    cp >= 0 && (cp < 0x300 || width(cp) > 0)
+  end
+
+  # The character that ends before p[i].
+  def last(p : UInt8*, i : Int32) : Int32
+    k = i - 1
+    while p[k] & 0xC0 == 0x80
+      k -= 1
+    end
+    p[k] < 0x80 ? p[k].to_i : character(p, k, i)
   end
 
   def utf8(b : UInt8) : Nil
@@ -792,6 +810,62 @@ pub class Term
   end
 
   # ---- CSI ----
+
+  # Runs the CSI sequence at i, if it is all there, and answers where it ends; or i. The
+  # same as `escape` and `csi_byte` do for one that comes in pieces.
+  def sequence(p : UInt8*, i : Int32, n : Int32) : Int32
+    j = scan(p, i, n)
+    return i if j < 0
+    csi(p[j])
+    j + 1
+  end
+
+  # Reads the CSI sequence at i as far as its last byte, and answers where that is; or -1.
+  def scan(p : UInt8*, i : Int32, n : Int32) : Int32
+    j = i &+ 2
+    return -1 if j >= n || p[i &+ 1] != 0x5B
+    @mark = @between = 0_u8
+    # < = > ? come first.
+    if p[j] >= 0x3C && p[j] <= 0x3F
+      @mark = p[j]
+      j &+= 1
+    end
+    params = @params.to_unsafe
+    subs = @sub.to_unsafe
+    count = 0
+    v = 0
+    sub = false
+    from = j
+    while j < n
+      b = p[j]
+      if b >= 0x30 && b <= 0x39
+        v = Math.min(v &* 10 &+ (b &- 0x30), 65_535)
+        j &+= 1
+        next
+      end
+      ends = b >= 0x40 && b < 0x7F
+      return -1 unless ends || b == 0x3B || b == 0x3A
+      # Without parameters there is not even an empty one.
+      if j > from
+        return -1 if count == MAX_PARAMS
+        params[count] = v
+        subs[count] = sub
+        count &+= 1
+      elsif !ends
+        params[0] = 0
+        subs[0] = false
+        count = 1
+      end
+      if ends
+        @count = count
+        return j
+      end
+      v = 0
+      sub = b == 0x3A
+      j &+= 1
+    end
+    -1
+  end
 
   def csi_byte(b : UInt8) : Nil
     if b >= 0x30 && b <= 0x39

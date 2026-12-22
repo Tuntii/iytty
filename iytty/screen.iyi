@@ -8,6 +8,8 @@ import std/slice::{Slice, Bytes}
 import std/math::{Math}
 import iytty/cell::*
 import iytty/reflow::{Reflow}
+import iytty/utf8::{character, length, plain, word}
+import iytty/width::{width}
 
 # What ESC 7 keeps.
 pub struct Saved
@@ -101,23 +103,68 @@ pub class Screen
     @dirty.fill(false)
   end
 
-  # Writes ASCII bytes at the cursor's row from column x; they must fit.
-  pub def ascii(x : Int32, text : Bytes, attr : UInt32, fg : UInt32, bg : UInt32) : Nil
-    n = text.size
-    raise "#{n} cells from column #{x} of #{@cols}" if x < 0 || x + n > @cols
+  # Writes the characters of p from i on at the cursor, as far as the row and n go; the
+  # cursor ends behind them, which may be past the last column. Stops at what is not a
+  # whole character with cells of its own, or does not fit. Answers where in p that is.
+  pub def write(p : UInt8*, i : Int32, n : Int32, attr : UInt32, fg : UInt32, bg : UInt32) : Int32
     r = at(@y)
     line = @cells.to_unsafe + r &* @cols
-    split(line, x)
-    split(line, x + n)
-    into = line + x
-    from = text.to_unsafe
-    i = 0
-    while i < n
-      into[i] = Cell.new(from[i].to_u32, attr, fg, bg)
-      i &+= 1
+    from = x = @x
+    cut = x > 0 && x < @cols && line[x].attr & TAIL != 0
+    # A cell as two words: the character and flags, and the colours.
+    words = line.as(UInt64*)
+    high = attr.to_u64 << 32
+    look = fg.to_u64 | bg.to_u64 << 32
+    while i < n && x < @cols
+      b = p[i]
+      if b < 0x80
+        most = Math.min(n &- i, @cols &- x)
+        k = 0
+        while k &+ 8 <= most && plain(word(p + (i &+ k))) == 8
+          eight(words + (x &+ k) &* 2, p + (i &+ k), high, look)
+          k &+= 8
+        end
+        while k < most && p[i &+ k] >= 0x20 && p[i &+ k] < 0x7F
+          words[(x &+ k) &* 2] = high | p[i &+ k]
+          words[(x &+ k) &* 2 &+ 1] = look
+          k &+= 1
+        end
+        break if k == 0
+        i &+= k
+        x &+= k
+        next
+      end
+      cp = character(p, i, n)
+      break if cp < 0
+      w = cp < 0x300 ? 1 : width(cp)
+      break if w == 0 || x &+ w > @cols
+      words[x &* 2] = high | cp.to_u64 | (w == 2 ? WIDE.to_u64 << 32 : 0_u64)
+      words[x &* 2 &+ 1] = look
+      if w == 2
+        words[x &* 2 &+ 2] = high | TAIL.to_u64 << 32
+        words[x &* 2 &+ 3] = look
+      end
+      i &+= length(cp)
+      x &+= w
     end
-    @used[r] = x + n if x + n > @used[r]
+    return i if x == from
+    # Halves of two-cell characters whose other half was written over.
+    line[from - 1] = Cell.new if cut
+    line[x] = Cell.new if x < @cols && line[x].attr & TAIL != 0
+    @used[r] = x if x > @used[r]
     @dirty[@y] = true
+    @x = x
+    i
+  end
+
+  # Eight cells for eight bytes of ASCII.
+  def eight(to : UInt64*, p : UInt8*, high : UInt64, look : UInt64) : Nil
+    k = 0
+    while k < 8
+      to[k &* 2] = high | p[k]
+      to[k &* 2 &+ 1] = look
+      k &+= 1
+    end
   end
 
   # Writes one character of one or two cells at the cursor's row; it must fit.

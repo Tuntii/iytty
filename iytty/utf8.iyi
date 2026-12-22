@@ -1,0 +1,57 @@
+# Text as programs send it, several bytes at a time.
+
+@[Unsafe("reads eight bytes at once through a raw pointer; callers check that they are there")]
+module iytty/utf8
+
+lib ::LibBits
+  fun trailing = "llvm.cttz.i64"(x : UInt64, never_zero : Bool) : UInt64
+end
+
+EACH = 0x0101010101010101_u64
+TOPS = 0x8080808080808080_u64
+
+# Eight bytes at once.
+pub def word(p : UInt8*) : UInt64
+  p.as(UInt64*).value
+end
+
+# How many of eight bytes come before the first that is not printable ASCII.
+pub def plain(x : UInt64) : Int32
+  first((x &- EACH &* 0x20) | (x &+ EACH) | x)
+end
+
+# The first byte whose top bit is set. Carries only reach the bytes after it.
+def first(x : UInt64) : Int32
+  x &= TOPS
+  x == 0 ? 8 : (LibBits.trailing(x, true) >> 3).unsafe_to_i32
+end
+
+# The character that begins at p[i], a byte from 0x80 on, if it is all there before n and
+# as Unicode writes it; or -1. C1 controls are none.
+pub def character(p : UInt8*, i : Int32, n : Int32) : Int32
+  b = p[i].to_i
+  if b < 0xE0
+    return -1 if b < 0xC2 || i &+ 1 >= n
+    c = p[i &+ 1].to_i ^ 0x80
+    cp = (b & 0x1F) << 6 | c
+    return c > 0x3F || cp < 0xA0 ? -1 : cp
+  end
+  return -1 if i &+ 2 >= n
+  c = p[i &+ 1].to_i ^ 0x80
+  d = p[i &+ 2].to_i ^ 0x80
+  return -1 if (c | d) > 0x3F
+  if b < 0xF0
+    cp = (b & 0x0F) << 12 | c << 6 | d
+    # Overlong forms and surrogates.
+    return cp < 0x800 || cp >> 11 == 0x1B ? -1 : cp
+  end
+  return -1 if b > 0xF4 || i &+ 3 >= n
+  e = p[i &+ 3].to_i ^ 0x80
+  cp = (b & 0x07) << 18 | c << 12 | d << 6 | e
+  e > 0x3F || cp < 0x10000 || cp > 0x10FFFF ? -1 : cp
+end
+
+# The bytes of a character from 0x80 on.
+pub def length(cp : Int32) : Int32
+  cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4
+end
