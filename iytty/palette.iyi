@@ -11,7 +11,7 @@ pub SELECTION  = 0x264F78_u32
 
 # The first sixteen are the Windows console's (Campbell); then a 6x6x6 cube and greys.
 @[SafeReach("filled before the first call, then only read")]
-COLOURS = build
+pub COLOURS = build
 
 def build : Array(UInt32)
   a = [0x0C0C0C_u32, 0xC50F1F_u32, 0x13A10E_u32, 0xC19C00_u32, 0x0037DA_u32, 0x881798_u32, 0x3A96DD_u32, 0xCCCCCC_u32,

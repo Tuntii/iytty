@@ -21,7 +21,7 @@ class Random
 end
 
 FINALS = "@ABCDEFGHIJKLMPSTXZ`abcdefghlmnpqrsu"
-PIECES = ["漢", "ş", "g\u{306}", "x\u{301}", "👨\u{200D}", "\r\n", "\t", "\b", "\e7", "\e8", "\eM", "\eD", "\e(0", "\e(B", "\ec", "\e]0;t\a",
+PIECES = ["漢", "ş", "g\u{306}", "x\u{301}", "👨\u{200D}", "\r\n", "\t", "\b", "\e7", "\e8", "\eM", "\eD", "\e(0", "\e(B", "\ec", "\e]0;t\a", "\e]11;?\a", "\e]4;", "\eP$q", "\eP$qm\e\\", "\e[?6$p",
           "\e[?1049h", "\e[?1049l", "\e[?6h", "\e[?6l", "\e[?1003h", "\e[?1006h", "\e[?7l", "\e[?7h", "\e[4h", "\e[4l", "\e[3J", "\e#8", "\eP", "\e\\", "\u{18}"]
 
 def noise(r : Random, n : Int32) : Array(UInt8)

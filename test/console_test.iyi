@@ -260,7 +260,7 @@ expect_eq c.input.records.size, 1, "one size of two"
 expect_eq c.input.records[0].b, 31_u32 | 6_u32 << 16, "the last"
 c.input.records.clear
 c.focus(true)
-expect_eq({c.input.records[0].kind, c.input.records[0].a}, {16, 1_u32}, "the keyboard is the window's")
+expect_eq({c.input.records[0].kind, c.input.records[0].b}, {16_u32, 1_u32}, "the keyboard is the window's")
 
 c.input.records.clear
 call(c, 0x1000002, packed("4", 0x200), NONE, 0, INPUT)
