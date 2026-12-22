@@ -1,32 +1,25 @@
-# How fast the Windows console hands over a program's output, and how much of that time
-# is the core's. Run: iyi run --release bench/console.iyi cmd /c type big.txt
+# How fast a program's output gets through the console, and how much of that time is the
+# core's. Run: iyi run --release bench/console.iyi cmd /c type big.txt
 
 module bench/console
 
 import std/float
 import std/time::{Time}
-import iytty/term::{Term}
-import iytty/win/pty::{Pty, PtyError}
+import iytty/win/driver::{ConsoleError}
+import iytty/win/host::{Host}
 
-t = Term.new(120, 30)
-p = Pty.start(Program.args.join(" "), 120, 30)
-if p.is_a?(PtyError)
-  puts p.message
+h = Host.start(Program.args.join(" "), 120, 30)
+if h.is_a?(ConsoleError)
+  puts h.message
   exit 1
 end
 t0 = Time.monotonic
-last = t0
-bytes = 0_i64
-core = 0.0
-# Done when nothing has come for half a second.
-while (Time.monotonic - last).total_milliseconds < 500
-  if b = p.read
-    last = Time.monotonic
-    t.feed(b)
-    bytes += b.size
-    core += (Time.monotonic - last).total_milliseconds
-  end
+busy = 0.0
+until h.ended
+  h.wait(1000)
+  t = Time.monotonic
+  h.work(100_i64)
+  busy += (Time.monotonic - t).total_milliseconds
 end
-p.close
-s = (last - t0).total_seconds
-puts "#{(bytes / 1.0e5).round / 10} MB in #{(s * 100).round / 100} s, #{(bytes / 1.0e5 / s).round / 10} MB/s; the core took #{core.round.to_i} ms of it"
+s = (Time.monotonic - t0).total_seconds
+puts "#{(s * 100).round / 100} s, iytty at work for #{busy.round.to_i} ms of it, #{h.console.term.scrollback.next} lines"

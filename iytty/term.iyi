@@ -64,9 +64,14 @@ end
 
 pub class Term
   getter scrollback : Scrollback
-  getter title : String = ""
+  property title : String = ""
   getter cursor_shape : CursorShape = CursorShape::Block
-  getter cursor_visible : Bool = true
+  property cursor_visible : Bool = true
+  property autowrap : Bool = true
+  # A line feed also returns to the first column.
+  property newline : Bool = false
+  # A character in the last column moves the cursor on at once, not with the next one.
+  property eager : Bool = false
   # Arrow keys send ESC O, not ESC [.
   getter app_cursor : Bool = false
   # Pasted text goes between ESC [200~ and ESC [201~.
@@ -202,6 +207,32 @@ pub class Term
         n += 1
       end
     end
+  end
+
+  # ---- For the console's calls ----
+
+  # The cells the program writes to, wherever the view is.
+  pub def screen : Screen
+    @s
+  end
+
+  # How text to come will look: a cell without a character.
+  pub def pen : Cell
+    Cell.new(0_u32, @attr, @fg, @bg)
+  end
+
+  pub def pen=(c : Cell) : Cell
+    @attr = c.attr
+    @fg = c.fg
+    @bg = c.bg
+    c
+  end
+
+  # Clears the screen and the scrollback, and puts the cursor in the corner.
+  pub def wipe : Nil
+    erase_display(2)
+    erase_display(3)
+    move(0, 0)
   end
 
   # ---- To the shell ----
@@ -374,6 +405,7 @@ pub class Term
       else
         @s.x = @s.cols - 1
         @s.wrap_next = @autowrap
+        next_row if @eager && @autowrap
         # Without wrapping, the last column shows the last character.
         i = text.size - 1 if !@autowrap && i < text.size - 1
       end
@@ -434,6 +466,7 @@ pub class Term
     else
       @s.x = @s.cols - 1
       @s.wrap_next = @autowrap
+      next_row if @eager && @autowrap
     end
   end
 
@@ -468,6 +501,7 @@ pub class Term
     when 0x09
       tab(1)
     when 0x0A, 0x0B, 0x0C
+      @s.x = 0 if @newline
       index
     when 0x0D
       move(0, @s.y)
@@ -476,7 +510,7 @@ pub class Term
     end
   end
 
-  def move(x : Int32, y : Int32) : Nil
+  pub def move(x : Int32, y : Int32) : Nil
     @s.x = x.clamp(0, @s.cols - 1)
     @s.y = y.clamp(0, @s.rows - 1)
     @s.wrap_next = false
@@ -529,7 +563,7 @@ pub class Term
   end
 
   # Scrolls the region up; rows that leave the top of the main screen are kept.
-  def scroll(n : Int32) : Nil
+  pub def scroll(n : Int32) : Nil
     n = Math.min(n, @s.bottom - @s.top + 1)
     n.times { |r| keep(r) } if @s.top == 0 && !alternate?
     @s.scroll_up(@s.top, @s.bottom, n, @bg)
@@ -908,7 +942,6 @@ pub class Term
   @bg : UInt32 = 0_u32
   @graphics : Bool = false
   @insert : Bool = false
-  @autowrap : Bool = true
   @origin : Bool = false
   # The last character written, for REP.
   @last : Int32 = 0
