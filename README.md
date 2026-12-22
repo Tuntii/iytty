@@ -30,7 +30,7 @@ One window, one shell, nothing to set up: a single file of 0.6 MB that needs not
 Windows. There are no tabs, panes, settings, plugins or ligatures.
 
 - **Resizing keeps your text.** Lines wrap anew, those in the scrollback too, and the cursor
-  stays at its character. 10,000 lines take 7 to 24 ms.
+  stays at its character. 10,000 lines take 7 to 25 ms.
 - **It is the console.** Programs talk to iytty itself; Windows' own console, `conhost.exe`,
   does not run. So everything here works the same on Windows 10.
 - **Full-screen programs work.** vim gets the mouse and scrolls by wheel; hold Shift to
@@ -117,21 +117,21 @@ The core, on a Linux server limited to 3 CPUs, 120x30, best of five (`bench/core
 
 | output | MB/s | scrollback, KB per 1000 lines |
 |---|---:|---:|
-| log, plain ASCII | 245 | 78 |
-| log, 256 colours | 112 | 344 |
-| a 24-bit colour per character | 133 | 772 |
-| Turkish | 100 | 98 |
-| Chinese, Japanese, Korean | 80 | |
-| a full-screen program | 152 | |
+| log, plain ASCII | 227 | 78 |
+| log, 256 colours | 102 | 344 |
+| a 24-bit colour per character | 126 | 772 |
+| Turkish | 91 | 98 |
+| Chinese, Japanese, Korean | 75 | |
+| a full-screen program | 147 | |
 
 Resizing with 10,000 lines of scrollback, between 120 and 80 columns, on the same server,
 best of ten:
 
 | scrollback | time |
 |---|---:|
-| log, plain ASCII | 6.8 ms |
-| log, 256 colours | 13.2 ms |
-| a 24-bit colour per character | 23.6 ms |
+| log, plain ASCII | 7.0 ms |
+| log, 256 colours | 15.1 ms |
+| a 24-bit colour per character | 24.7 ms |
 | Turkish | 7.9 ms |
 
 The rest on a Windows 10 PC (19045), below normal priority.
