@@ -72,6 +72,13 @@ A program that asks for the mouse gets its clicks, drags and wheel; with Shift h
 stay iytty's, as in the table. On the alternate screen of a program that does not ask, the
 wheel sends arrow keys, three a notch.
 
+At `cmd`'s prompt, F7 lists the lines typed before: the arrow keys choose one, Enter runs it,
+Left or Right takes it to change it, Esc closes the list. `doskey` macros work.
+
+Programs may size the window (`mode con cols=100 lines=40`, or `CSI 8 t`), change its colours
+(OSC 4 and 10 to 12) and put text on the clipboard (OSC 52), from the far end of `ssh` too.
+None can read the clipboard.
+
 ## The console
 
 Windows programs do not write to a terminal. They call functions such as `WriteConsoleW` and
@@ -87,7 +94,18 @@ step.
 Microsoft does not document the driver's messages, but the source of its own console, which is
 open, has them: [microsoft/terminal](https://github.com/microsoft/terminal). A future Windows
 could change them. The tests run real programs on Windows Server 2022 and 2025 for every
-change, and were run on Windows 10 (19045) and Windows 11 (26300).
+change, and were run on Windows 10 (19045) and Windows 11 (26300). On Windows 11 for arm64
+only the console has been tried, not the window.
+
+Compared with Windows Server 2025's own console, on that Windows:
+
+- A program asks 422 things of each: calls, sequences, keys. 297 answers are the same; half
+  of the others are about sequences. Windows Server 2022's own console answers 108 of them
+  differently from 2025's.
+- 38 programs get the same keys in each, among them `cmd`, PowerShell, vim, Far, lazygit and
+  Claude Code. Of 133 screens 116 are the same. The others show a clock, the name of a folder
+  or of the terminal, a moment earlier or later, where a hidden cursor is, an icon of another
+  width (yazi), or colours that iytty tells a program and that console does not (`edit`).
 
 ## Build
 
@@ -133,6 +151,9 @@ The core, 120x30, best of five (`bench/core.iyi`):
 | Turkish | 1660 | 99 |
 | Chinese, Japanese, Korean | 1360 | 76 |
 | a full-screen program | 540 | |
+
+These were taken before what a program clears kept its text colour. That costs a full-screen
+program that clears in colour up to a third of its speed, here and next to Ghostty's below.
 
 Resizing with 10,000 lines of scrollback, between 120 and 60 columns, best of ten:
 
@@ -202,10 +223,13 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
 - Emoji joined from several are drawn one by one; copied, they are whole. A character takes
   eight marks at most, and a program that reads the screen back gets it without those that
   do not combine with it.
-- Programs get mouse events in the SGR form (mode 1006 with 1000, 1002 or 1003) or as the
-  console's own records, and none while the view is scrolled back.
-- `doskey` macros do nothing, and F7 shows no list of the lines typed. The arrow keys, F3 and
-  F8 do find them.
+- Programs get no mouse events while the view is scrolled back.
+- The buffer is as large as the window: a program that asks for more rows is told it has them,
+  and one that asks for more columns gets a wider window. A window that fills the display keeps
+  its size.
+- Escape sequences work for programs that did not ask for them too, where Windows prints them.
+- Blinking and overlined text, links, rectangles, margins at the sides and images are not
+  there.
 - A program that sets the console's font is told it worked, and nothing changes.
 - Git Bash drops the first key typed after a resize, 17 times in 20 here. iytty hands it the
   key; it does the same with no terminal involved.

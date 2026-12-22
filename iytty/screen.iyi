@@ -226,11 +226,13 @@ pub class Screen
     @dirty[r] = true
   end
 
+  # Two words for each cell, as in `write`: as a Cell it is written in four parts.
   def clear(line : Cell*, from : Int32, to : Int32, blank : Cell) : Nil
-    # Built here, the compiler writes it whole and not in four parts.
-    c = Cell.new(0_u32, 0_u32, blank.fg, blank.bg)
+    words = line.as(UInt64*)
+    look = blank.fg.to_u64 | blank.bg.to_u64 << 32
     while from < to
-      line[from] = c
+      words[from &* 2] = 0_u64
+      words[from &* 2 &+ 1] = look
       from &+= 1
     end
   end
