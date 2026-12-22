@@ -185,6 +185,10 @@ module test/host_test
     quiet(h)
     type(h, "ll bir iki\r")
     see(h, "|makro bir iki|", "a macro")
+    quiet(h)
+    type(h, "mode con cols=50 lines=10\r")
+    quiet(h)
+    expect_eq({h.console.term.cols, h.console.term.rows}, {50, 10}, "mode sizes the window")
     close(h, "cmd")
   end
 

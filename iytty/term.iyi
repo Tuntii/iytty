@@ -11,8 +11,8 @@ import std/text
 import std/unicode::{Unicode}
 import iytty/cell::*
 import iytty/clusters::{Clusters, cluster?}
-import iytty/palette::{COLOURS, FOREGROUND, BACKGROUND, CURSOR}
-import iytty/screen::{Screen, Saved}
+import iytty/palette::{COLOURS, TEXT}
+import iytty/screen::{Screen, Saved, ASCII}
 import iytty/scrollback::{Scrollback}
 import iytty/width::{width}
 
@@ -21,7 +21,10 @@ MIN_COLS = 2
 pub MAX_COLS = 1000
 pub MAX_ROWS = 500
 MAX_PARAMS = 32
-MAX_TITLE  = 1024
+pub MAX_TITLE = 1024
+# Of a string from the shell: text for the clipboard is the longest.
+MAX_TEXT   = 1_400_000
+MAX_TITLES =        10
 
 # Where a word ends, besides at blanks. Not at what paths, addresses and `file.c:12` have.
 WORD_ENDS = "\"'`,;|()[]{}<>│".chars.map { |c| c.ord.to_u32 }
@@ -91,6 +94,10 @@ pub class Term
   getter selection : Tuple(Place, Place)? = nil
   # The program wants to know when the window gets the keyboard and when it loses it.
   getter focus_events : Bool = false
+  # The program is in the middle of a frame.
+  property synchronized : Bool = false
+  # The colours in use, as in `COLOURS`; programs may change them.
+  getter palette : Array(UInt32) = COLOURS.dup
 
   def initialize(cols : Int32, rows : Int32, scrollback : Int32 = 10_000, @clusters : Clusters = Clusters.new)
     cols = cols.clamp(MIN_COLS, MAX_COLS)
@@ -304,10 +311,24 @@ pub class Term
     r
   end
 
+  # The text a program put on the clipboard since the last call. None can read it.
+  pub def take_copied : String?
+    s = @copied
+    @copied = nil
+    s
+  end
+
+  # The columns and rows a program asked for since the last call.
+  pub def take_wanted : Tuple(Int32, Int32)?
+    w = @wanted
+    @wanted = nil
+    w
+  end
+
   # The program wants the mouse. Not while the view is scrolled back: what is there is not
   # the program's any more.
   pub def mouse? : Bool
-    @tracking > 0 && @sgr_mouse && @view == 0
+    @tracking > 0 && @view == 0
   end
 
   # What it gets for the mouse at a cell of the view; nil if it wants no such event.
@@ -320,7 +341,11 @@ pub class Term
     end
     @mouse_at = {col, row}
     button += (alt ? 8 : 0) + (ctrl ? 16 : 0)
-    "\e[<#{button};#{col + 1};#{row + 1}#{act.release? ? "m" : "M"}"
+    return "\e[<#{button};#{col + 1};#{row + 1}#{act.release? ? "m" : "M"}" if @sgr_mouse
+    # The older forms: a character each, and a release does not tell of which button.
+    return nil if Math.max(col, row) > (@utf8_mouse ? 2014 : 94)
+    button |= 3 if act.release?
+    "\e[M#{(32 + button).chr}#{(33 + col).chr}#{(33 + row).chr}"
   end
 
   # Text from the clipboard as the shell should get it: line ends as Enter, and no
@@ -410,7 +435,7 @@ pub class Term
         @state = State::End
       elsif b == 0x18 || b == 0x1A
         @state = State::Ground
-      elsif @text.size < MAX_TITLE
+      elsif @text.size < MAX_TEXT
         @text << b
       end
     when State::Skip
@@ -442,7 +467,10 @@ pub class Term
         when State::Escape then escape(b)
         when State::Csi    then csi_byte(b)
         else
-          @graphics = b == 0x30 if @designate == 0x28
+          # More of a set's name is to come.
+          return if b < 0x30
+          @sets = {b, @sets[1]} if @designate == 0x28
+          @sets = {@sets[0], b} if @designate == 0x29
           alignment if @designate == 0x23 && b == 0x38
           @state = State::Ground
         end
@@ -456,8 +484,9 @@ pub class Term
   # ---- Characters ----
 
   def ascii(text : Bytes) : Nil
-    if @graphics || @insert
-      text.each { |b| char(@graphics && b >= 0x60 ? GRAPHICS[b.to_i - 0x60].ord : b.to_i) }
+    set = @shifted ? @sets[1] : @sets[0]
+    if set == 0x30 || set == 0x41 || @insert
+      text.each { |b| char(set == 0x30 && b >= 0x60 ? GRAPHICS[b.to_i - 0x60].ord : set == 0x41 && b == 0x23 ? '£'.ord : b.to_i) }
       return
     end
     @last = text[text.size - 1].to_i
@@ -577,6 +606,8 @@ pub class Term
       index
     when 0x0D
       move(0, @s.y)
+    when 0x0E then @shifted = true
+    when 0x0F then @shifted = false
     when 0x1B
       @state = State::Escape
     end
@@ -676,7 +707,7 @@ pub class Term
   end
 
   def save : Nil
-    @s.saved = Saved.new(@s.x, @s.y, @attr, @fg, @bg, @origin, @graphics)
+    @s.saved = Saved.new(@s.x, @s.y, @attr, @fg, @bg, @origin, @sets, @shifted)
   end
 
   def restore : Nil
@@ -685,7 +716,8 @@ pub class Term
     @fg = s.fg
     @bg = s.bg
     @origin = s.origin
-    @graphics = s.graphics
+    @sets = s.sets
+    @shifted = s.shifted
     move(s.x, s.y)
   end
 
@@ -697,6 +729,8 @@ pub class Term
     @selection = nil
     @tabs = default_tabs
     @title = ""
+    @titles.clear
+    @palette = COLOURS.dup
     @main.saved = @alt.saved = Saved.new
     move(0, 0)
     erase_display(2)
@@ -705,8 +739,10 @@ pub class Term
 
   def soft_reset : Nil
     @attr = @fg = @bg = 0_u32
-    @graphics = @insert = @origin = @app_cursor = @bracketed_paste = false
-    @sgr_mouse = @focus_events = @key_records = false
+    @sets = ASCII
+    @s.saved = Saved.new
+    @shifted = @insert = @origin = @app_cursor = @bracketed_paste = false
+    @sgr_mouse = @utf8_mouse = @focus_events = @key_records = @synchronized = false
     @tracking = 0
     @autowrap = @cursor_visible = true
     @cursor_shape = CursorShape::Block
@@ -724,37 +760,120 @@ pub class Term
     touch_all
   end
 
-  # The title, 0 and 2, and questions about colours. Others (links, setting colours, the
-  # clipboard) are ignored.
+  # The title, 0 and 2; colours; text for the clipboard, 52. Others, as links, are ignored.
   def osc : Nil
-    return tell_colour if @text.size < 2 || @text[1] != 0x3B || (@text[0] != 0x30 && @text[0] != 0x32)
-    raw = String.build do |io|
-      i = 2
-      while i < @text.size
-        io.write_byte(@text[i]) if @text[i] >= 0x20
-        i += 1
+    return named if @text.size > 1 && @text[1] == 0x3B && (@text[0] == 0x30 || @text[0] == 0x32)
+    # What was cut off is no text for the clipboard.
+    return if @text.size == MAX_TEXT
+    words = String.build { |io| @text.each { |b| io << b.to_i.chr } }.split(";")
+    case words[0]
+    when "4"
+      i = 1
+      while i + 1 < words.size
+        n = words[i].to_i? || -1
+        swatch(n, "4;#{n}", words[i + 1]) if n >= 0 && n < 256
+        i += 2
       end
+    when "10", "11", "12"
+      # A colour more is for the next of the three.
+      first = words[0].to_i
+      (first..12).each { |n| swatch(TEXT + n - 10, "#{n}", words[n - first + 1]) if n - first + 1 < words.size }
+    when "104"
+      if words.size == 1
+        256.times { |n| @palette[n] = COLOURS[n] }
+      else
+        words.each_with_index do |w, i|
+          n = w.to_i? || -1
+          @palette[n] = COLOURS[n] if i > 0 && n >= 0 && n < 256
+        end
+      end
+      touch_all
+    when "110", "111", "112"
+      n = TEXT + words[0].to_i - 110
+      @palette[n] = COLOURS[n]
+      touch_all
+    when "52" then copied(words[2]) if words.size == 3
     end
-    # each_char reads invalid UTF-8 as U+FFFD, so the title is valid whatever came.
-    @title = String.build { |io| raw.each_char { |c| io << c } }
   end
 
-  # 10 ; ? asks for the text's colour, 11 for the background's, 12 for the cursor's and
-  # 4 ; n ; ? for one of the palette.
-  def tell_colour : Nil
-    asked = String.build { |io| @text.each { |b| io << b.to_i.chr } }
-    words = asked.split(";")
-    return unless words.size > 1 && words[words.size - 1] == "?"
-    n = words.size == 3 ? words[1].to_i? || -1 : -1
-    c = case words[0]
-        when "4"  then n < 0 ? nil : COLOURS[n]?
-        when "10" then FOREGROUND
-        when "11" then BACKGROUND
-        when "12" then CURSOR
-        end
-    return unless c
-    rgb = {16, 8, 0}.map { |k| (0x100 | (c >> k & 0xFF)).to_s(16)[1, 2] * 2 }
-    @reply += "\e]#{asked[0, asked.size - 1]}rgb:#{rgb[0]}/#{rgb[1]}/#{rgb[2]}\e\\"
+  def named : Nil
+    raw = String.build do |io|
+      (2...Math.min(@text.size, MAX_TITLE + 2)).each { |i| io.write_byte(@text[i]) if @text[i] >= 0x20 }
+    end
+    @title = valid(raw)
+  end
+
+  # each_char reads invalid UTF-8 as U+FFFD, so this is valid whatever came.
+  def valid(raw : String) : String
+    String.build { |io| raw.each_char { |c| io << c } }
+  end
+
+  # Sets a colour or, for ?, tells it.
+  def swatch(n : Int32, name : String, what : String) : Nil
+    if what == "?"
+      c = @palette[n]
+      rgb = {16, 8, 0}.map { |k| (0x100 | (c >> k & 0xFF)).to_s(16)[1, 2] * 2 }
+      @reply += "\e]#{name};rgb:#{rgb[0]}/#{rgb[1]}/#{rgb[2]}\e\\"
+    elsif c = read_colour(what)
+      @palette[n] = c
+      touch_all
+    end
+  end
+
+  # rgb:R/G/B or #RGB, with one to four digits for each.
+  def read_colour(s : String) : UInt32?
+    parts = s.starts_with?("rgb:") ? s[4, s.size - 4].split("/") : [] of String
+    if s.starts_with?("#") && s.size % 3 == 1
+      n = s.size // 3
+      3.times { |i| parts << s[1 + i * n, n] }
+    end
+    return nil unless parts.size == 3
+    c = 0_u32
+    parts.each do |digits|
+      return nil if digits.empty? || digits.size > 4
+      v = 0
+      digits.each_char do |ch|
+        d = "0123456789abcdef".index(ch.downcase)
+        return nil unless d
+        v = v * 16 + d
+      end
+      c = c << 8 | (v * 255 // ((1 << 4 * digits.size) - 1)).to_u32
+    end
+    c
+  end
+
+  # Text in base 64. None if any of it is not, or for ?, which asks to read the clipboard.
+  def copied(code : String) : Nil
+    size = code.bytesize
+    while size > 0 && code.byte_at(size - 1) == 0x3D
+      size -= 1
+    end
+    bits = 0_u32
+    have = 0
+    good = true
+    raw = String.build do |io|
+      size.times do |i|
+        b = code.byte_at(i)
+        v = case b
+            when 0x41..0x5A then b - 0x41
+            when 0x61..0x7A then b - 0x61 + 26
+            when 0x30..0x39 then b - 0x30 + 52
+            when 0x2B       then 62_u8
+            when 0x2F       then 63_u8
+            else
+              good = false
+              break
+            end
+        bits = (bits << 6 | v) & 0xFFFFFF
+        have += 6
+        next if have < 8
+        have -= 8
+        c = (bits >> have & 0xFF).to_u8
+        # Windows' text ends at the character 0.
+        io.write_byte(c) if c != 0
+      end
+    end
+    @copied = valid(raw) if good && !raw.empty?
   end
 
   # DECRQSS: how characters are written, the region that scrolls and the cursor's shape,
@@ -838,6 +957,7 @@ pub class Term
       when 'l'.ord then @count.times { |i| mode(@params[i], false) }
       when 'J'.ord then erase_display(arg(0))
       when 'K'.ord then erase_line(arg(0))
+      when 'W'.ord then @tabs = default_tabs if arg(0) == 5
       # Whether the colours are dark (1) or light (2): they are always dark.
       when 'n'.ord then @reply += "\e[?997;1n" if arg(0) == 996
       end
@@ -878,7 +998,18 @@ pub class Term
       @reply += "\e[#{@s.y + 1 - (@origin ? @s.top : 0)};#{@s.x + 1}R" if arg(0) == 6
     when 'r'.ord then region(n - 1, arg(1) == 0 ? rows - 1 : arg(1) - 1)
     when 's'.ord then save
+    when 't'.ord then window
     when 'u'.ord then restore
+    end
+  end
+
+  # Its size, asked for or told, and titles put away and taken back; not the icon's.
+  def window : Nil
+    case arg(0)
+    when 8  then @wanted = {arg(2) == 0 ? cols : arg(2), arg(1) == 0 ? rows : arg(1)}
+    when 18 then @reply += "\e[8;#{rows};#{cols}t"
+    when 22 then @titles << @title if arg(1) != 1 && @titles.size < MAX_TITLES
+    when 23 then @title = @titles.pop if arg(1) != 1 && @titles.size > 0
     end
   end
 
@@ -956,10 +1087,9 @@ pub class Term
     when 7 then @autowrap = on
     when 25 then @cursor_visible = on
     when 47, 1047 then alternate(on)
-    # shortcut: only with SGR coordinates (1006), which vim and Claude Code ask for too.
-    # Add the older forms when a program that does not is met.
     when 1000, 1002, 1003 then @tracking = on ? n : 0
     when 1004 then @focus_events = on
+    when 1005 then @utf8_mouse = on
     when 1006 then @sgr_mouse = on
     when 1048 then on ? save : restore
     when 1049
@@ -967,6 +1097,7 @@ pub class Term
       alternate(on)
       restore unless on
     when 2004 then @bracketed_paste = on
+    when 2026 then @synchronized = on
     when 9001 then @key_records = on
     end
   end
@@ -985,8 +1116,10 @@ pub class Term
          when 47, 1047, 1049 then alternate?
          when 1000, 1002, 1003 then @tracking == n
          when 1004           then @focus_events
+         when 1005           then @utf8_mouse
          when 1006           then @sgr_mouse
          when 2004           then @bracketed_paste
+         when 2026           then @synchronized
          when 9001           then @key_records
          end
     @reply += "\e[#{own ? "?" : ""}#{n};#{on.nil? ? 0 : on ? 1 : 2}$y"
@@ -1090,6 +1223,12 @@ pub class Term
   # The mouse mode in use: 1000 clicks, 1002 drags too, 1003 every move; or 0.
   @tracking : Int32 = 0
   @sgr_mouse : Bool = false
+  @utf8_mouse : Bool = false
+  @sets : Tuple(UInt8, UInt8) = ASCII
+  @shifted : Bool = false
+  @titles : Array(String) = [] of String
+  @copied : String? = nil
+  @wanted : Tuple(Int32, Int32)? = nil
   # The cell of the last mouse event: a move within it is none.
   @mouse_at : Tuple(Int32, Int32) = {-1, -1}
 
@@ -1097,7 +1236,6 @@ pub class Term
   @attr : UInt32 = 0_u32
   @fg : UInt32 = 0_u32
   @bg : UInt32 = 0_u32
-  @graphics : Bool = false
   @insert : Bool = false
   @origin : Bool = false
   # The last character written, for REP.

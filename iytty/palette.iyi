@@ -9,7 +9,13 @@ pub FOREGROUND = 0xCCCCCC_u32
 pub CURSOR     = 0xFFFFFF_u32
 pub SELECTION  = 0x264F78_u32
 
-# The first sixteen are the Windows console's (Campbell); then a 6x6x6 cube and greys.
+# Where the colours of text, of the background and of the cursor are, after the 256.
+pub TEXT    = 256
+pub BACK    = 257
+pub POINTER = 258
+
+# What a terminal starts with. The first sixteen are the Windows console's (Campbell); then
+# a 6x6x6 cube, greys, and the three.
 @[SafeReach("filled before the first call, then only read")]
 pub COLOURS = build
 
@@ -21,18 +27,18 @@ def build : Array(UInt32)
     a << (r << 16 | g << 8 | b)
   end
   24.times { |i| a << (8 + i * 10).to_u32 * 0x010101_u32 }
-  a
+  a << FOREGROUND << BACKGROUND << CURSOR
 end
 
-def colour(c : UInt32, default : UInt32) : UInt32
-  return default if c == 0
-  c & RGB != 0 ? c & 0xFFFFFF : COLOURS[(c & 0xFF).to_i]
+def colour(c : UInt32, default : Int32, all : Array(UInt32)) : UInt32
+  return all[default] if c == 0
+  c & RGB != 0 ? c & 0xFFFFFF : all[(c & 0xFF).to_i]
 end
 
-# A cell's text and background colours.
-pub def colours(c : Cell) : Tuple(UInt32, UInt32)
-  fg = colour(c.fg, FOREGROUND)
-  bg = colour(c.bg, BACKGROUND)
+# A cell's text and background colours, among all a terminal has now.
+pub def colours(c : Cell, all : Array(UInt32) = COLOURS) : Tuple(UInt32, UInt32)
+  fg = colour(c.fg, TEXT, all)
+  bg = colour(c.bg, BACK, all)
   fg, bg = bg, fg if c.attr & INVERSE != 0
   # Halfway to the background.
   fg = ((fg & 0xFEFEFE) >> 1) + ((bg & 0xFEFEFE) >> 1) if c.attr & DIM != 0

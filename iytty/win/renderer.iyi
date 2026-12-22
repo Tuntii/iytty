@@ -10,7 +10,7 @@ import std/slice::{Slice}
 import github.com/tuntii/kilim/kilim/win32::{com, slot, release, null, guid, point, wide, D2DERR_RECREATE_TARGET}
 import iytty/cell::*
 import iytty/clusters::{cluster?}
-import iytty/palette::{colours, BACKGROUND, CURSOR, SELECTION}
+import iytty/palette::{colours, BACK, POINTER, SELECTION}
 import iytty/term::{Term, CursorShape, MAX_COLS}
 
 # The first family installed is used. Cascadia Mono comes with Windows 11 and Windows
@@ -197,8 +197,10 @@ pub class Renderer
     attach if @target.address == 0
     # ID2D1RenderTarget::BeginDraw
     com(Proc(Void*, Nil), slot(@target, 48)).call(@target)
-    if @all
-      fill(0, 0, @w, @h, BACKGROUND)
+    # The edge around the cells has the background's colour too.
+    if @all || @back != t.palette[BACK]
+      @back = t.palette[BACK]
+      fill(0, 0, @w, @h, @back)
       t.touch_all
       @all = false
     end
@@ -224,7 +226,7 @@ pub class Renderer
     cells = t.line(n)
     y = @padding + r * @cell_h
     clip(@padding, y, cells.size * @cell_w, @cell_h)
-    fill(@padding, y, cells.size * @cell_w, @cell_h, BACKGROUND)
+    fill(@padding, y, cells.size * @cell_w, @cell_h, @back)
     from, to = t.selected(n) || {0, 0}
     cx = cursor ? t.cursor_col : -1
     block = cursor && focused && t.cursor_shape.block?
@@ -241,10 +243,10 @@ pub class Renderer
       end
       # A two-cell character under the cursor is one block.
       x += 1 if here && c.attr & WIDE != 0
-      fg, bg = colours(c)
+      fg, bg = colours(c, t.palette)
       bg = SELECTION if picked
-      fg, bg = bg, CURSOR if here
-      fill(@padding + start * @cell_w, y, (x - start) * @cell_w, @cell_h, bg) if bg != BACKGROUND
+      fg, bg = bg, t.palette[POINTER] if here
+      fill(@padding + start * @cell_w, y, (x - start) * @cell_w, @cell_h, bg) if bg != @back
       glyphs(t, cells, start, x, y, fg)
       line(start, x, y + @underline_y.to_i, fg) if c.attr & UNDERLINE != 0
       line(start, x, y + @strike_y.to_i, fg) if c.attr & STRIKE != 0
@@ -260,18 +262,19 @@ pub class Renderer
 
   # Every cursor but the block of a focused window.
   def outline(t : Term, col : Int32, y : Int32, cells : Int32, focused : Bool) : Nil
+    colour = t.palette[POINTER]
     x = @padding + col * @cell_w
     w = cells * @cell_w
     s = @stroke.to_i
     if !focused
-      fill(x, y, w, s, CURSOR)
-      fill(x, y + @cell_h - s, w, s, CURSOR)
-      fill(x, y, s, @cell_h, CURSOR)
-      fill(x + w - s, y, s, @cell_h, CURSOR)
+      fill(x, y, w, s, colour)
+      fill(x, y + @cell_h - s, w, s, colour)
+      fill(x, y, s, @cell_h, colour)
+      fill(x + w - s, y, s, @cell_h, colour)
     elsif t.cursor_shape.bar?
-      fill(x, y, s, @cell_h, CURSOR)
+      fill(x, y, s, @cell_h, colour)
     else
-      fill(x, y + @cell_h - s, w, s, CURSOR)
+      fill(x, y + @cell_h - s, w, s, colour)
     end
   end
 
@@ -419,6 +422,8 @@ pub class Renderer
   @strike_y : Float32 = 0_f32
   # The next frame draws the whole window.
   @all : Bool = true
+  # The background's colour in the last frame.
+  @back : UInt32 = 0_u32
   @cursor_was : Int32? = nil
 end
 

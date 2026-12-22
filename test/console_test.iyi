@@ -7,7 +7,8 @@ import std/random::{Random}
 import std/slice::{Slice, Bytes}
 import iytty/codepage::{push}
 import iytty/console::{Console, Reply, INPUT, CTRL_C, CTRL_BREAK}
-import iytty/input::{Record, LEFT_CTRL, SHIFT}
+import iytty/input::{Record, LEFT_CTRL, LEFT_ALT, RIGHT_ALT, SHIFT}
+import iytty/palette::{COLOURS, TEXT, BACK}
 import test/helper::*
 
 SCREEN = 2_u64
@@ -465,6 +466,67 @@ expect_eq type(c, "X"), "", "typing goes on"
 press(c, 0x70)
 press(c, 0x75)
 expect_eq type(c, "\n\r"), "1:0:abXd\u{1a}\r\n;", "F1 copies a character, F6 is Ctrl+Z"
+
+# Programs size the window, the buffer first or the window first.
+def sized(c : Console, cols : Int32, rows : Int32, buffer : Bool = false) : Tuple(Int32, Int32, Int32)
+  r = buffer ? call(c, 0x200000A - 1, packed("2 2", cols, rows)) : call(c, 0x200000E, packed("1 1 2 2 2 2", 1, 0, 0, 0, cols - 1, rows - 1))
+  {r.status, c.term.cols, c.term.rows}
+end
+
+BAD = -1073741811
+c = new_console(80, 25)
+c.largest = {150, 50}
+m = packed("2 2", 0, 0)
+call(c, 0x200000B, m)
+expect_eq({n16(m, 0), n16(m, 2)}, {150, 50}, "as large as the display has room for")
+expect_eq sized(c, 70, 20), {0, 70, 20}, "a smaller window"
+expect_eq sized(c, 70, 20, true), {0, 70, 20}, "and its buffer"
+expect_eq sized(c, 80, 25), {BAD, 70, 20}, "a window larger than the buffer"
+expect_eq sized(c, 69, 20, true), {BAD, 70, 20}, "a buffer smaller than the window"
+expect_eq sized(c, 70, 300, true), {0, 70, 20}, "a buffer with more rows than the window has"
+expect_eq sized(c, 70, 40), {0, 70, 40}, "and then a larger window"
+expect_eq sized(c, 100, 3000, true), {0, 100, 40}, "a wider buffer is a wider window"
+expect_eq sized(c, 500, 3000, true), {0, 100, 40}, "if the display has the room"
+expect_eq sized(c, 151, 40), {BAD, 100, 40}, "a window larger than the display"
+expect_eq sized(c, 100, 51), {BAD, 100, 40}, "or higher"
+expect_eq sized(c, 1, 1), {0, 100, 40}, "a window of nothing is only the way to a smaller buffer"
+expect_eq sized(c, 60, 10, true), {0, 60, 10}, "the smaller buffer"
+expect_eq sized(c, 60, 10), {0, 60, 10}, "and the window again"
+expect_eq call(c, 0x200000E, packed("1 1 2 2 2 2", 1, 0, 5, 5, 4, 4)).status, BAD, "a window turned over"
+call(c, 0x200000E, packed("1 1 2 2 2 2", 0, 0, 0, 0, -10, -2))
+expect_eq({c.term.cols, c.term.rows}, {50, 8}, "by how much")
+say(c, "\e[8;20;90t")
+expect_eq({c.term.cols, c.term.rows}, {90, 20}, "by a sequence")
+say(c, "\e[8;200;90t")
+expect_eq({c.term.cols, c.term.rows}, {90, 20}, "not larger than the display")
+
+# The colours of the sixteen, as 0xBBGGRR in Windows' order: 1 is blue, which is 4 here.
+c = new_console
+m = Slice(UInt8).new(92, 0_u8)
+call(c, 0x2000007, m)
+expect_eq({m[32], m[33], m[34]}, {0x00_u8, 0x37_u8, 0xDA_u8}, "blue as told")
+{0x12, 0x34, 0x56}.each_with_index { |v, i| m[32 + i] = v.to_u8 }
+call(c, 0x2000008, m)
+expect_eq({c.term.palette[4], c.term.palette[TEXT], c.term.palette[BACK]}, {0x123456_u32, COLOURS[TEXT], COLOURS[BACK]}, "blue as set")
+m.fill(0_u8)
+call(c, 0x2000007, m)
+expect_eq({m[32], m[33], m[34]}, {0x12_u8, 0x34_u8, 0x56_u8}, "and told again")
+m[28] = 0xFF_u8
+call(c, 0x2000008, m)
+expect_eq c.term.palette[BACK], 0xFF0C0C_u32, "the first is the background's too"
+
+# Ctrl with what is no letter, and with Alt and one.
+c = new_console
+call(c, 0x1000002, packed("4", 0x200), NONE, 0, INPUT)
+sent = {0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0xBF}.map do |vk|
+  c.key(Record.key(true, vk, 0, 0_u16, LEFT_CTRL))
+  c.input.records.shift.unit.to_i
+end
+expect_eq sent, {0x1B, 0x1C, 0x1D, 0x1E, 0x1F, 0x7F, 0x1F}, "Ctrl+3 to 8 and /"
+c.key(Record.key(true, 0x45, 0, 0_u16, LEFT_CTRL | LEFT_ALT))
+expect_eq({c.input.records.shift.unit, c.input.records.shift.unit}, {0x1B_u16, 0x05_u16}, "Ctrl+Alt+E")
+c.key(Record.key(true, 0x45, 0, 0_u16, LEFT_CTRL | RIGHT_ALT))
+expect c.input.records.empty?, "AltGr and a key without a third character"
 
 # ---- Anything a program may send ----
 

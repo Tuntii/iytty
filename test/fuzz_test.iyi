@@ -20,9 +20,10 @@ class Random
   end
 end
 
-FINALS = "@ABCDEFGHIJKLMPSTXZ`abcdefghlmnpqrsu"
+FINALS = "@ABCDEFGHIJKLMPSTWXZ`abcdefghlmnpqrstu"
 PIECES = ["漢", "ş", "g\u{306}", "x\u{301}", "👨\u{200D}", "\r\n", "\t", "\b", "\e7", "\e8", "\eM", "\eD", "\e(0", "\e(B", "\ec", "\e]0;t\a", "\e]11;?\a", "\e]4;", "\eP$q", "\eP$qm\e\\", "\e[?6$p",
-          "\e[?1049h", "\e[?1049l", "\e[?6h", "\e[?6l", "\e[?1003h", "\e[?1006h", "\e[?7l", "\e[?7h", "\e[4h", "\e[4l", "\e[3J", "\e#8", "\eP", "\e\\", "\u{18}"]
+          "\e[?1049h", "\e[?1049l", "\e[?6h", "\e[?6l", "\e[?1003h", "\e[?1006h", "\e[?7l", "\e[?7h", "\e[4h", "\e[4l", "\e[3J", "\e#8", "\eP", "\e\\", "\u{18}", "\u{e}", "\u{f}", "\e)0", "\e(\"", "\e(A",
+          "\e]4;1;#", "\e]10;rgb:1/22/333;?", "\e]104;", "\e]52;c;TWVy", "=\a", "\e[?5W", "\e[8;", "\e[22t", "\e[23t", "\e[?2026h"]
 
 def noise(r : Random, n : Int32) : Array(UInt8)
   out_ = [] of UInt8
@@ -88,6 +89,8 @@ end
     check(whole)
     expect_eq text(cut), text(whole), "seed #{seed}: cut into pieces"
     expect_eq cut.title, whole.title, "seed #{seed}: title"
+    expect_eq cut.palette, whole.palette, "seed #{seed}: colours"
+    expect_eq cut.take_copied, whole.take_copied, "seed #{seed}: text for the clipboard"
     if r.below(3) == 0
       cols = 2 + r.below(40)
       rows = 1 + r.below(12)
@@ -156,7 +159,9 @@ end
     one, other = {all(after), all(first)}
     expect one.starts_with?(other) || other.starts_with?(one), "#{what}: the cursor\n#{one.inspect}\n#{other.inspect}"
     # It may be at the start of a row where the other waits at the end of the one above.
+    # And a two-cell character under the cursor goes to the next row where what was written
+    # over it still fits.
     gap = place(first) - place(after)
-    expect gap == 0 || (gap == 1 && first.cursor_col == 0), "#{what}: the cursor is #{gap} cells off"
+    expect gap == 0 || (gap == 1 && first.cursor_col == 0) || (gap == -1 && after.cursor_col == 1), "#{what}: the cursor is #{gap} cells off"
   end
 end

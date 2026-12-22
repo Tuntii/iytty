@@ -27,6 +27,8 @@ lib ::LibIytty
   fun SetTimer(hwnd : Void*, id : UInt64, ms : UInt32, callback : Void*) : UInt64
   fun KillTimer(hwnd : Void*, id : UInt64) : Int32
   fun VkKeyScanW(unit : UInt16) : Int16
+  fun GetSystemMetrics(index : Int32) : Int32
+  fun IsZoomed(hwnd : Void*) : Int32
 end
 
 @[Link("kernel32")]
@@ -39,6 +41,8 @@ COLS = 120
 ROWS = 30
 # Between frames while output keeps coming, in ms; a lone change is drawn at once.
 FRAME_MS = 16
+# Longest a program that draws a frame in parts is waited for.
+HOLD_MS = 100
 # Longest stretch of answering programs before keys and the screen get their turn.
 READ_MS = 8_i64
 WHEEL_LINES = 3
@@ -101,22 +105,31 @@ pub class Window
     @host = h.as(Host)
     @console = @host.console
     @console.window = @hwnd.address
+    @console.input.slash = LibIytty.VkKeyScanW(0x2F_u16).to_i & 0xFF
     # CREATE_WAITABLE_TIMER_HIGH_RESOLUTION; TIMER_MODIFY_STATE | SYNCHRONIZE. A wait's own
     # timeout is rounded up to the system's tick, 15.6 ms: 16 ms took 28.
     @timer = LibClock.CreateWaitableTimerExW(null, Pointer(UInt16).new(0_u64), 2, 0x100002)
     fail("CreateWaitableTimerExW: error #{LibWin.GetLastError}") if @timer.address == 0
-    r = LibWin::RectI.new
-    r.right = COLS * @renderer.cell_w + 2 * @renderer.padding
-    r.bottom = ROWS * @renderer.cell_h + 2 * @renderer.padding
-    LibWin.AdjustWindowRectExForDpi(pointerof(r), WS_OVERLAPPEDWINDOW, 0, 0_u32, dpi)
     dark = 1_i32
     LibDwm.DwmSetWindowAttribute(@hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, pointerof(dark).as(Void*), 4_u32)
     # From here messages come to `message`: only now is every field set.
     @self = null
     @self = Box.box(self)
     LibWin.SetWindowLongPtrW(@hwnd, GWLP_USERDATA, @self.address.unsafe_to_i64)
-    LibWin.SetWindowPos(@hwnd, null, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
+    fit
     LibWin.ShowWindow(@hwnd, SW_SHOWNORMAL)
+  end
+
+  # Makes the window as large as the terminal. One that fills the display stays, and the
+  # terminal gets its size back.
+  def fit : Nil
+    @size = {term.cols, term.rows}
+    return resize if LibIytty.IsZoomed(@hwnd) != 0
+    r = LibWin::RectI.new
+    r.right = term.cols * @renderer.cell_w + 2 * @renderer.padding
+    r.bottom = term.rows * @renderer.cell_h + 2 * @renderer.padding
+    LibWin.AdjustWindowRectExForDpi(pointerof(r), WS_OVERLAPPEDWINDOW, 0, 0_u32, LibWin.GetDpiForWindow(@hwnd))
+    LibWin.SetWindowPos(@hwnd, null, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
   end
 
   # The screen shown.
@@ -132,7 +145,7 @@ pub class Window
       handles[1] = @timer
       handles[2] = @host.event
       # The timer ends the wait for a frame; the timeout is there should it come too soon.
-      wait = @changed ? Math.max(@next_frame - now, 0.0).to_u32 : INFINITE
+      wait = @changed ? Math.max(due - now, 0.0).to_u32 : INFINITE
       woke = LibWin.MsgWaitForMultipleObjectsEx(@host.ended ? 2_u32 : 3_u32, handles.to_unsafe.as(Void*), wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
       pump
       work
@@ -152,8 +165,23 @@ pub class Window
       t = wide(@title)
       LibIytty.SetWindowTextW(@hwnd, t.to_unsafe)
     end
+    text = term.take_copied
+    clip(text) if text
+    fit if {term.cols, term.rows} != @size
     @changed = true if stale?
-    draw if @changed && now >= @next_frame
+    if !term.synchronized
+      @held_until = 0.0
+    elsif @held_until == 0.0
+      @held_until = now + HOLD_MS
+    elsif now >= @held_until
+      term.synchronized = false
+    end
+    draw if @changed && now >= due
+  end
+
+  # When the next frame may be drawn.
+  def due : Float64
+    Math.max(@next_frame, @held_until)
   end
 
   # Programs call for many things that change nothing on the screen.
@@ -259,6 +287,8 @@ pub class Window
     LibWin.GetClientRect(@hwnd, pointerof(r))
     @renderer.resize(r.right, r.bottom)
     p = 2 * @renderer.padding
+    # SM_CXFULLSCREEN, SM_CYFULLSCREEN: what a window that fills the main display has inside.
+    @console.largest = {Math.max((LibIytty.GetSystemMetrics(16) - p) // @renderer.cell_w, 1), Math.max((LibIytty.GetSystemMetrics(17) - p) // @renderer.cell_h, 1)}
     size = {(r.right - p) // @renderer.cell_w, (r.bottom - p) // @renderer.cell_h}
     if size != @size
       @size = size
@@ -459,7 +489,11 @@ pub class Window
     return if text.empty?
     term.deselect
     @changed = true
-    w = wide(text.gsub("\n", "\r\n"))
+    clip(text)
+  end
+
+  def clip(text : String) : Nil
+    w = wide(text.gsub("\r\n", "\n").gsub("\n", "\r\n"))
     return if LibWin.OpenClipboard(@hwnd) == 0
     LibWin.EmptyClipboard
     mem = LibWin.GlobalAlloc(GMEM_MOVEABLE, (w.size * 2).to_u64)
@@ -499,6 +533,8 @@ pub class Window
   # Something on screen is not drawn yet.
   @changed : Bool = true
   @next_frame : Float64 = 0.0
+  # Until when a program may finish its frame; 0 when none is under way.
+  @held_until : Float64 = 0.0
   # Runs out when the next frame is due.
   @timer : Void*
   @focused : Bool = true

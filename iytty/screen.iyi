@@ -9,6 +9,9 @@ import std/math::{Math}
 import iytty/cell::*
 import iytty/reflow::{Reflow}
 
+# B: both sets as at first.
+pub ASCII = {0x42_u8, 0x42_u8}
+
 # What ESC 7 keeps.
 pub struct Saved
   getter x : Int32
@@ -17,13 +20,15 @@ pub struct Saved
   getter fg : UInt32
   getter bg : UInt32
   getter origin : Bool
-  getter graphics : Bool
+  # The character sets, each by the byte that names it, and whether the second is in use.
+  getter sets : Tuple(UInt8, UInt8)
+  getter shifted : Bool
 
-  def initialize(@x : Int32 = 0, @y : Int32 = 0, @attr : UInt32 = 0_u32, @fg : UInt32 = 0_u32, @bg : UInt32 = 0_u32, @origin : Bool = false, @graphics : Bool = false)
+  def initialize(@x : Int32 = 0, @y : Int32 = 0, @attr : UInt32 = 0_u32, @fg : UInt32 = 0_u32, @bg : UInt32 = 0_u32, @origin : Bool = false, @sets : Tuple(UInt8, UInt8) = ASCII, @shifted : Bool = false)
   end
 
   def at(x : Int32, y : Int32) : Saved
-    Saved.new(x, y, @attr, @fg, @bg, @origin, @graphics)
+    Saved.new(x, y, @attr, @fg, @bg, @origin, @sets, @shifted)
   end
 end
 

@@ -13,7 +13,7 @@ import iytty/input::*
 import iytty/keys::{key_record}
 import iytty/line::{Line, HISTORY}
 import iytty/macros::{Macros}
-import iytty/palette::{COLOURS}
+import iytty/palette::{COLOURS, TEXT, BACK}
 import iytty/screen::{Screen}
 import iytty/term::{Term}
 import iytty/width::{width}
@@ -38,6 +38,9 @@ pub INPUT = 1_u64
 
 # In a record's first word: its character is one byte of several already.
 BYTE = 0x10000_u32
+
+# A window with fewer columns is none a program wants to be seen.
+LEAST_COLS = 8
 
 # Events for programs, as Windows numbers them.
 pub CTRL_C     = 0
@@ -123,6 +126,8 @@ pub class Console
   getter events : Array(Tuple(Int32, UInt32))
   # The handle of iytty's window. Never 0: Cygwin's programs take that for no console.
   property window : UInt64 = 1_u64
+  # The columns and rows a window can have on this display.
+  property largest : Tuple(Int32, Int32)
 
   def initialize(cols : Int32, rows : Int32)
     @input = Input.new
@@ -138,6 +143,7 @@ pub class Console
     @macros = Macros.new
     @input_page = @output_page = first_page
     @scratch = Slice(UInt8).new(1024, 0_u8)
+    @largest = {cols, rows}
   end
 
   pub def term : Term
@@ -246,8 +252,34 @@ pub class Console
     line = @line
     line.hide if line
     @buffers.each { |b| b.term.resize(cols, rows) }
+    @asked = @shrunk = nil
     line.show if line
     @input.push(Record.new(4_u32, term.cols.to_u32 | term.rows.to_u32 << 16), false)
+  end
+
+  # A program sizes the window: false if there is no room for it. The window follows the
+  # terminal, where it can.
+  def window_size(cols : Int32, rows : Int32) : Bool
+    return false if cols > @largest[0] || rows > @largest[1]
+    # Nothing to see in: programs do this to be free to make the buffer smaller.
+    if cols < LEAST_COLS
+      @shrunk = {cols, rows}
+    elsif cols != term.cols || rows != term.rows
+      resize(cols, rows)
+    end
+    true
+  end
+
+  # A program sizes the buffer. That is as large as the window here, so more rows only make
+  # room for a larger window; more columns are lines a program wants whole.
+  def buffer_size(cols : Int32, rows : Int32) : Bool
+    now = {term.cols, term.rows}
+    least = @shrunk || now
+    return false if cols < least[0] || rows < least[1]
+    to = {cols > @largest[0] ? now[0] : cols, Math.min(rows, now[1])}
+    resize(to[0], to[1]) if to != now
+    @asked = {cols, rows}
+    true
   end
 
   # ---- Output ----
@@ -271,6 +303,8 @@ pub class Console
     end
     t.feed(b.mode & (PROCESSED_OUTPUT | VT_OUTPUT) == PROCESSED_OUTPUT | VT_OUTPUT ? data : pictured(data, b.mode & PROCESSED_OUTPUT == 0))
     @input.write(t.take_reply)
+    size = t.take_wanted
+    window_size(size[0], size[1]) if size
     true
   end
 
@@ -420,25 +454,40 @@ pub class Console
       {t.cols, t.rows, s.x, s.y, 0, 0, word(t.pen).to_i, t.cols, t.rows, t.cols, t.rows, 0xF5}.each_with_index { |v, i| set16(m, i * 2, v) }
       # As 0xBBGGRR, and in Windows' order.
       (0_u32...16_u32).each do |i|
-        c = COLOURS[turn(i).to_i]
+        c = t.palette[turn(i).to_i]
         set32(m, 28 + i.to_i * 4, (c & 0xFF) << 16 | (c & 0xFF00) | c >> 16)
       end
     when 8
       t.pen = look(get16(m, 12))
+      (0_u32...16_u32).each do |i|
+        c = get32(m, 28 + i.to_i * 4)
+        c = (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF)
+        at = turn(i).to_i
+        next if t.palette[at] == c
+        t.palette[at] = c
+        # Text without a colour of its own is in the eighth on the first.
+        t.palette[i == 0 ? BACK : TEXT] = c if i == 0 || i == 7
+        t.touch_all
+      end
     when 9
-      return Reply.new(BAD_ARGUMENT) if get16(m, 0) < t.cols || get16(m, 2) < t.rows
+      return Reply.new(BAD_ARGUMENT) unless buffer_size(signed(m, 0), signed(m, 2))
     when 10
       x = signed(m, 0)
       y = signed(m, 2)
       return Reply.new(BAD_ARGUMENT) if x < 0 || y < 0 || x >= t.cols || y >= t.rows
       t.move(x, y)
     when 11
-      set16(m, 0, t.cols)
-      set16(m, 2, t.rows)
+      set16(m, 0, @largest[0])
+      set16(m, 2, @largest[1])
     when 12 then scroll(t, m)
     when 13 then t.pen = look(get16(m, 0))
-      # The window is the user's: a program that moves or sizes it is told it did.
     when 14
+      cols = signed(m, 6) - signed(m, 2)
+      rows = signed(m, 8) - signed(m, 4)
+      # Or by how much each side moves.
+      m[0] != 0 ? (cols += 1; rows += 1) : (cols += t.cols; rows += t.rows)
+      room = @asked || {t.cols, t.rows}
+      return Reply.new(BAD_ARGUMENT) if cols < 1 || rows < 1 || cols > room[0] || rows > room[1] || !window_size(cols, rows)
     when 15 then return read_string(t, m, room)
     when 16
       k = data.size // 20
@@ -1083,6 +1132,10 @@ pub class Console
   # How many of them are kept, where a program said.
   @most : Hash(String, Int32)
   @macros : Macros
+  # The buffer's size as a program asked for it, and the window's when it asked for one too
+  # small to be seen; until the size changes.
+  @asked : Tuple(Int32, Int32)? = nil
+  @shrunk : Tuple(Int32, Int32)? = nil
   @high : UInt16 = 0_u16
   # Input a program had no room for, and whose it is.
   @rest : Bytes = Slice(UInt8).new(0, 0_u8)
