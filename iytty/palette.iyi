@@ -1,8 +1,8 @@
 # The colours cells are drawn in, as 0xRRGGBB.
 
-module poise/palette
+module iytty/palette
 
-import poise/cell::*
+import iytty/cell::*
 
 pub BACKGROUND = 0x0C0C0C_u32
 pub FOREGROUND = 0xCCCCCC_u32

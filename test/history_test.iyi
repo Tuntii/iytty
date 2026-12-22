@@ -3,9 +3,9 @@
 module test/history_test
 
 import std/slice::{Slice}
-import poise/cell::*
-import poise/scrollback::{Scrollback}
-import poise/term::{Term, Place}
+import iytty/cell::*
+import iytty/scrollback::{Scrollback}
+import iytty/term::{Term, Place}
 import test/helper::*
 
 def lines(n : Int32) : String

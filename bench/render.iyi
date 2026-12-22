@@ -1,4 +1,4 @@
-# What a frame costs when every row changed: poise's renderer in a real window, dense
+# What a frame costs when every row changed: iytty's renderer in a real window, dense
 # text in many colours. Windows only. Run: iyi run --release bench/render.iyi
 
 @[Unsafe("opens a window through Win32")]
@@ -8,8 +8,8 @@ import std/float
 import std/slice::{Bytes}
 import std/time::{Time}
 import github.com/tuntii/kilim/kilim/win32::*
-import poise/term::{Term}
-import poise/win/renderer::{Renderer}
+import iytty/term::{Term}
+import iytty/win/renderer::{Renderer}
 
 def dense(cols : Int32, rows : Int32, shift : Int32) : String
   String.build do |io|

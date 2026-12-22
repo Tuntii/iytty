@@ -2,8 +2,8 @@
 
 module test/palette_test
 
-import poise/cell::*
-import poise/palette::{colours, FOREGROUND, BACKGROUND}
+import iytty/cell::*
+import iytty/palette::{colours, FOREGROUND, BACKGROUND}
 import test/helper::*
 
 expect_eq colours(Cell.new), {FOREGROUND, BACKGROUND}, "defaults"

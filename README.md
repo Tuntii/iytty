@@ -1,13 +1,14 @@
-<h1 align="center">poise</h1>
+<h1 align="center">iytty</h1>
 
 <p align="center">
-  A small, fast terminal for Windows, written only in <a href="https://github.com/iyilang/iyi">iyi</a>.
+  A small, fast terminal for Windows, written only in <a href="https://github.com/iyilang/iyi">iyi</a>.<br>
+  The name is iyi + tty.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Tuntii/poise/releases/latest"><img src="https://img.shields.io/github/v/release/Tuntii/poise" alt="Latest release"></a>
-  <a href="https://github.com/Tuntii/poise/actions/workflows/ci.yml"><img src="https://github.com/Tuntii/poise/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Tuntii/poise" alt="License: Apache-2.0"></a>
+  <a href="https://github.com/Tuntii/iytty/releases/latest"><img src="https://img.shields.io/github/v/release/Tuntii/iytty" alt="Latest release"></a>
+  <a href="https://github.com/Tuntii/iytty/actions/workflows/ci.yml"><img src="https://github.com/Tuntii/iytty/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Tuntii/iytty" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/iyi-0.22-blue" alt="iyi 0.22">
   <img src="https://img.shields.io/badge/platform-Windows-lightgrey" alt="Platform: Windows">
 </p>
@@ -22,7 +23,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/demo.gif" width="860" alt="poise printing colours, scripts and emoji; its lines wrapping anew as the window narrows and widens; vim scrolled by the wheel and clicked; a file of 50,000 lines printed in a third of a second and scrolled back">
+  <img src="assets/demo.gif" width="860" alt="iytty printing colours, scripts and emoji; its lines wrapping anew as the window narrows and widens; vim scrolled by the wheel and clicked; a file of 50,000 lines printed in under half a second and scrolled back">
 </p>
 
 One window, one shell, nothing to set up: a single file of 0.6 MB that needs nothing but
@@ -41,13 +42,13 @@ Windows. There are no tabs, panes, settings, plugins or ligatures.
 
 ## Install
 
-Download [poise.exe](https://github.com/Tuntii/poise/releases/latest/download/poise.exe) and
+Download [iytty.exe](https://github.com/Tuntii/iytty/releases/latest/download/iytty.exe) and
 run it. There is nothing to install and nothing else to download. The program is not signed,
 so Windows may ask before it runs it the first time.
 
 ## Use
 
-`poise` runs PowerShell. `poise vim notes.txt` runs that instead.
+`iytty` runs PowerShell. `iytty vim notes.txt` runs that instead.
 
 | | |
 |---|---|
@@ -59,12 +60,12 @@ so Windows may ask before it runs it the first time.
 Every other key goes to the program, Ctrl+C and Ctrl+V too.
 
 A program that asks for the mouse gets its clicks, drags and wheel; with Shift held they
-stay poise's, as in the table. On the alternate screen of a program that does not ask, the
+stay iytty's, as in the table. On the alternate screen of a program that does not ask, the
 wheel sends arrow keys, three a notch.
 
 ## The console
 
-Between a terminal and its programs Windows puts a console of its own, and poise can only show
+Between a terminal and its programs Windows puts a console of its own, and iytty can only show
 what that one tells. Windows 10's keeps to itself that a program wants the mouse, that it is
 on the alternate screen and that a line wrapped. So on Windows 10 the wheel does not scroll
 vim or Claude Code, and lines cut by the window's edge stay cut when the window grows.
@@ -76,11 +77,11 @@ was made there, with the program from the releases. Builds between the two have 
 
 On Windows, with [iyi](https://github.com/iyilang/iyi) 0.22 and the MSVC build tools:
 
-    iyi build --release poise.iyi -o poise.exe
+    iyi build --release iytty.iyi -o iytty.exe
 
-On Linux, this writes `poise.obj` and prints the command that links it on Windows:
+On Linux, this writes `iytty.obj` and prints the command that links it on Windows:
 
-    iyi build --release --cross-compile --target x86_64-windows-msvc poise.iyi -o poise
+    iyi build --release --cross-compile --target x86_64-windows-msvc iytty.iyi -o iytty
 
 Releases are built the first way, by [CI](.github/workflows/ci.yml); the numbers below are
 from a program built the second way.
@@ -90,11 +91,11 @@ programs on a real console and does nothing outside Windows.
 
 ## Parts
 
-- `poise/`: the core, which knows no operating system. `term.iyi` reads the escape
+- `iytty/`: the core, which knows no operating system. `term.iyi` reads the escape
   sequences, `screen.iyi` is the grid, `scrollback.iyi` the packed history, `reflow.iyi`
   wraps rows to another width, `width.iyi` has the width of each character, `keys.iyi` what
   keys send, `palette.iyi` the colours.
-- `poise/win/`: `pty.iyi` runs the shell on a pseudo console (ConPTY), `renderer.iyi` draws
+- `iytty/win/`: `pty.iyi` runs the shell on a pseudo console (ConPTY), `renderer.iyi` draws
   with Direct2D and DirectWrite, `window.iyi` is the window and its one thread.
 
 ## Measured
@@ -131,7 +132,7 @@ A large file, 4 MB and 50,000 lines (`bench/console.iyi`):
 | `type` in the window, from start to exit | 5.0 s | |
 
 The rest of the time is the console's: a reader that throws the output away waits as long. On
-build 26100, as in the video, `cat` took 0.33 s in the window.
+build 26100, as in the video, `cat` took 0.37 s in the window.
 
 A frame (`bench/render.iyi`, `bench/kilim_grid.iyi`), dense text in many colours:
 
@@ -140,13 +141,13 @@ A frame (`bench/render.iyi`, `bench/kilim_grid.iyi`), dense text in many colours
 | 120x30 | 1.3 ms | 0.35 ms | 6.2 ms |
 | 210x55 | 7.8 ms | 0.39 ms | 24.4 ms |
 
-Idle, poise used no measurable CPU in two seconds. It holds 96 MB of private memory, 42 MB of it in
+Idle, iytty used no measurable CPU in two seconds. It holds 96 MB of private memory, 42 MB of it in
 RAM; Direct2D without the graphics card would need 52 MB, but a full frame then takes
 5.9 ms and 24.6 ms.
 
 ## Why not kilim's widgets
 
-poise uses [kilim](https://github.com/tuntii/kilim) for its Win32 and COM bindings only.
+iytty uses [kilim](https://github.com/tuntii/kilim) for its Win32 and COM bindings only.
 Its canvas (0.14) has one font, which is not monospaced: `i` is 3.9 wide and `W` 14.0. A
 grid therefore needs a text call per character, and a frame costs three to five times as
 much, as above.

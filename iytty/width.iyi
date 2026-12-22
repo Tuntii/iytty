@@ -1,7 +1,7 @@
 # How many cells a character takes: 2 for East Asian wide characters and emoji, 0 for
 # combining marks and invisible formatting characters, 1 for the rest.
 
-module poise/width
+module iytty/width
 
 import std/slice::{Slice}
 

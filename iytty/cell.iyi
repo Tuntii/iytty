@@ -1,6 +1,6 @@
 # One character cell: a code point and how it looks. 16 bytes.
 
-module poise/cell
+module iytty/cell
 
 pub BOLD      = 0x01_u32
 pub DIM       = 0x02_u32

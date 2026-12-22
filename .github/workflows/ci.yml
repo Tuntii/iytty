@@ -36,7 +36,7 @@ jobs:
           "$env:LOCALAPPDATA\Programs\iyi\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
       # Before the tests: they run in parallel and must not all fetch kilim at once.
       - name: Build
-        run: iyi build --release poise.iyi -o poise.exe
+        run: iyi build --release iytty.iyi -o iytty.exe
       - name: Test
         run: iyi test test
       # What people download: it needs nothing but Windows' own DLLs, opens its window, runs a
@@ -47,19 +47,19 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
           $dumpbin = Get-Item "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
-          $needs = & $dumpbin /nologo /dependents poise.exe | Select-String '^\s+(\S+\.dll)$' | ForEach-Object { $_.Matches[0].Groups[1].Value }
+          $needs = & $dumpbin /nologo /dependents iytty.exe | Select-String '^\s+(\S+\.dll)$' | ForEach-Object { $_.Matches[0].Groups[1].Value }
           "needs $needs"
           if (-not $needs -or $needs -match 'vcruntime|msvcp') { throw 'needs a DLL that Windows does not have' }
           New-Item -ItemType Directory try | Out-Null
-          Copy-Item poise.exe try
+          Copy-Item iytty.exe try
           '@echo it ran> "%~dp0ran.txt"' | Out-File -Encoding ascii try\try.cmd
-          $p = Start-Process try\poise.exe -ArgumentList 'cmd.exe /c try.cmd' -WorkingDirectory try -PassThru
-          if (-not $p.WaitForExit(30000)) { $p.Kill(); throw 'poise did not close' }
+          $p = Start-Process try\iytty.exe -ArgumentList 'cmd.exe /c try.cmd' -WorkingDirectory try -PassThru
+          if (-not $p.WaitForExit(30000)) { $p.Kill(); throw 'iytty did not close' }
           Get-Content try\ran.txt
       - uses: actions/upload-artifact@v7
         with:
-          name: poise
-          path: poise.exe
+          name: iytty
+          path: iytty.exe
 
   release:
     needs: build
@@ -77,7 +77,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v8
         with:
-          name: poise
+          name: iytty
       - uses: actions/setup-node@v5
         with:
           node-version: 22

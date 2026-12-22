@@ -3,8 +3,8 @@
 module test/unicode_test
 
 import std/slice::{Bytes, Slice}
-import poise/cell::*
-import poise/width::{width}
+import iytty/cell::*
+import iytty/width::{width}
 import test/helper::*
 
 [{0x41, 1}, {0x131, 1}, {0x15F, 1}, {0x301, 0}, {0x200D, 0}, {0xFE0F, 0}, {0x1100, 2}, {0x2500, 1}, {0x4E2D, 2},

@@ -2,15 +2,15 @@
 # device pixel; the window keeps its last frame, so only rows that changed are drawn.
 
 @[Unsafe("holds Direct2D and DirectWrite COM objects as raw pointers")]
-module poise/win/renderer
+module iytty/win/renderer
 
 import std/float
 import std/math::{Math}
 import std/slice::{Slice}
 import github.com/tuntii/kilim/kilim/win32::{com, slot, release, null, guid, point, wide, D2DERR_RECREATE_TARGET}
-import poise/cell::*
-import poise/palette::{colours, BACKGROUND, CURSOR, SELECTION}
-import poise/term::{Term, CursorShape, MAX_COLS}
+import iytty/cell::*
+import iytty/palette::{colours, BACKGROUND, CURSOR, SELECTION}
+import iytty/term::{Term, CursorShape, MAX_COLS}
 
 # The first family installed is used. Cascadia Mono comes with Windows 11 and Windows
 # Terminal, Consolas with every Windows.
@@ -409,7 +409,7 @@ end
 # A window program has no console to print to.
 pub def fail(message : String) : NoReturn
   text = wide(message)
-  title = wide("poise")
+  title = wide("iytty")
   LibBox.MessageBoxW(null, text.to_unsafe, title.to_unsafe, 0x10_u32)
   exit 1
 end
