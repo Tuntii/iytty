@@ -5,6 +5,7 @@ module test/console_test
 
 import std/random::{Random}
 import std/slice::{Slice, Bytes}
+import iytty/codepage::{push}
 import iytty/console::{Console, Reply, INPUT, CTRL_C, CTRL_BREAK}
 import iytty/input::{Record, LEFT_CTRL, SHIFT}
 import test/helper::*
@@ -23,12 +24,9 @@ def packed(widths : String, *values : Int32) : Bytes
 end
 
 def utf16(s : String) : Bytes
-  list = [] of UInt8
-  s.each_char do |c|
-    list << (c.ord & 0xFF).to_u8
-    list << (c.ord >> 8).to_u8
-  end
-  Slice(UInt8).new(list.size) { |i| list[i] }
+  list = [] of UInt16
+  s.each_char { |c| push(list, c.ord) }
+  Slice(UInt8).new(list.size * 2) { |i| (list[i // 2] >> i % 2 * 8 & 0xFF).to_u8 }
 end
 
 def from16(b : Bytes) : String
@@ -319,6 +317,151 @@ say(c, "y\u{301}")
 expect c.term.line(c.term.top_line)[7].cp != mine, "one number is one character"
 c.disconnect(200_u64)
 expect_eq c.clients.size, 1, "a program gone"
+
+# ---- What Windows' own console answers, measured on Windows Server 2025 ----
+
+# The looks of the first cells, as ReadConsoleOutputAttribute tells them.
+def looks(c : Console, n : Int32) : Array(Int32)
+  r = call(c, 0x200000F, packed("2 2 4 4", 0, 0, 3, 0), NONE, n * 2)
+  (0...n).map { |i| n16(r.data, i * 2) }
+end
+
+# The first row's characters with their looks, as ReadConsoleOutputW tells them.
+def cells(c : Console, n : Int32) : Array(Tuple(Int32, Int32))
+  r = call(c, 0x2000013, packed("2 2 2 2 2", 0, 0, n - 1, 0, 1), NONE, n * 4)
+  (0...n).map { |i| {n16(r.data, i * 4), n16(r.data, i * 4 + 2)} }
+end
+
+c = new_console
+say(c, "\e[38;5;196mA\e[48;5;21mB\e[38;5;244;48;5;17mC\e[0;38;2;255;128;0mD\e[48;2;10;200;30mE\e[38;2;1;1;1mF")
+expect_eq looks(c, 6), [0x0C, 0x9C, 0x18, 0x06, 0xA6, 0xA0], "colours past the sixteen are told as the nearest"
+c = new_console
+say(c, "\e[1mA\e[31mB\e[22mC\e[2mD\e[1;94mE")
+expect_eq looks(c, 5), [0x0F, 0x0C, 0x04, 0x04, 0x09], "bold is told as bright"
+c = new_console
+say(c, "a漢b")
+expect_eq looks(c, 4), [7, 0x107, 0x207, 7], "the halves of a two-cell character"
+
+c = new_console
+m = packed("2 2 4 2 2 4", 0, 0, 2, 0x6F22, 0, 5)
+call(c, 0x2000000, m)
+expect_eq({text(c.term), n16(m, 12)}, {"漢漢漢漢漢||||", 5}, "filled with a two-cell character")
+
+# A character past U+FFFF is two units, one a cell: Far Manager writes and reads it so.
+c = new_console
+say(c, "a😀b")
+expect_eq cells(c, 4), [{0x61, 7}, {0xD83D, 7}, {0xDE00, 7}, {0x62, 7}], "an emoji read back"
+r = call(c, 0x2000013, packed("2 2 2 2 2", 0, 0, 3, 0, 1), NONE, 16)
+call(c, 0x2000011, packed("2 2 2 2 2", 0, 1, 3, 1, 1), r.data)
+expect_eq text(c.term), "a😀b|a😀b|||", "and written elsewhere"
+call(c, 0x2000012, packed("2 2 4 4", 0, 2, 2, 0), packed("2 2 2 2", 0x61, 0xD83D, 0xDE00, 0x62))
+expect_eq text(c.term), "a😀b|a😀b|a😀b||", "as text too"
+
+# What is no text has a picture, as long as the program did not ask for sequences.
+c = new_console
+say(c, "a\u{1}\u{1a}\u{7f}\u{b}b")
+expect_eq text(c.term), "a☺→⌂♂b||||", "pictures of control characters"
+say(c, "\r\ta\bc\a\ndef")
+expect_eq text(c.term), "a☺→⌂♂b  c|def|||", "which five are not"
+call(c, 0x1000002, packed("4", 0))
+say(c, "\t\r\n\e[1m")
+expect_eq text(c.term), "a☺→⌂♂b  c|def○♪◙←[1m|||", "and none is when the program wants them raw"
+call(c, 0x1000002, packed("4", 7))
+say(c, "\u{1}x")
+expect_eq text(c.term), "a☺→⌂♂b  c|def○♪◙←[1mx|||", "nor pictures with sequences on"
+
+# The modes from 0x20 on are told only after a program set one.
+c = new_console
+[{0x1F7, 0x1F7}, {0x10, 0x10}, {0x40, 0xC0}, {0x1F7, 0x1F7}, {0x200, 0x200}, {0, 0}].each do |given, told|
+  call(c, 0x1000002, packed("4", given), NONE, 0, INPUT)
+  m = packed("4", 0)
+  call(c, 0x1000001, m, NONE, 0, INPUT)
+  expect_eq n16(m, 0), told, "the input's mode after #{given.to_s(16)}"
+end
+call(c, 0x1000002, packed("4", 0x10), NONE, 0, INPUT)
+expect !c.mouse?, "the user still selects with the mouse"
+
+# Keys as bytes: a record each, as many as fit, and the rest with the next read.
+def keys(c : Console, room : Int32, peek : Bool = false) : Array(Tuple(Int32, Int32))
+  r = c.call(1_u64, ME, INPUT, 0x1000004_u32, packed("4 2 1 1", 0, peek ? 3 : 2, 0, 0), NONE, room * 20)
+  return [] of Tuple(Int32, Int32) unless r
+  (0...r.data.size // 20).map { |i| {r.data[i * 20 + 4].to_i, n16(r.data, i * 20 + 14)} }
+end
+c = new_console
+call(c, 0x2000004, packed("4 1 1 2", 65001, 0, 0, 0))
+c.input.records << Record.key(true, 0, 0, 0x6F22_u16, 0_u32) << Record.key(false, 0, 0, 0x6F22_u16, 0_u32) << Record.key(true, 0x41, 0, 0x61_u16, 0_u32)
+expect_eq keys(c, 9, true), [{1, 0xE6}, {1, 0xBC}, {1, 0xA2}, {0, 0xE6}, {0, 0xBC}, {0, 0xA2}, {1, 0x61}], "keys as bytes"
+expect_eq c.input.records.size, 3, "only looked at"
+expect_eq keys(c, 2), [{1, 0xE6}, {1, 0xBC}], "as many as fit"
+expect_eq keys(c, 1), [{1, 0xA2}], "the rest of the character"
+expect_eq keys(c, 9), [{0, 0xE6}, {0, 0xBC}, {0, 0xA2}, {1, 0x61}], "and what comes after it"
+
+{% if flag?(:win32) %}
+  # Two-byte code pages: a character in two writes, and a byte for each of its cells.
+  c = new_console
+  call(c, 0x2000004, packed("4 1 1 2", 932, 1, 0, 0))
+  [0x83, 0x65, 0x83, 0x58, 0xB1, 0x5C].each { |b| c.write(SCREEN, packed("1", b), false) }
+  expect_eq text(c.term), "テスｱ\\||||", "bytes one by one"
+  r = call(c, 0x2000013, packed("2 2 2 2 2", 0, 0, 2, 0, 0), NONE, 12)
+  expect_eq({n16(r.data, 0), n16(r.data, 4), n16(r.data, 8)}, {0x83, 0x65, 0x83}, "a byte a cell")
+{% end %}
+
+# ---- doskey ----
+
+def add_macro(c : Console, name : String, does : String, app : String = "cmd.exe") : Reply
+  call(c, 0x3000012, packed("2 2 2 1 1", name.size * 2, does.size * 2, app.size * 2, 1, 0), utf16(app + name + does), 0, INPUT)
+end
+
+c = new_console
+expect_eq add_macro(c, "ll", "dir /b $1 $T echo $*").status, 0, "a macro"
+add_macro(c, "g", "$g$L$b$$x$2$9", "CMD.EXE")
+m = packed("2 2 2 1 1", 4, 0, 14, 1, 0)
+r = call(c, 0x3000013, m, utf16("cmd.exeLL"), 100, INPUT)
+expect_eq({n16(m, 2), from16(r.data)}, {42, "dir /b $1 $T echo $*\0"}, "asked for by name, in any case")
+expect_eq call(c, 0x3000013, packed("2 2 2 1 1", 4, 0, 14, 1, 0), utf16("cmd.exexx"), 100, INPUT).status, -1073741823, "one there is not"
+expect_eq call(c, 0x3000013, packed("2 2 2 1 1", 4, 0, 14, 1, 0), utf16("cmd.exell"), 20, INPUT).status, -1073741789, "no room"
+m = packed("4 1", 0, 1)
+call(c, 0x3000014, m, utf16("cmd.exe"), 0, INPUT)
+m2 = packed("4 4", 1, 0)
+r = call(c, 0x3000016, m2, utf16("cmd.exe"), 200, INPUT)
+expect_eq({n16(m, 0), n16(m2, 4), from16(r.data)}, {80, 80, "ll=dir /b $1 $T echo $*\0g=$g$L$b$$x$2$9\0"}, "all of a program's")
+m = packed("4 1", 0, 1)
+r = call(c, 0x3000017, m, NONE, 200, INPUT)
+expect_eq({n16(m, 0), from16(r.data)}, {16, "cmd.exe\0"}, "the programs that have some")
+
+ask(c)
+expect_eq type(c, "ll one  two\r"), "1:0:dir /b one \r\n;", "typed"
+expect_eq got16(ask(c)), " echo one  two\r\n", "its second line comes with the next read"
+expect_eq text(c.term), "ll one  two||||", "what was typed is shown"
+ask(c)
+expect_eq type(c, "g a b\r"), "1:0:><|$$xb\r\n;", "what stands for characters"
+ask(c)
+expect_eq type(c, " ll\r"), "1:0: ll\r\n;", "not after a blank"
+add_macro(c, "ll", "")
+ask(c)
+expect_eq type(c, "ll x\r"), "1:0:ll x\r\n;", "taken back"
+
+m = packed("4 1", 0, 1)
+call(c, 0x300001A, m, utf16("cmd.exe"), 0, INPUT)
+r = call(c, 0x300001B, packed("4 1", 0, 1), utf16("cmd.exe"), 500, INPUT)
+expect_eq({n16(m, 0), from16(r.data)}, {54, "ll one  two\0g a b\0 ll\0ll x\0"}, "the lines typed")
+call(c, 0x3000019, packed("4 1", 2, 1), utf16("cmd.exe"), 0, INPUT)
+r = call(c, 0x300001B, packed("4 1", 0, 1), utf16("cmd.exe"), 500, INPUT)
+expect_eq from16(r.data), " ll\0ll x\0", "no more than so many"
+call(c, 0x3000018, packed("1", 1), utf16("cmd.exe"), 0, INPUT)
+expect_eq call(c, 0x300001B, packed("4 1", 0, 1), utf16("cmd.exe"), 500, INPUT).data.size, 0, "forgotten"
+
+# F1 and F6, and a line feed that is not Enter.
+c = new_console
+ask(c)
+type(c, "abcdef\r")
+ask(c)
+press(c, 0x70)
+press(c, 0x70)
+expect_eq type(c, "X"), "", "typing goes on"
+press(c, 0x70)
+press(c, 0x75)
+expect_eq type(c, "\n\r"), "1:0:abXd\u{1a}\r\n;", "F1 copies a character, F6 is Ctrl+Z"
 
 # ---- Anything a program may send ----
 

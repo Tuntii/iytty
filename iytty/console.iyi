@@ -8,10 +8,12 @@ module iytty/console
 import std/math::{Math}
 import std/slice::{Slice, Bytes}
 import iytty/cell::*
-import iytty/codepage::{first_page, page?, units, bytes, utf8, push, UTF8}
+import iytty/codepage::{first_page, page?, lead?, units, bytes, utf8, push, UTF8}
 import iytty/input::*
 import iytty/keys::{key_record}
-import iytty/line::{Line}
+import iytty/line::{Line, HISTORY}
+import iytty/macros::{Macros}
+import iytty/palette::{COLOURS}
 import iytty/screen::{Screen}
 import iytty/term::{Term}
 import iytty/width::{width}
@@ -22,8 +24,10 @@ FAILED      = -1073741823
 UNSUPPORTED = -1073741822
 BAD_HANDLE  = -1073741816
 BAD_ARGUMENT = -1073741811
+NO_ROOM     = -1073741789
 
 # An output's mode.
+PROCESSED_OUTPUT = 0x1_u32
 WRAP        = 0x2_u32
 VT_OUTPUT   = 0x4_u32
 NO_RETURN   = 0x8_u32
@@ -32,13 +36,20 @@ OUTPUT_MODES = 0x1F_u32
 # The input's handle; the screens' are above it.
 pub INPUT = 1_u64
 
+# In a record's first word: its character is one byte of several already.
+BYTE = 0x10000_u32
+
 # Events for programs, as Windows numbers them.
 pub CTRL_C     = 0
 pub CTRL_BREAK = 1
 
-# The 16 colours programs are told of, as 0xBBGGRR; what is drawn is iytty's palette.
-COLOURS = [0x0C0C0C, 0xDA3700, 0x0EA113, 0xDD963A, 0x1F0FC5, 0x981788, 0x009CC1, 0xCCCCCC,
-           0x767676, 0xFF783B, 0x0CC616, 0xD6D661, 0x5648E7, 0x9E00B4, 0xA5F1F9, 0xF2F2F2]
+# The sixteen of the first PCs. Which of them a colour is most like is what Windows tells
+# programs, whatever it draws them in.
+FIRST_COLOURS = [0x000000, 0x000080, 0x008000, 0x008080, 0x800000, 0x800080, 0x808000, 0xC0C0C0,
+                 0x808080, 0x0000FF, 0x00FF00, 0x00FFFF, 0xFF0000, 0xFF00FF, 0xFFFF00, 0xFFFFFF]
+
+# What the code page of the first PCs shows for the characters below the blank.
+PICTURES = " ☺☻♥♦♣♠•◘○◙♂♀♪♫☼►◄↕‼¶§▬↨↑↓→←∟↔▲▼".chars.map { |c| c.ord.to_u32 }
 
 # What goes back: a status, how many bytes were read or written, and what to put into the
 # program's buffer after the call itself.
@@ -61,6 +72,8 @@ pub class Buffer
   property cursor_size : UInt32 = 25_u32
   # The first half of a character whose second half is in the next write.
   property high : UInt16 = 0_u16
+  # The same on a code page of two-byte characters.
+  property lead : UInt8 = 0_u8
 
   def initialize(@id : UInt64, @term : Term)
   end
@@ -119,6 +132,8 @@ pub class Console
     @events = [] of Tuple(Int32, UInt32)
     @waiting = [] of Waiting
     @histories = {} of String => Array(String)
+    @most = {} of String => Int32
+    @macros = Macros.new
     @input_page = @output_page = first_page
     @scratch = Slice(UInt8).new(1024, 0_u8)
   end
@@ -245,19 +260,51 @@ pub class Console
       n = data.size // 2
       @scratch = Slice(UInt8).new(n * 3 + 3, 0_u8) if @scratch.size < n * 3 + 3
       n, b.high = utf8(wide(data), @scratch, b.high)
-      t.feed(@scratch[0, n])
-    elsif @output_page == UTF8 || data.all? { |c| c < 0x80 }
-      t.feed(data)
-    else
-      # shortcut: a two-byte character split over two writes is lost; keep its first byte
-      # when a program that does so on such a code page is met.
-      u = units(data, @output_page)
+      data = @scratch[0, n]
+    elsif @output_page != UTF8 && (b.lead != 0 || data.any? { |c| c >= 0x80 })
+      u = units(whole(b, data), @output_page)
       into = Slice(UInt8).new(u.size * 3 + 3, 0_u8)
       n, _ = utf8(u, into, 0_u16)
-      t.feed(into[0, n])
+      data = into[0, n]
     end
+    t.feed(b.mode & (PROCESSED_OUTPUT | VT_OUTPUT) == PROCESSED_OUTPUT | VT_OUTPUT ? data : pictured(data, b.mode & PROCESSED_OUTPUT == 0))
     @input.write(t.take_reply)
     true
+  end
+
+  # The bytes with the one left over from the last write, and without a half character at
+  # their own end, which is left over for the next.
+  def whole(b : Buffer, data : Bytes) : Bytes
+    if b.lead != 0
+      all = Slice(UInt8).new(data.size + 1, b.lead)
+      all[1, data.size].copy_from(data)
+      data = all
+      b.lead = 0_u8
+    end
+    i = 0
+    while i < data.size
+      i += lead?(data[i], @output_page) ? 2 : 1
+    end
+    return data if i == data.size
+    b.lead = data[data.size - 1]
+    data[0, data.size - 1]
+  end
+
+  # Control characters as pictures: all of them, or those a program that did not ask for
+  # sequences does not mean as such. Escape is none of these: sequences work in every mode.
+  def pictured(data : Bytes, raw : Bool) : Bytes
+    return data unless data.any? { |c| picture?(c, raw) }
+    list = [] of UInt8
+    data.each { |c| picture?(c, raw) ? picture(c.to_u32).chr.to_s.each_byte { |x| list << x } : list << c }
+    Slice(UInt8).new(list.size) { |i| list[i] }
+  end
+
+  def picture?(c : UInt8, raw : Bool) : Bool
+    c < 0x20 ? raw || !(c == 0x1B || (c >= 7 && c <= 13 && c != 11 && c != 12)) : c == 0x7F
+  end
+
+  def picture(c : UInt32) : UInt32
+    c < 0x20 ? PICTURES[c.to_i] : c == 0x7F ? 0x2302_u32 : c
   end
 
   # ---- Calls ----
@@ -270,7 +317,7 @@ pub class Console
     case number >> 24
     when 1 then first(id, process, handle, n, body, data, room)
     when 2 then second(process, handle, n, body, data, room)
-    when 3 then third(n, body, room)
+    when 3 then third(n, body, data, room)
     else        Reply.new(UNSUPPORTED)
     end
   end
@@ -280,7 +327,7 @@ pub class Console
     sizes = case number >> 24
             when 1 then [8, 4, 4, 4, 8, 20, 8, 0, 2]
             when 2 then [16, 8, 0, 0, 8, 8, 8, 92, 92, 4, 4, 4, 26, 2, 10, 12, 8, 10, 12, 10, 8, 1]
-            when 3 then [0, 4, 0, 8, 84, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 16, 4, 12]
+            when 3 then [0, 4, 0, 8, 84, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 7, 7, 5, 5, 8, 5, 1, 5, 5, 5, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 16, 4, 12]
             else        [] of Int32
             end
     sizes[(number & 0xFFFFFF).to_i]? || 0
@@ -300,7 +347,7 @@ pub class Console
       set32(m, 0, (m[4] != 0 ? @output_page : @input_page).to_u32)
     when 1
       return Reply.new(BAD_HANDLE) unless b || handle == INPUT
-      set32(m, 0, b ? (b.mode & ~WRAP) | (b.term.autowrap ? WRAP : 0_u32) : @input.mode)
+      set32(m, 0, b ? (b.mode & ~WRAP) | (b.term.autowrap ? WRAP : 0_u32) : @input.told)
     when 2
       return set_mode(b, get32(m, 0)) if b
       return Reply.new(BAD_HANDLE) unless handle == INPUT
@@ -369,7 +416,11 @@ pub class Console
       m.fill(0_u8)
       # The buffer is as large as the window; the scrollback is iytty's own.
       {t.cols, t.rows, s.x, s.y, 0, 0, word(t.pen).to_i, t.cols, t.rows, t.cols, t.rows, 0xF5}.each_with_index { |v, i| set16(m, i * 2, v) }
-      16.times { |i| set32(m, 28 + i * 4, COLOURS[i].to_u32) }
+      # As 0xBBGGRR, and in Windows' order.
+      (0_u32...16_u32).each do |i|
+        c = COLOURS[turn(i).to_i]
+        set32(m, 28 + i.to_i * 4, (c & 0xFF) << 16 | (c & 0xFF00) | c >> 16)
+      end
     when 8
       t.pen = look(get16(m, 12))
     when 9
@@ -395,7 +446,7 @@ pub class Console
     when 18 then write_string(t, m, data)
     when 19 then return read_cells(t, m, room)
     when 20
-      title = m[4] != 0 ? wire(@active.term.title) : bytes(wide(wire(@active.term.title)), @input_page)
+      title = coded(@active.term.title, m[4] != 0)
       unit = m[4] != 0 ? 2 : 1
       set32(m, 0, (title.size // unit).to_u32)
       # With a zero at its end; what does not fit is cut.
@@ -404,16 +455,16 @@ pub class Console
       into[0, size].copy_from(title[0, size]) if size > 0
       return Reply.new(OK, into.size.to_u64, into)
     when 21
-      @main.term.title = m[0] != 0 ? text(data) : text(wire(units(data, @input_page)))
+      @main.term.title = plain(data, m[0] != 0)
     else
       return Reply.new(UNSUPPORTED)
     end
     Reply.new(OK)
   end
 
-  # shortcut: no doskey macros, no lists of what was typed (doskey /history), no fonts
-  # but one. Programs are told so; add them when somebody misses them.
-  def third(n : UInt32, m : Bytes, room : Int32) : Reply
+  # shortcut: there is no font but one, and programs are told so; add others when somebody
+  # misses them.
+  def third(n : UInt32, m : Bytes, data : Bytes, room : Int32) : Reply
     case n
     when 1 then set32(m, 0, 3_u32)
     when 3, 4
@@ -430,6 +481,20 @@ pub class Console
         m[20, name.size].copy_from(name)
       end
     when 17 then set32(m, 0, 0_u32)
+    when 18, 19 then return macro_call(n, m, data, room)
+    when 20 then set32(m, 0, coded(@macros.list(app(data, m[4] != 0)), m[4] != 0).size.to_u32)
+    when 21 then set32(m, 0, coded(@macros.apps, m[4] != 0).size.to_u32)
+    when 22 then return listed(m, 4, coded(@macros.list(app(data, m[0] != 0)), m[0] != 0), room)
+    when 23 then return listed(m, 0, coded(@macros.apps, m[4] != 0), room)
+    when 24
+      typed = @histories[app(data, m[0] != 0)]?
+      typed.clear if typed
+    when 25
+      typed = @histories[app(data, m[4] != 0)]?
+      @most[app(data, m[4] != 0)] = most = Math.min(get32(m, 0), 999_u32).to_i
+      typed[0, Math.max(typed.size - most, 0)] = [] of String if typed
+    when 26 then set32(m, 0, typed_lines(m, data).size.to_u32)
+    when 27 then return listed(m, 0, typed_lines(m, data), room)
     when 31
       set32(m, 0, (@window & 0xFFFFFFFF_u64).to_u32)
       set32(m, 4, (@window >> 32).to_u32)
@@ -445,24 +510,80 @@ pub class Console
       set32(m, 4, 4_u32)
       set32(m, 8, 0_u32)
       # The font, the history's size and the icon stay iytty's.
-    when 5, 6, 24, 25, 28, 43, 44
+    when 5, 6, 28, 43, 44
     else
       return Reply.new(UNSUPPORTED)
     end
     Reply.new(OK)
   end
 
+  # A macro set, or asked for: the program it is for comes first, then its name and text.
+  def macro_call(n : UInt32, m : Bytes, data : Bytes, room : Int32) : Reply
+    name = get16(m, 0).to_i
+    does = n == 18 ? get16(m, 2).to_i : 0
+    first = get16(m, 4).to_i
+    return Reply.new(BAD_ARGUMENT) if first + name + does > data.size
+    own = app(data[0, first], m[6] != 0)
+    called = plain(data[first, name], m[6] != 0)
+    if n == 18
+      @macros.set(own, called, plain(data[first + name, does], m[6] != 0)) unless called.empty?
+      return Reply.new(OK)
+    end
+    set16(m, 2, 0)
+    found = @macros[own, called]
+    return Reply.new(FAILED) unless found
+    into = coded(found + "\0", m[6] != 0)
+    return Reply.new(NO_ROOM) if into.size > Math.min(room, 0xFFFF)
+    set16(m, 2, into.size)
+    Reply.new(OK, into.size.to_u64, into)
+  end
+
+  # A list of texts for the program, all of it or nothing, and its size in the call.
+  def listed(m : Bytes, at : Int32, list : Bytes, room : Int32) : Reply
+    set32(m, at, 0_u32)
+    return Reply.new(NO_ROOM) if list.size > room
+    set32(m, at, list.size.to_u32)
+    Reply.new(OK, list.size.to_u64, list)
+  end
+
+  # The lines typed to a program, each with a zero after it.
+  def typed_lines(m : Bytes, data : Bytes) : Bytes
+    lines = @histories[app(data, m[4] != 0)]? || [] of String
+    coded(lines.map { |l| "#{l}\0" }.join, m[4] != 0)
+  end
+
+  def app(data : Bytes, unicode : Bool) : String
+    plain(data, unicode).downcase
+  end
+
   # ---- Cells ----
 
-  # A cell's look as Windows' 16 colours: blue 1, green 2, red 4, bright 8.
-  # shortcut: other colours are told as the default ones; find the nearest when a program
-  # that reads them back is met.
+  # A cell's look as Windows' 16 colours: blue 1, green 2, red 4, bright 8. Bold is bright.
   def word(c : Cell) : UInt16
-    (colour(c.fg, 7_u32) | colour(c.bg, 0_u32) << 4 | (c.attr & INVERSE != 0 ? 0x4000 : 0) | (c.attr & UNDERLINE != 0 ? 0x8000 : 0)).to_u16
+    fg = colour(c.fg, 7_u32)
+    fg |= 8 if c.attr & BOLD != 0 && c.fg & RGB == 0 && c.fg & 0xFF < 16
+    (fg | colour(c.bg, 0_u32) << 4 | (c.attr & INVERSE != 0 ? 0x4000 : 0) | (c.attr & UNDERLINE != 0 ? 0x8000 : 0)).to_u16
   end
 
   def colour(c : UInt32, usual : UInt32) : UInt32
-    c & PALETTE != 0 && c & 0xFF < 16 ? turn(c & 0xF) : usual
+    return usual if c == 0
+    c & PALETTE != 0 && c & 0xFF < 16 ? turn(c & 0xF) : nearest(c & RGB != 0 ? c : COLOURS[(c & 0xFF).to_i])
+  end
+
+  def nearest(rgb : UInt32) : UInt32
+    best = 0
+    least = 2_147_483_647
+    FIRST_COLOURS.each_with_index do |o, i|
+      d = 0
+      {16, 8, 0}.each do |k|
+        by = (rgb >> k & 0xFF).to_i - (o >> k & 0xFF).to_i
+        d += by * by
+      end
+      next if d >= least
+      least = d
+      best = i
+    end
+    best.to_u32
   end
 
   # Between red 1, blue 4 and red 4, blue 1.
@@ -478,7 +599,7 @@ pub class Console
   end
 
   def put(s : Screen, x : Int32, y : Int32, cp : UInt32, l : Cell) : Int32
-    cp = 32_u32 if cp < 32
+    cp = picture(cp)
     w = width(cp.to_i) == 2 && x + 1 < s.cols ? 2 : 1
     back = s.y
     s.y = y
@@ -514,11 +635,15 @@ pub class Console
       t.wipe
       return Reply.new(OK)
     end
-    l = kind == 3 ? look(what) : t.pen
-    stop = at + n
-    while at < stop
-      kind == 3 ? paint(s, at % s.cols, at // s.cols, l) : put_char(s, at, what)
-      at += 1
+    # As many characters as asked for, each in the cells it takes.
+    while n > 0 && at < all
+      n -= 1
+      if kind == 3
+        paint(s, at % s.cols, at // s.cols, look(what))
+        at += 1
+      else
+        at += put_char(s, at, what.to_u32)
+      end
     end
     Reply.new(OK)
   end
@@ -529,10 +654,15 @@ pub class Console
   end
 
   # A character without changing the cell's look.
-  def put_char(s : Screen, at : Int32, u : UInt16) : Int32
+  def put_char(s : Screen, at : Int32, cp : UInt32) : Int32
     x = at % s.cols
     y = at // s.cols
-    put(s, x, y, u.to_u32, s.row(y)[x])
+    put(s, x, y, cp, s.row(y)[x])
+  end
+
+  # Two units that are one character.
+  def pair(a : UInt16, b : UInt16) : UInt32?
+    a & 0xFC00 == 0xD800 && b & 0xFC00 == 0xDC00 ? 0x10000_u32 + ((a.to_u32 & 0x3FF) << 10) + (b & 0x3FF) : nil
   end
 
   # Text or looks, one after another from a place on, over the ends of rows.
@@ -552,7 +682,9 @@ pub class Console
         paint(s, at % s.cols, at // s.cols, look(list[i]))
         at += 1
       else
-        at += put_char(s, at, list[i])
+        both = i + 1 < list.size ? pair(list[i], list[i + 1]) : nil
+        i += 1 if both
+        at += put_char(s, at, both || list[i].to_u32)
       end
       i += 1
     end
@@ -571,8 +703,8 @@ pub class Console
     all = Math.min(s.cols * s.rows, at + (kind == 1 ? room : room // 2))
     list = [] of UInt16
     while at < all
-      c = s.row(at // s.cols)[at % s.cols]
-      list << (kind == 3 ? word(c) : unit(t, c)) if kind == 3 || c.attr & TAIL == 0
+      u, l = told(t, s.row(at // s.cols), at % s.cols)
+      list << (kind == 3 ? l : u) if kind == 3 || l & 0x200 == 0
       at += 1
     end
     got = Slice(UInt16).new(list.size) { |i| list[i] }
@@ -582,10 +714,18 @@ pub class Console
     Reply.new(OK, into.size.to_u64, into)
   end
 
-  # A program gets one unit a cell, so a letter comes without its marks.
-  def unit(t : Term, c : Cell) : UInt16
+  # A cell as programs get it, a unit and a look. A letter comes without its marks. Both
+  # halves of a two-cell character hold it and are marked, 0x100 and 0x200, unless it is two
+  # units: then each holds one.
+  def told(t : Term, line : Slice(Cell), x : Int32) : Tuple(UInt16, UInt16)
+    tail = line[x].attr & TAIL != 0 && x > 0
+    c = tail ? line[x - 1] : line[x]
     cp = t.clusters.letter(c.cp)
-    cp < 32 ? 32_u16 : cp > 0xFFFF ? 0xFFFD_u16 : cp.to_u16
+    if cp > 0xFFFF
+      cp = c.attr & WIDE == 0 ? 0xFFFD_u32 : tail ? 0xDC00_u32 + (cp & 0x3FF) : 0xD800_u32 + ((cp - 0x10000) >> 10)
+      return {cp.to_u16, word(c)}
+    end
+    {cp < 32 ? 32_u16 : cp.to_u16, word(c) | (tail ? 0x200_u16 : c.attr & WIDE != 0 ? 0x100_u16 : 0_u16)}
   end
 
   # The part of a rectangle that is on the screen: left, top, right and bottom.
@@ -614,8 +754,9 @@ pub class Console
         end
         u = get16(data, at)
         u = units(data[at, 1], @output_page)[0]? || 32_u16 if m[8] == 0
-        put(s, x, y, u.to_u32, l)
-        x += 1
+        both = m[8] != 0 && x < x1 ? pair(u, get16(data, at + 4)) : nil
+        put(s, x, y, both || u.to_u32, l)
+        x += both ? 2 : 1
       end
     end
     answer(m, x0, y0, x1, y1)
@@ -644,16 +785,15 @@ pub class Console
       line = s.row(y)
       (x0..x1).each do |x|
         at = ((y - top) * across + x - left) * 4
-        # Both halves of a two-cell character hold it.
-        tail = line[x].attr & TAIL != 0 && x > 0
-        c = tail ? line[x - 1] : line[x]
-        u = unit(t, c)
+        u, l = told(t, line, x)
         if m[8] == 0
+          # A byte a cell: one of two for each half.
           a = bytes(Slice(UInt16).new(1, u), @output_page)
-          u = a.size == 1 ? a[0].to_u16 : 0x3F_u16
+          half = l & 0x200 != 0 ? 1 : 0
+          u = a.size > 2 ? 0x3F_u16 : (a[a.size == 2 ? half : 0]).to_u16
         end
         set16(into, at, u.to_i)
-        set16(into, at + 2, (word(c) | (tail ? 0x200 : c.attr & WIDE != 0 ? 0x100 : 0)).to_i)
+        set16(into, at + 2, l.to_i)
       end
     end
     answer(m, x0, y0, x1, y1)
@@ -760,11 +900,27 @@ pub class Console
 
   def records(w : Waiting) : Reply?
     flags = get16(w.body, 4)
-    n = Math.min(@input.records.size, w.room // 20)
-    return nil if n == 0 && w.room >= 20 && flags & 2 == 0
-    into = Slice(UInt8).new(n * 20, 0_u8)
-    n.times { |i| to_wire(into[i * 20, 20], flags & 1 != 0 ? @input.records[i] : @input.records.shift, w.body[6] != 0) }
-    set32(w.body, 0, n.to_u32)
+    all = @input.records
+    room = w.room // 20
+    return nil if all.empty? && room > 0 && flags & 2 == 0
+    peek = flags & 1 != 0
+    list = [] of Record
+    i = 0
+    while list.size < room && i < all.size
+      parts = w.body[6] != 0 ? [all[i]] : in_bytes(all[i])
+      n = Math.min(parts.size, room - list.size)
+      n.times { |k| list << parts[k] }
+      if peek
+        i += 1
+      else
+        # Bytes there is no room for wait for the next read.
+        all.shift
+        (parts.size - n).times { |k| all.unshift(parts[parts.size - 1 - k]) }
+      end
+    end
+    into = Slice(UInt8).new(list.size * 20, 0_u8)
+    list.each_with_index { |r, k| {r.kind, r.b, r.c, r.d, r.e}.each_with_index { |v, j| set32(into, k * 20 + j * 4, v) } }
+    set32(w.body, 0, list.size.to_u32)
     Reply.new(OK, into.size.to_u64, into)
   end
 
@@ -776,7 +932,7 @@ pub class Console
         history = [] of String
         @histories[w.app] = history
       end
-      line = Line.new(term, @input.on?(ECHO), history, w.initial)
+      line = Line.new(term, @input.on?(ECHO), history, @most[w.app]? || HISTORY, w.initial)
       @line = line
       @reading = w.id
     end
@@ -810,9 +966,9 @@ pub class Console
     @reading = 0_u64
     @input.skip_release = true
     list = [] of UInt16
-    line.text.each { |c| push(list, c.ord) }
-    last.each_char { |c| push(list, c.ord) }
-    give(w, list)
+    lines = last == "\r\n" ? @macros.expand(w.app, line.text.join) : nil
+    (lines || line.text.join + last).each_char { |c| push(list, c.ord) }
+    give(w, list, !lines.nil?)
   end
 
   def drop(w : Waiting?) : Nil
@@ -821,7 +977,8 @@ pub class Console
     @reading = 0_u64
   end
 
-  def give(w : Waiting, list : Array(UInt16)) : Reply
+  def give(w : Waiting, list : Array(UInt16), lines : Bool = false) : Reply
+    @rest_lines = lines
     u = Slice(UInt16).new(list.size) { |i| list[i] }
     @rest_unicode = w.body[0] != 0
     @rest = @rest_unicode ? wire(u) : bytes(u, @input_page)
@@ -837,6 +994,9 @@ pub class Console
       @rest_unicode = unicode
     end
     n = Math.min(@rest.size, unicode ? w.room & ~1 : w.room)
+    # A macro's lines come one a read.
+    ends = @rest_lines ? @rest.index(0x0A_u8) : nil
+    n = Math.min(n, ends + (unicode ? 2 : 1)) if ends
     into = Slice(UInt8).new(n) { |i| @rest[i] }
     @rest = @rest[n, @rest.size - n]
     # Ctrl+Z at the beginning is a file's end.
@@ -872,15 +1032,11 @@ pub class Console
     4.times { |i| m[at + i] = (v >> i * 8 & 0xFF).to_u8 }
   end
 
-  def to_wire(into : Bytes, r : Record, unicode : Bool) : Nil
-    d = r.d
-    if !unicode && r.key? && r.unit >= 0x80
-      # shortcut: a character of several bytes is told as ?; split it into as many
-      # records when a program that reads so is met.
-      a = bytes(Slice(UInt16).new(1, r.unit), @input_page)
-      d = (d & 0xFFFF) | (a.size == 1 ? a[0].to_u32 : 0x3F_u32) << 16
-    end
-    {r.a, r.b, r.c, d, r.e}.each_with_index { |v, i| set32(into, i * 4, v) }
+  # A key's record as those a program that reads bytes gets, one for each of its character's.
+  def in_bytes(r : Record) : Array(Record)
+    return [r] if !r.key? || r.unit < 0x80 || r.a & BYTE != 0
+    a = bytes(Slice(UInt16).new(1, r.unit), @input_page)
+    Array(Record).new(a.size) { |i| Record.new(r.a | BYTE, r.b, r.c, (r.d & 0xFFFF) | a[i].to_u32 << 16, r.e) }
   end
 
   def from_wire(m : Bytes, unicode : Bool) : Record
@@ -890,6 +1046,15 @@ pub class Console
       d = (d & 0xFFFF) | (u.size > 0 ? u[0].to_u32 : 0x3F_u32) << 16
     end
     Record.new(get32(m, 0), get32(m, 4), get32(m, 8), d, get32(m, 16))
+  end
+
+  # Text from a program and for one, in UTF-16 or its input's code page.
+  def plain(data : Bytes, unicode : Bool) : String
+    text(unicode ? data : wire(units(data, @input_page)))
+  end
+
+  def coded(s : String, unicode : Bool) : Bytes
+    unicode ? wire(s) : bytes(wide(wire(s)), @input_page)
   end
 
   # UTF-16 as it lies in memory.
@@ -925,10 +1090,15 @@ pub class Console
   @interrupted : Array(UInt64) = [] of UInt64
   # Lines typed, by program.
   @histories : Hash(String, Array(String))
+  # How many of them are kept, where a program said.
+  @most : Hash(String, Int32)
+  @macros : Macros
   @high : UInt16 = 0_u16
   # Input a program had no room for, and whose it is.
   @rest : Bytes = Slice(UInt8).new(0, 0_u8)
   @rest_unicode : Bool = false
+  # It is lines of a macro.
+  @rest_lines : Bool = false
   @rest_owner : UInt64 = 0_u64
   @input_page : Int32
   @output_page : Int32

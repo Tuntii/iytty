@@ -1,0 +1,67 @@
+# doskey's macros: a line that begins with the name of one is another by the time the
+# program reads it. Every program has its own.
+
+module iytty/macros
+
+pub class Macros
+  def initialize
+    @all = {} of String => Hash(String, Tuple(String, String))
+  end
+
+  # Without text the macro is taken away.
+  pub def set(app : String, name : String, does : String) : Nil
+    own = @all[app]? || {} of String => Tuple(String, String)
+    does.empty? ? own.delete(name.downcase) : (own[name.downcase] = {name, does})
+    own.empty? ? @all.delete(app) : (@all[app] = own)
+  end
+
+  pub def [](app : String, name : String) : String?
+    m = (@all[app]? || return nil)[name.downcase]?
+    m ? m[1] : nil
+  end
+
+  # name=text, each with a zero after it.
+  pub def list(app : String) : String
+    own = @all[app]?
+    own ? own.values.map { |m| "#{m[0]}=#{m[1]}\0" }.join : ""
+  end
+
+  pub def apps : String
+    @all.keys.map { |a| "#{a}\0" }.join
+  end
+
+  # The lines a typed one stands for, each with its end; nil if it is no macro. $1 to $9 are
+  # its words, $* all after the name, $T ends a line, and $L, $G and $B are what cmd would
+  # take for itself in a definition: < > |.
+  pub def expand(app : String, line : String) : String?
+    words = line.split(" ").reject { |w| w.empty? }
+    return nil if words.empty? || line.starts_with?(" ")
+    does = self[app, words[0]]
+    return nil unless does
+    c = does.chars
+    String.build do |io|
+      i = 0
+      while i < c.size
+        if c[i] != '$' || i + 1 == c.size
+          io << c[i]
+          i += 1
+          next
+        end
+        k = c[i + 1]
+        case k
+        when '1'..'9' then io << (words[k.ord - 0x30]? || "")
+        when '*'      then io << line[words[0].size, line.size - words[0].size].lstrip
+        when 'l', 'L' then io << '<'
+        when 'g', 'G' then io << '>'
+        when 'b', 'B' then io << '|'
+        when 't', 'T' then io << "\r\n"
+        else               io << '$' << k
+        end
+        i += 2
+      end
+      io << "\r\n"
+    end
+  end
+
+  @all : Hash(String, Hash(String, Tuple(String, String)))
+end

@@ -16,6 +16,7 @@ lib ::LibCodePage
   fun WideCharToMultiByte(page : Int32, flags : Int32, text : UInt16*, size : Int32, into : UInt8*, room : Int32, other : UInt8*, used : Int32*) : Int32
   fun GetOEMCP : UInt32
   fun IsValidCodePage(page : UInt32) : Int32
+  fun IsDBCSLeadByteEx(page : UInt32, byte : UInt8) : Int32
 end
 {% end %}
 
@@ -33,6 +34,15 @@ pub def page?(page : Int32) : Bool
     page > 0 && LibCodePage.IsValidCodePage(page.to_u32) != 0
   {% else %}
     page == UTF8
+  {% end %}
+end
+
+# The first byte of a two-byte character.
+pub def lead?(byte : UInt8, page : Int32) : Bool
+  {% if flag?(:win32) %}
+    LibCodePage.IsDBCSLeadByteEx(page.to_u32, byte) != 0
+  {% else %}
+    false
   {% end %}
 end
 

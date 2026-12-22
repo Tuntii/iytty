@@ -8,15 +8,16 @@ import std/slice::{Slice, Bytes}
 import iytty/term::{Term}
 import iytty/width::{width}
 
-HISTORY = 50
+# Lines kept for a program that did not say how many.
+pub HISTORY = 50
 
 pub class Line
   getter text : Array(Char)
   getter at : Int32
 
   # `initial`: what the program has already written there, for the user to go on with.
-  # history: the lines read before, the oldest first.
-  def initialize(@term : Term, @echo : Bool, @history : Array(String), initial : String)
+  # history: the lines read before, the oldest first, and at most so many.
+  def initialize(@term : Term, @echo : Bool, @history : Array(String), @most : Int32, initial : String)
     @text = initial.chars
     @at = @text.size
     @old = @history.size
@@ -42,21 +43,27 @@ pub class Line
     elsif c == '\r'
       finish
       return true
+    elsif c == '\n'
+      # Ctrl+Enter: nothing, as on Windows.
     elsif c == '\b'
       remove(@at - 1, @at)
     elsif c.ord == 0x7F
       remove(word(-1), @at)
     else
-      if @replace && @at < @text.size
-        @text[@at] = c
-      else
-        @text[@at, 0] = [c]
-      end
-      @at += 1
-      draw(@at - 1)
+      insert(c)
     end
     show_cursor if @at != was
     false
+  end
+
+  def insert(c : Char) : Nil
+    if @replace && @at < @text.size
+      @text[@at] = c
+    else
+      @text[@at, 0] = [c]
+    end
+    @at += 1
+    draw(@at - 1)
   end
 
   def edit(vk : Int32, ctrl : Bool) : Nil
@@ -67,7 +74,15 @@ pub class Line
     when 0x23
       ctrl ? remove(@at, @text.size) : (@at = @text.size)
     when 0x25 then @at = ctrl ? word(-1) : Math.max(@at - 1, 0)
-    when 0x27 then @at = ctrl ? word(1) : Math.min(@at + 1, @text.size)
+    when 0x27, 0x70
+      # At the end, and F1 too, the next character of the last line.
+      last = @history.last? || ""
+      if @at < @text.size
+        @at = ctrl ? word(1) : @at + 1
+      elsif last.size > @at
+        insert(last[@at])
+      end
+    when 0x75 then insert('\u{1a}')
     when 0x2D then @replace = !@replace
     when 0x2E then remove(@at, Math.min(@at + 1, @text.size))
     when 0x26, 0x74 then recall(@old - 1)
@@ -148,7 +163,7 @@ pub class Line
     line = @text.join
     return if line.empty? || @history.last? == line
     @history << line
-    @history.shift if @history.size > HISTORY
+    @history.shift if @history.size > @most
   end
 
   # ---- Drawing ----

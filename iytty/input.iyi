@@ -15,6 +15,7 @@ pub ECHO       = 0x004_u32
 pub WINDOW     = 0x008_u32
 pub MOUSE      = 0x010_u32
 pub QUICK_EDIT = 0x040_u32
+pub EXTENDED   = 0x080_u32
 pub VT_INPUT   = 0x200_u32
 # What a console starts with; the four from 0x20 on are kept when a mode has none of them.
 FIRST_MODE = 0x1F7_u32
@@ -117,7 +118,13 @@ pub class Input
   end
 
   pub def mode=(m : UInt32) : UInt32
-    @mode = m & OWN_MODES == 0 ? m | (@mode & OWN_MODES) : m
+    @own = m & OWN_MODES != 0
+    @mode = @own ? m : m | (@mode & OWN_MODES)
+  end
+
+  # As programs are told it: with those four only if the last mode set had one.
+  pub def told : UInt32
+    @own ? @mode | EXTENDED : @mode & ~OWN_MODES
   end
 
   pub def on?(flag : UInt32) : Bool
@@ -217,4 +224,6 @@ pub class Input
   pub def zero?(r : Record) : Bool
     r.unit == 0 && (r.vk == 0x32 || r.vk == 0x20) && r.ctrl? && !r.alt?
   end
+
+  @own : Bool = true
 end

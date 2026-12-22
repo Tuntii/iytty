@@ -170,6 +170,24 @@ module test/host_test
     close(h, "cmd")
   end
 
+  if "files and doskey".includes?(only)
+    h = start("cmd.exe /k prompt $g$s")
+    see(h, ">", "cmd's prompt")
+    type(h, "findstr /n a\r")
+    quiet(h)
+    # findstr waits for the line before it is typed.
+    type(h, "xay\r")
+    quiet(h)
+    type(h, "\u{1a}\r")
+    see(h, "|1:xay|", "a program that reads the console as a file")
+    quiet(h)
+    type(h, "doskey ll=echo makro $*\r")
+    quiet(h)
+    type(h, "ll bir iki\r")
+    see(h, "|makro bir iki|", "a macro")
+    close(h, "cmd")
+  end
+
   # PowerShell 7 has a newer line editor than Windows' own.
   {"powershell", "pwsh"}.each do |shell|
     next unless "#{shell} resize".includes?(only)
