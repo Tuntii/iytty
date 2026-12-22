@@ -1,0 +1,924 @@
+# The Windows console: what programs' console calls do and answer. The driver brings the
+# calls (iytty/win/host); nothing here knows how, so the tests run anywhere. Numbers and
+# layouts are those of Microsoft's own console host (dep/Console in microsoft/terminal).
+
+@[Unsafe("reads UTF-16 where it lies in a call's bytes; both ends are little-endian")]
+module iytty/console
+
+import std/math::{Math}
+import std/slice::{Slice, Bytes}
+import iytty/cell::*
+import iytty/codepage::{first_page, page?, units, bytes, utf8, push, UTF8}
+import iytty/input::*
+import iytty/line::{Line}
+import iytty/screen::{Screen}
+import iytty/term::{Term}
+import iytty/width::{width}
+
+OK          = 0
+ALERTED     = 0x101
+FAILED      = -1073741823
+UNSUPPORTED = -1073741822
+BAD_HANDLE  = -1073741816
+BAD_ARGUMENT = -1073741811
+
+# An output's mode.
+WRAP        = 0x2_u32
+VT_OUTPUT   = 0x4_u32
+NO_RETURN   = 0x8_u32
+OUTPUT_MODES = 0x1F_u32
+
+# The input's handle; the screens' are above it.
+pub INPUT = 1_u64
+
+# Events for programs, as Windows numbers them.
+pub CTRL_C     = 0
+pub CTRL_BREAK = 1
+
+# The 16 colours programs are told of, as 0xBBGGRR; what is drawn is iytty's palette.
+COLOURS = [0x0C0C0C, 0xDA3700, 0x0EA113, 0xDD963A, 0x1F0FC5, 0x981788, 0x009CC1, 0xCCCCCC,
+           0x767676, 0xFF783B, 0x0CC616, 0xD6D661, 0x5648E7, 0x9E00B4, 0xA5F1F9, 0xF2F2F2]
+
+# What goes back: a status, how many bytes were read or written, and what to put into the
+# program's buffer after the call itself.
+pub struct Reply
+  getter status : Int32
+  getter count : UInt64
+  getter data : Bytes
+
+  def initialize(@status : Int32, @count : UInt64 = 0_u64, @data : Bytes = Slice(UInt8).new(0, 0_u8))
+  end
+end
+
+# A screen buffer: programs may make more than the first and choose which is shown.
+pub class Buffer
+  getter id : UInt64
+  getter term : Term
+  # Wrapping is the terminal's own, which sequences change too.
+  getter mode : UInt32 = 3_u32
+  property handles : Int32 = 0
+  property cursor_size : UInt32 = 25_u32
+  # The first half of a character whose second half is in the next write.
+  property high : UInt16 = 0_u16
+
+  def initialize(@id : UInt64, @term : Term)
+  end
+
+  pub def mode=(m : UInt32) : UInt32
+    @term.autowrap = m & WRAP != 0
+    @mode = m
+  end
+end
+
+pub struct Client
+  getter pid : UInt64
+  # Its process group.
+  getter family : UInt32
+  getter app : String
+  getter screen : UInt64
+
+  def initialize(@pid : UInt64, @family : UInt32, @app : String, @screen : UInt64)
+  end
+end
+
+# A read that waits for input.
+class Waiting
+  getter id : UInt64
+  getter process : UInt64
+  # The call: 4 for records, 5 for text.
+  getter number : UInt32
+  getter body : Bytes
+  getter room : Int32
+  # The program's name and the line so far, for a read of text.
+  getter app : String
+  getter initial : String
+
+  def initialize(@id : UInt64, @process : UInt64, @number : UInt32, @body : Bytes, @room : Int32, @app : String, @initial : String)
+  end
+end
+
+pub class Console
+  getter input : Input
+  # The screen shown.
+  getter active : Buffer
+  # The newest first.
+  getter clients : Array(Client)
+  # Ctrl+C and its like, for the programs of a group (0: all), until somebody takes them.
+  getter events : Array(Tuple(Int32, UInt32))
+  # The handle of iytty's window. Never 0: Cygwin's programs take that for no console.
+  property window : UInt64 = 1_u64
+
+  def initialize(cols : Int32, rows : Int32)
+    @input = Input.new
+    @main = Buffer.new(INPUT + 1, Term.new(cols, rows))
+    @main.handles = 1
+    @active = @main
+    @buffers = [@main]
+    @clients = [] of Client
+    @events = [] of Tuple(Int32, UInt32)
+    @waiting = [] of Waiting
+    @histories = {} of String => Array(String)
+    @input_page = @output_page = first_page
+    @scratch = Slice(UInt8).new(1024, 0_u8)
+  end
+
+  pub def term : Term
+    @active.term
+  end
+
+  # ---- Programs and handles ----
+
+  # A program starts using the console; the output handle it gets. Its input is INPUT.
+  pub def connect(pid : UInt64, family : UInt32, app : String) : UInt64
+    @clients.unshift(Client.new(pid, family, app, @active.id))
+    @active.handles += 1
+    @active.id
+  end
+
+  pub def disconnect(pid : UInt64) : Nil
+    c = @clients.find { |x| x.pid == pid }
+    return unless c
+    @clients = @clients.reject { |x| x.pid == pid }
+    drop(@waiting.find { |w| w.process == pid && w.id == @reading })
+    @waiting = @waiting.reject { |w| w.process == pid }
+    @rest = Slice(UInt8).new(0, 0_u8) if @rest_owner == pid
+    close(c.screen)
+  end
+
+  # kind: 1 the input, 2 the screen shown, 3 a new screen, 4 either, by what it is for.
+  pub def open(kind : UInt32, access : UInt32) : UInt64?
+    case kind
+    when 1 then return INPUT
+    when 3
+      b = Buffer.new(@buffers.max_by { |x| x.id }.id + 1, Term.new(term.cols, term.rows, 0, term.clusters))
+      @buffers << b
+    when 2, 4
+      # GENERIC_READ alone is the input.
+      return INPUT if kind == 4 && access & 0xC0000000_u32 == 0x80000000_u32
+      b = @active
+    else return nil
+    end
+    b.handles += 1
+    b.id
+  end
+
+  pub def close(handle : UInt64) : Nil
+    b = @buffers.find { |x| x.id == handle }
+    return unless b
+    b.handles -= 1
+    return if b.handles > 0 || b.id == @main.id
+    @buffers = @buffers.reject { |x| x.id == b.id }
+    show(@buffers.last) if b.id == @active.id
+  end
+
+  def show(b : Buffer) : Nil
+    @active = b
+    b.term.touch_all
+  end
+
+  # ---- What the user does ----
+
+  # A key went down or up.
+  pub def key(r : Record) : Nil
+    if r.down? && r.ctrl? && !r.alt?
+      return interrupt(CTRL_C) if r.vk == 0x43 && @input.on?(PROCESSED)
+      if r.vk == 0x03
+        @input.records.clear
+        return interrupt(CTRL_BREAK)
+      end
+    end
+    @input.push(r, term.app_cursor)
+  end
+
+  # The reads of text that wait end with nothing, and the programs are to be told.
+  pub def interrupt(event : Int32, family : UInt32 = 0_u32) : Nil
+    @events << {event, family}
+    @interrupted = @waiting.select { |w| w.number == 5 }.map { |w| w.id }
+  end
+
+  pub def paste(text : String) : Nil
+    @input.type(term.paste(text))
+  end
+
+  # Whether a program reads the mouse as records. With quick edit on, it is the user's.
+  pub def mouse? : Bool
+    @input.on?(MOUSE) && !@input.on?(QUICK_EDIT)
+  end
+
+  # Whether a program gets the mouse as sequences.
+  pub def mouse_sequences? : Bool
+    @input.on?(VT_INPUT) && term.mouse?
+  end
+
+  pub def focus(on : Bool) : Nil
+    @input.push(Record.new(16_u32, on ? 1_u32 : 0_u32), false)
+  end
+
+  pub def resize(cols : Int32, rows : Int32) : Nil
+    line = @line
+    line.hide if line
+    @buffers.each { |b| b.term.resize(cols, rows) }
+    line.show if line
+    @input.push(Record.new(4_u32, term.cols.to_u32 | term.rows.to_u32 << 16), false)
+  end
+
+  # ---- Output ----
+
+  pub def write(handle : UInt64, data : Bytes, unicode : Bool) : Bool
+    b = @buffers.find { |x| x.id == handle }
+    return false unless b
+    t = b.term
+    t.newline = b.mode & NO_RETURN == 0
+    t.eager = b.mode & VT_OUTPUT == 0
+    if unicode
+      n = data.size // 2
+      @scratch = Slice(UInt8).new(n * 3 + 3, 0_u8) if @scratch.size < n * 3 + 3
+      n, b.high = utf8(wide(data), @scratch, b.high)
+      t.feed(@scratch[0, n])
+    elsif @output_page == UTF8 || data.all? { |c| c < 0x80 }
+      t.feed(data)
+    else
+      # shortcut: a two-byte character split over two writes is lost; keep its first byte
+      # when a program that does so on such a code page is met.
+      u = units(data, @output_page)
+      into = Slice(UInt8).new(u.size * 3 + 3, 0_u8)
+      n, _ = utf8(u, into, 0_u16)
+      t.feed(into[0, n])
+    end
+    @input.write(t.take_reply)
+    true
+  end
+
+  # ---- Calls ----
+
+  # A program's call: its own bytes, which carry the answer too, what it sent after them
+  # and the room it has for more. Nil if the answer comes later, from `serve`.
+  pub def call(id : UInt64, process : UInt64, handle : UInt64, number : UInt32, body : Bytes, data : Bytes, room : Int32) : Reply?
+    n = number & 0xFFFFFF
+    return Reply.new(UNSUPPORTED) if body.size < size_of(number)
+    case number >> 24
+    when 1 then first(id, process, handle, n, body, data, room)
+    when 2 then second(process, handle, n, body, data, room)
+    when 3 then third(n, body, room)
+    else        Reply.new(UNSUPPORTED)
+    end
+  end
+
+  # The least bytes each call comes with, so that nothing below reads past them.
+  def size_of(number : UInt32) : Int32
+    sizes = case number >> 24
+            when 1 then [8, 4, 4, 4, 8, 20, 8, 0, 2]
+            when 2 then [16, 8, 0, 0, 8, 8, 8, 92, 92, 4, 4, 4, 26, 2, 10, 12, 8, 10, 12, 10, 8, 1]
+            when 3 then [0, 4, 0, 8, 84, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 16, 4, 12]
+            else        [] of Int32
+            end
+    sizes[(number & 0xFFFFFF).to_i]? || 0
+  end
+
+  # A read of a file on the console: bytes, and Ctrl+Z ends it.
+  pub def read_file(id : UInt64, process : UInt64, room : Int32) : Reply?
+    body = Slice(UInt8).new(20, 0_u8)
+    body[1] = 1_u8
+    wait(Waiting.new(id, process, 5_u32, body, room, "", ""))
+  end
+
+  def first(id : UInt64, process : UInt64, handle : UInt64, n : UInt32, m : Bytes, data : Bytes, room : Int32) : Reply?
+    b = @buffers.find { |x| x.id == handle }
+    case n
+    when 0
+      set32(m, 0, (m[4] != 0 ? @output_page : @input_page).to_u32)
+    when 1
+      return Reply.new(BAD_HANDLE) unless b || handle == INPUT
+      set32(m, 0, b ? (b.mode & ~WRAP) | (b.term.autowrap ? WRAP : 0_u32) : @input.mode)
+    when 2
+      return set_mode(b, get32(m, 0)) if b
+      return Reply.new(BAD_HANDLE) unless handle == INPUT
+      @input.mode = get32(m, 0)
+      # Set all the same, as Windows does.
+      return Reply.new(BAD_ARGUMENT) if get32(m, 0) > 0x3FF || (@input.on?(ECHO) && !@input.on?(LINES))
+    when 3
+      # Python tells its input from its output by this failing.
+      return Reply.new(BAD_HANDLE) unless handle == INPUT
+      set32(m, 0, @input.records.size.to_u32)
+    when 4, 5
+      return Reply.new(BAD_HANDLE) unless handle == INPUT
+      app = initial = ""
+      if n == 5
+        name = Math.min(get16(m, 2).to_i * 2, data.size)
+        app = text(data[0, name]).downcase
+        given = get32(m, 4)
+        return Reply.new(BAD_ARGUMENT) if given > (data.size - name).to_u32 || given > room.to_u32
+        initial = text(data[name, given.to_i]) if m[0] != 0
+      end
+      return wait(Waiting.new(id, process, n, Slice(UInt8).new(m.size) { |i| m[i] }, room, app, initial), m)
+    when 7
+    else
+      return Reply.new(UNSUPPORTED)
+    end
+    Reply.new(OK)
+  end
+
+  def set_mode(b : Buffer, mode : UInt32) : Reply
+    return Reply.new(BAD_ARGUMENT) if mode & ~OUTPUT_MODES != 0
+    b.mode = mode
+    Reply.new(OK)
+  end
+
+  def second(process : UInt64, handle : UInt64, n : UInt32, m : Bytes, data : Bytes, room : Int32) : Reply
+    b = @buffers.find { |x| x.id == handle }
+    # Cygwin's programs tell the input from a screen by what fails.
+    case n
+    when 1, 4, 20, 21 then b = @active
+    when 3, 16 then b = handle == INPUT ? @active : nil
+    end
+    return Reply.new(BAD_HANDLE) unless b
+    t = b.term
+    s = t.screen
+    case n
+    when 0
+      return fill(process, b, m)
+    when 1
+      event = get32(m, 0)
+      return Reply.new(BAD_ARGUMENT) if event > 1
+      interrupt(event.to_i, get32(m, 4))
+    when 2 then show(b)
+    when 3 then @input.records.clear
+    when 4
+      page = get32(m, 0)
+      return Reply.new(BAD_ARGUMENT) if page > 65535 || !page?(page.to_i)
+      m[4] != 0 ? (@output_page = page.to_i) : (@input_page = page.to_i)
+    when 5
+      set32(m, 0, b.cursor_size)
+      m[4] = t.cursor_visible ? 1_u8 : 0_u8
+    when 6
+      return Reply.new(BAD_ARGUMENT) if get32(m, 0) == 0 || get32(m, 0) > 100
+      b.cursor_size = get32(m, 0)
+      t.cursor_visible = m[4] != 0
+    when 7
+      m.fill(0_u8)
+      # The buffer is as large as the window; the scrollback is iytty's own.
+      {t.cols, t.rows, s.x, s.y, 0, 0, word(t.pen).to_i, t.cols, t.rows, t.cols, t.rows, 0xF5}.each_with_index { |v, i| set16(m, i * 2, v) }
+      16.times { |i| set32(m, 28 + i * 4, COLOURS[i].to_u32) }
+    when 8
+      t.pen = look(get16(m, 12))
+    when 9
+      return Reply.new(BAD_ARGUMENT) if get16(m, 0) < t.cols || get16(m, 2) < t.rows
+    when 10
+      x = signed(m, 0)
+      y = signed(m, 2)
+      return Reply.new(BAD_ARGUMENT) if x < 0 || y < 0 || x >= t.cols || y >= t.rows
+      t.move(x, y)
+    when 11
+      set16(m, 0, t.cols)
+      set16(m, 2, t.rows)
+    when 12 then scroll(t, m)
+    when 13 then t.pen = look(get16(m, 0))
+      # The window is the user's: a program that moves or sizes it is told it did.
+    when 14
+    when 15 then return read_string(t, m, room)
+    when 16
+      k = data.size // 20
+      k.times { |i| @input.push(from_wire(data[i * 20, 20], m[4] != 0), t.app_cursor) }
+      set32(m, 0, k.to_u32)
+    when 17 then return write_cells(t, m, data)
+    when 18 then write_string(t, m, data)
+    when 19 then return read_cells(t, m, room)
+    when 20
+      title = m[4] != 0 ? wire(@active.term.title) : bytes(wide(wire(@active.term.title)), @input_page)
+      unit = m[4] != 0 ? 2 : 1
+      set32(m, 0, (title.size // unit).to_u32)
+      # With a zero at its end; what does not fit is cut.
+      size = Math.min(title.size, Math.max(room // unit - 1, 0) * unit)
+      into = Slice(UInt8).new(room < unit ? 0 : size + unit, 0_u8)
+      into[0, size].copy_from(title[0, size]) if size > 0
+      return Reply.new(OK, into.size.to_u64, into)
+    when 21
+      @main.term.title = m[0] != 0 ? text(data) : text(wire(units(data, @input_page)))
+    else
+      return Reply.new(UNSUPPORTED)
+    end
+    Reply.new(OK)
+  end
+
+  # shortcut: no doskey macros, no lists of what was typed (doskey /history), no fonts
+  # but one. Programs are told so; add them when somebody misses them.
+  def third(n : UInt32, m : Bytes, room : Int32) : Reply
+    case n
+    when 1 then set32(m, 0, 3_u32)
+    when 3, 4
+      at = n == 3 ? 4 : 8
+      m.fill(0_u8, 12, 72) if n == 4
+      set16(m, at, 8)
+      set16(m, at + 2, 16)
+      if n == 4
+        set32(m, 4, 0_u32)
+        # FF_MODERN | TMPF_VECTOR | TMPF_TRUETYPE
+        set32(m, 12, 0x36_u32)
+        set32(m, 16, 400_u32)
+        name = wire("Consolas")
+        m[20, name.size].copy_from(name)
+      end
+    when 17 then set32(m, 0, 0_u32)
+    when 31
+      set32(m, 0, (@window & 0xFFFFFFFF_u64).to_u32)
+      set32(m, 4, (@window >> 32).to_u32)
+    when 40 then m.fill(0_u8)
+    when 41
+      set32(m, 0, @clients.size.to_u32)
+      return Reply.new(OK) if room < @clients.size * 4
+      into = Slice(UInt8).new(@clients.size * 4, 0_u8)
+      @clients.each_with_index { |c, i| set32(into, i * 4, c.pid.to_u32) }
+      return Reply.new(OK, into.size.to_u64, into)
+    when 42
+      set32(m, 0, 50_u32)
+      set32(m, 4, 4_u32)
+      set32(m, 8, 0_u32)
+      # The font, the history's size and the icon stay iytty's.
+    when 5, 6, 24, 25, 28, 43, 44
+    else
+      return Reply.new(UNSUPPORTED)
+    end
+    Reply.new(OK)
+  end
+
+  # ---- Cells ----
+
+  # A cell's look as Windows' 16 colours: blue 1, green 2, red 4, bright 8.
+  # shortcut: other colours are told as the default ones; find the nearest when a program
+  # that reads them back is met.
+  def word(c : Cell) : UInt16
+    (colour(c.fg, 7_u32) | colour(c.bg, 0_u32) << 4 | (c.attr & INVERSE != 0 ? 0x4000 : 0) | (c.attr & UNDERLINE != 0 ? 0x8000 : 0)).to_u16
+  end
+
+  def colour(c : UInt32, usual : UInt32) : UInt32
+    c & PALETTE != 0 && c & 0xFF < 16 ? turn(c & 0xF) : usual
+  end
+
+  # Between red 1, blue 4 and red 4, blue 1.
+  def turn(c : UInt32) : UInt32
+    (c & 0xA) | (c & 1) << 2 | (c >> 2 & 1)
+  end
+
+  def look(w : UInt16) : Cell
+    fg = (w & 0xF).to_u32
+    bg = (w >> 4 & 0xF).to_u32
+    Cell.new(0_u32, (w & 0x4000 != 0 ? INVERSE : 0_u32) | (w & 0x8000 != 0 ? UNDERLINE : 0_u32),
+      fg == 7 ? 0_u32 : PALETTE | turn(fg), bg == 0 ? 0_u32 : PALETTE | turn(bg))
+  end
+
+  def put(s : Screen, x : Int32, y : Int32, cp : UInt32, l : Cell) : Int32
+    cp = 32_u32 if cp < 32
+    w = width(cp.to_i) == 2 && x + 1 < s.cols ? 2 : 1
+    back = s.y
+    s.y = y
+    s.put(x, cp, w == 2, l.attr, l.fg, l.bg)
+    s.y = back
+    w
+  end
+
+  # A cell keeps its character and gets another look.
+  def paint(s : Screen, x : Int32, y : Int32, l : Cell) : Nil
+    c = s.row(y)[x]
+    s.row(y)[x] = Cell.new(c.cp, (c.attr & (WIDE | TAIL | PAD)) | l.attr, l.fg, l.bg)
+    s.touch(y)
+  end
+
+  def fill(process : UInt64, b : Buffer, m : Bytes) : Reply
+    t = b.term
+    s = t.screen
+    x = signed(m, 0)
+    y = signed(m, 2)
+    kind = get32(m, 4)
+    what = get16(m, 8)
+    n = get32(m, 12)
+    set32(m, 12, 0_u32)
+    return Reply.new(BAD_ARGUMENT) if kind == 0 || kind > 4
+    return Reply.new(OK) if x < 0 || y < 0 || x >= s.cols || y >= s.rows
+    at = y * s.cols + x
+    all = s.cols * s.rows
+    n = Math.min(n.to_u64, (all - at).to_u64).to_i
+    set32(m, 12, n.to_u32)
+    # PowerShell's Clear-Host fills the whole buffer, where Windows keeps the scrollback too.
+    if kind != 3 && what == 32 && n == all && powershell?(process)
+      t.wipe
+      return Reply.new(OK)
+    end
+    l = kind == 3 ? look(what) : t.pen
+    stop = at + n
+    while at < stop
+      kind == 3 ? paint(s, at % s.cols, at // s.cols, l) : put_char(s, at, what)
+      at += 1
+    end
+    Reply.new(OK)
+  end
+
+  def powershell?(process : UInt64) : Bool
+    c = @clients.find { |x| x.pid == process }
+    c ? c.app == "powershell.exe" || c.app == "pwsh.exe" : false
+  end
+
+  # A character without changing the cell's look.
+  def put_char(s : Screen, at : Int32, u : UInt16) : Int32
+    x = at % s.cols
+    y = at // s.cols
+    put(s, x, y, u.to_u32, s.row(y)[x])
+  end
+
+  # Text or looks, one after another from a place on, over the ends of rows.
+  def write_string(t : Term, m : Bytes, data : Bytes) : Nil
+    s = t.screen
+    x = signed(m, 0)
+    y = signed(m, 2)
+    kind = get32(m, 4)
+    set32(m, 8, 0_u32)
+    return if x < 0 || y < 0 || x >= s.cols || y >= s.rows
+    at = y * s.cols + x
+    all = s.cols * s.rows
+    list = kind == 1 ? units(data, @output_page) : wide(data)
+    i = 0
+    while i < list.size && at < all
+      if kind == 3
+        paint(s, at % s.cols, at // s.cols, look(list[i]))
+        at += 1
+      else
+        at += put_char(s, at, list[i])
+      end
+      i += 1
+    end
+    set32(m, 8, (kind == 1 && i == list.size ? data.size : i).to_u32)
+  end
+
+  def read_string(t : Term, m : Bytes, room : Int32) : Reply
+    s = t.screen
+    x = signed(m, 0)
+    y = signed(m, 2)
+    kind = get32(m, 4)
+    set32(m, 8, 0_u32)
+    return Reply.new(BAD_ARGUMENT) if kind == 0 || kind > 4
+    return Reply.new(OK) if x < 0 || y < 0 || x >= s.cols || y >= s.rows
+    at = y * s.cols + x
+    all = Math.min(s.cols * s.rows, at + (kind == 1 ? room : room // 2))
+    list = [] of UInt16
+    while at < all
+      c = s.row(at // s.cols)[at % s.cols]
+      list << (kind == 3 ? word(c) : unit(t, c)) if kind == 3 || c.attr & TAIL == 0
+      at += 1
+    end
+    got = Slice(UInt16).new(list.size) { |i| list[i] }
+    into = kind == 1 ? bytes(got, @output_page) : wire(got)
+    into = into[0, Math.min(into.size, room)]
+    set32(m, 8, (kind == 1 ? into.size : list.size).to_u32)
+    Reply.new(OK, into.size.to_u64, into)
+  end
+
+  # A program gets one unit a cell, so a letter comes without its marks.
+  def unit(t : Term, c : Cell) : UInt16
+    cp = t.clusters.letter(c.cp)
+    cp < 32 ? 32_u16 : cp > 0xFFFF ? 0xFFFD_u16 : cp.to_u16
+  end
+
+  # The part of a rectangle that is on the screen: left, top, right and bottom.
+  def on_screen(s : Screen, m : Bytes) : Tuple(Int32, Int32, Int32, Int32)
+    {Math.max(signed(m, 0), 0), Math.max(signed(m, 2), 0), Math.min(signed(m, 4), s.cols - 1), Math.min(signed(m, 6), s.rows - 1)}
+  end
+
+  # A rectangle of characters with their looks, four bytes each.
+  def write_cells(t : Term, m : Bytes, data : Bytes) : Reply
+    s = t.screen
+    left = signed(m, 0)
+    top = signed(m, 2)
+    across = signed(m, 4) - left + 1
+    return Reply.new(OK) if across <= 0 || signed(m, 6) < top
+    return Reply.new(BAD_ARGUMENT) if data.size < across.to_i64 * (signed(m, 6) - top + 1) * 4
+    x0, y0, x1, y1 = on_screen(s, m)
+    (y0..y1).each do |y|
+      x = x0
+      while x <= x1
+        at = ((y - top) * across + x - left) * 4
+        l = look(get16(data, at + 2))
+        # The right half of a character: written with its left half.
+        if get16(data, at + 2) & 0x200 != 0 && x > 0 && s.row(y)[x].attr & TAIL != 0
+          x += 1
+          next
+        end
+        u = get16(data, at)
+        u = units(data[at, 1], @output_page)[0]? || 32_u16 if m[8] == 0
+        put(s, x, y, u.to_u32, l)
+        x += 1
+      end
+    end
+    answer(m, x0, y0, x1, y1)
+    Reply.new(OK)
+  end
+
+  def answer(m : Bytes, x0 : Int32, y0 : Int32, x1 : Int32, y1 : Int32) : Nil
+    set16(m, 0, x0)
+    set16(m, 2, y0)
+    set16(m, 4, x1)
+    set16(m, 6, y1)
+  end
+
+  def read_cells(t : Term, m : Bytes, room : Int32) : Reply
+    s = t.screen
+    left = signed(m, 0)
+    top = signed(m, 2)
+    across = signed(m, 4) - left + 1
+    down = signed(m, 6) - top + 1
+    return Reply.new(OK) if across <= 0 || down <= 0
+    size = across.to_i64 * down * 4
+    return Reply.new(BAD_ARGUMENT) if size > room
+    into = Slice(UInt8).new(size.to_i, 0_u8)
+    x0, y0, x1, y1 = on_screen(s, m)
+    (y0..y1).each do |y|
+      line = s.row(y)
+      (x0..x1).each do |x|
+        at = ((y - top) * across + x - left) * 4
+        # Both halves of a two-cell character hold it.
+        tail = line[x].attr & TAIL != 0 && x > 0
+        c = tail ? line[x - 1] : line[x]
+        u = unit(t, c)
+        if m[8] == 0
+          a = bytes(Slice(UInt16).new(1, u), @output_page)
+          u = a.size == 1 ? a[0].to_u16 : 0x3F_u16
+        end
+        set16(into, at, u.to_i)
+        set16(into, at + 2, (word(c) | (tail ? 0x200 : c.attr & WIDE != 0 ? 0x100 : 0)).to_i)
+      end
+    end
+    answer(m, x0, y0, x1, y1)
+    Reply.new(OK, into.size.to_u64, into)
+  end
+
+  # Moves a rectangle and fills what it leaves.
+  def scroll(t : Term, m : Bytes) : Nil
+    s = t.screen
+    left = signed(m, 0)
+    top = signed(m, 2)
+    dx = signed(m, 18) - left
+    dy = signed(m, 20) - top
+    x0, y0, x1, y1 = on_screen(s, m)
+    return if (dx == 0 && dy == 0) || x0 > x1 || y0 > y1
+    whole = x0 == 0 && y0 == 0 && x1 == s.cols - 1 && y1 == s.rows - 1
+    # cmd's cls.
+    return t.wipe if whole && dx == 0 && dy <= -s.rows && m[16] == 0
+    u = m[17] != 0 ? get16(m, 22).to_u32 : m[22].to_u32
+    l = u == 0 && get16(m, 24) == 0 ? t.pen : look(get16(m, 24))
+    # Text that leaves at the top goes to the scrollback, as it would by line feeds.
+    if whole && dx == 0 && dy < 0 && m[16] == 0
+      n = -dy
+      was = t.pen
+      t.pen = l
+      t.scroll(n)
+      t.pen = was
+      return
+    end
+    cx0, cy0, cx1, cy1 = m[16] != 0 ? on_screen(s, m[8, 8]) : {0, 0, s.cols - 1, s.rows - 1}
+    w = x1 - x0 + 1
+    kept = Slice(Cell).new(w * (y1 - y0 + 1)) { |i| s.row(y0 + i // w)[x0 + i % w] }
+    blank = Cell.new(u <= 32 ? 0_u32 : u, l.attr, l.fg, l.bg)
+    (Math.max(y0, cy0)..Math.min(y1, cy1)).each do |y|
+      (Math.max(x0, cx0)..Math.min(x1, cx1)).each { |x| s.row(y)[x] = blank }
+      s.touch(y)
+    end
+    kept.each_with_index do |c, i|
+      x = x0 + i % w + dx
+      y = y0 + i // w + dy
+      next if x < cx0 || x > cx1 || y < cy0 || y > cy1
+      s.row(y)[x] = c
+      s.touch(y)
+    end
+    s.rows.times { |y| mend(s, y) }
+  end
+
+  # Halves of two-cell characters whose other half is gone.
+  def mend(s : Screen, y : Int32) : Nil
+    row = s.row(y)
+    row.size.times do |x|
+      a = row[x].attr
+      lone = a & TAIL != 0 ? x == 0 || row[x - 1].attr & WIDE == 0 : a & WIDE != 0 && (x + 1 == row.size || row[x + 1].attr & TAIL == 0)
+      row[x] = Cell.new(0_u32, a & ~(WIDE | TAIL), row[x].fg, row[x].bg) if lone
+    end
+  end
+
+  # ---- Reads ----
+
+  # Answers a read at once if it can; `body` is where the answer's numbers go then.
+  def wait(w : Waiting, body : Bytes? = nil) : Reply?
+    @waiting << w
+    r = attempt(w)
+    return nil unless r
+    @waiting.pop
+    body.copy_from(w.body) if body
+    r
+  end
+
+  # The reads that need not wait any more.
+  pub def serve(& : UInt64, Reply, Bytes -> Nil) : Nil
+    i = 0
+    while i < @waiting.size
+      w = @waiting[i]
+      r = attempt(w)
+      if r
+        @waiting[i, 1] = [] of Waiting
+        yield w.id, r, w.body
+      else
+        i += 1
+      end
+    end
+    @interrupted.clear
+  end
+
+  def attempt(w : Waiting) : Reply?
+    return records(w) if w.number == 4
+    if @interrupted.includes?(w.id)
+      drop(w)
+      return Reply.new(ALERTED)
+    end
+    return Reply.new(OK) if w.room == 0
+    return deliver(w) if @rest.size > 0
+    return edit(w) if @line ? w.id == @reading : @input.on?(LINES)
+    # One key after another, for programs that want no line.
+    list = [] of UInt16
+    while list.size * 2 < Math.max(w.room, 2) && (r = @input.next_key(false))
+      list << r.unit
+    end
+    return nil if list.empty?
+    give(w, list)
+  end
+
+  def records(w : Waiting) : Reply?
+    flags = get16(w.body, 4)
+    n = Math.min(@input.records.size, w.room // 20)
+    return nil if n == 0 && w.room >= 20 && flags & 2 == 0
+    into = Slice(UInt8).new(n * 20, 0_u8)
+    n.times { |i| to_wire(into[i * 20, 20], flags & 1 != 0 ? @input.records[i] : @input.records.shift, w.body[6] != 0) }
+    set32(w.body, 0, n.to_u32)
+    Reply.new(OK, into.size.to_u64, into)
+  end
+
+  def edit(w : Waiting) : Reply?
+    line = @line
+    unless line
+      history = @histories[w.app]?
+      unless history
+        history = [] of String
+        @histories[w.app] = history
+      end
+      line = Line.new(term, @input.on?(ECHO), history, w.initial)
+      @line = line
+      @reading = w.id
+    end
+    mask = get32(w.body, 8)
+    while r = @input.next_key(true)
+      u = r.unit
+      if u >= 0xD800 && u < 0xDC00
+        @high = u
+        next
+      end
+      c = u.to_i
+      if u >= 0xDC00 && u < 0xE000
+        next if @high == 0
+        c = 0x10000 + ((@high.to_i - 0xD800) << 10) + (c - 0xDC00)
+      end
+      @high = 0_u16
+      # The keys the program wants to handle itself, cmd's Tab.
+      if c < 32 && mask & 1_u32 << c != 0 && (c > 0 || @input.zero?(r))
+        line.cut
+        set32(w.body, 12, r.held)
+        return done(w, line, c.chr.to_s)
+      end
+      next unless line.key(r.vk, c.chr, r.ctrl?)
+      return done(w, line, @input.on?(PROCESSED) ? "\r\n" : "\r")
+    end
+    nil
+  end
+
+  def done(w : Waiting, line : Line, last : String) : Reply
+    @line = nil
+    @reading = 0_u64
+    @input.skip_release = true
+    list = [] of UInt16
+    line.text.each { |c| push(list, c.ord) }
+    last.each_char { |c| push(list, c.ord) }
+    give(w, list)
+  end
+
+  def drop(w : Waiting?) : Nil
+    return unless w && w.id == @reading
+    @line = nil
+    @reading = 0_u64
+  end
+
+  def give(w : Waiting, list : Array(UInt16)) : Reply
+    u = Slice(UInt16).new(list.size) { |i| list[i] }
+    @rest_unicode = w.body[0] != 0
+    @rest = @rest_unicode ? wire(u) : bytes(u, @input_page)
+    @rest_owner = w.process
+    deliver(w)
+  end
+
+  # What was typed and not read yet, as much of it as fits.
+  def deliver(w : Waiting) : Reply
+    unicode = w.body[0] != 0
+    if unicode != @rest_unicode
+      @rest = unicode ? wire(units(@rest, @input_page)) : bytes(wide(@rest), @input_page)
+      @rest_unicode = unicode
+    end
+    n = Math.min(@rest.size, unicode ? w.room & ~1 : w.room)
+    into = Slice(UInt8).new(n) { |i| @rest[i] }
+    @rest = @rest[n, @rest.size - n]
+    # Ctrl+Z at the beginning is a file's end.
+    if w.body[1] != 0 && @input.on?(PROCESSED) && n > 0 && into[0] == 0x1A
+      @rest = Slice(UInt8).new(0, 0_u8)
+      n = 0
+    end
+    set32(w.body, 16, n.to_u32)
+    Reply.new(OK, n.to_u64, into[0, n])
+  end
+
+  # ---- Numbers and text in calls ----
+
+  def get16(m : Bytes, at : Int32) : UInt16
+    m[at].to_u16 | m[at + 1].to_u16 << 8
+  end
+
+  def get32(m : Bytes, at : Int32) : UInt32
+    get16(m, at).to_u32 | get16(m, at + 2).to_u32 << 16
+  end
+
+  def signed(m : Bytes, at : Int32) : Int32
+    v = get16(m, at).to_i
+    v >= 0x8000 ? v - 0x10000 : v
+  end
+
+  def set16(m : Bytes, at : Int32, v : Int32) : Nil
+    m[at] = (v & 0xFF).to_u8
+    m[at + 1] = (v >> 8 & 0xFF).to_u8
+  end
+
+  def set32(m : Bytes, at : Int32, v : UInt32) : Nil
+    4.times { |i| m[at + i] = (v >> i * 8 & 0xFF).to_u8 }
+  end
+
+  def to_wire(into : Bytes, r : Record, unicode : Bool) : Nil
+    d = r.d
+    if !unicode && r.key? && r.unit >= 0x80
+      # shortcut: a character of several bytes is told as ?; split it into as many
+      # records when a program that reads so is met.
+      a = bytes(Slice(UInt16).new(1, r.unit), @input_page)
+      d = (d & 0xFFFF) | (a.size == 1 ? a[0].to_u32 : 0x3F_u32) << 16
+    end
+    {r.a, r.b, r.c, d, r.e}.each_with_index { |v, i| set32(into, i * 4, v) }
+  end
+
+  def from_wire(m : Bytes, unicode : Bool) : Record
+    d = get32(m, 12)
+    if !unicode && get16(m, 0) == 1 && m[14] >= 0x80
+      u = units(m[14, 1], @input_page)
+      d = (d & 0xFFFF) | (u.size > 0 ? u[0].to_u32 : 0x3F_u32) << 16
+    end
+    Record.new(get32(m, 0), get32(m, 4), get32(m, 8), d, get32(m, 16))
+  end
+
+  # UTF-16 as it lies in memory.
+  def wide(m : Bytes) : Slice(UInt16)
+    Slice(UInt16).new(m.to_unsafe.as(UInt16*), m.size // 2)
+  end
+
+  def wire(u : Slice(UInt16)) : Bytes
+    into = Slice(UInt8).new(u.size * 2, 0_u8)
+    u.each_with_index { |v, i| set16(into, i * 2, v.to_i) }
+    into
+  end
+
+  def wire(s : String) : Bytes
+    list = [] of UInt16
+    s.each_char { |c| push(list, c.ord) }
+    wire(Slice(UInt16).new(list.size) { |i| list[i] })
+  end
+
+  pub def text(m : Bytes) : String
+    u = wide(m)
+    into = Slice(UInt8).new(u.size * 3 + 3, 0_u8)
+    n, _ = utf8(u, into, 0_u16)
+    String.new(into[0, n])
+  end
+
+  @main : Buffer
+  @buffers : Array(Buffer)
+  @waiting : Array(Waiting)
+  # The line under way and the read it is for.
+  @line : Line? = nil
+  @reading : UInt64 = 0_u64
+  @interrupted : Array(UInt64) = [] of UInt64
+  # Lines typed, by program.
+  @histories : Hash(String, Array(String))
+  @high : UInt16 = 0_u16
+  # Input a program had no room for, and whose it is.
+  @rest : Bytes = Slice(UInt8).new(0, 0_u8)
+  @rest_unicode : Bool = false
+  @rest_owner : UInt64 = 0_u64
+  @input_page : Int32
+  @output_page : Int32
+  @scratch : Bytes
+end

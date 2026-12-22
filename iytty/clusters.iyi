@@ -25,6 +25,11 @@ pub class Clusters
     cluster?(cp) ? @texts[(cp - FIRST).to_i] : cp.to_i.chr.to_s
   end
 
+  # The same without its marks.
+  pub def letter(cp : UInt32) : UInt32
+    cluster?(cp) ? text(cp).char_at(0).ord.to_u32 : cp
+  end
+
   # The number of that character with one more mark; its own if there is no room.
   pub def join(cp : UInt32, mark : Int32) : UInt32
     s = text(cp)

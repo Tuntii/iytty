@@ -1,0 +1,213 @@
+# Real programs on iytty's own console: only on Windows. A name after the command runs
+# only the parts whose names contain it.
+
+module test/host_test
+
+{% if flag?(:win32) %}
+  import std/time::{Time}
+  import iytty/input::{Record, Input, LEFT_CTRL}
+  import iytty/term::{MouseAct}
+  import iytty/win/driver::{ConsoleError}
+  import iytty/win/host::{Host}
+  import test/helper::*
+
+  def start(command : String) : Host
+    h = Host.start(command, 60, 20)
+    expect false, h.message if h.is_a?(ConsoleError)
+    h.as(Host)
+  end
+
+  # Runs programs until the screen shows the text; false if that takes over ten seconds.
+  def shows?(h : Host, want : String) : Bool
+    t0 = Time.monotonic
+    until text(h.console.term).includes?(want)
+      return false if h.ended || (Time.monotonic - t0).total_seconds > 10
+      h.wait(20)
+      h.work(20_i64)
+    end
+    true
+  end
+
+  def starts?(h : Host, want : String) : Bool
+    200.times do
+      return true if text(h.console.term).starts_with?(want)
+      h.wait(20)
+      h.work(20_i64)
+    end
+    false
+  end
+
+  def see(h : Host, want : String, what : String) : Nil
+    ok = shows?(h, want)
+    # Or the programs would outlive the test.
+    h.close unless ok
+    expect ok, "#{what}: #{text(h.console.term)}"
+  end
+
+  # Until what was typed is read and the screen has stood still for a while: PowerShell
+  # throws away what comes before it reads, and Cygwin's programs never stop calling.
+  def quiet(h : Host) : Nil
+    start = Time.monotonic
+    since = start
+    last = ""
+    until (Time.monotonic - since).total_milliseconds > 300 || (Time.monotonic - start).total_seconds > 10
+      h.wait(20)
+      h.work(20_i64)
+      now = text(h.console.term)
+      next if now == last && h.console.input.records.empty?
+      last = now
+      since = Time.monotonic
+    end
+  end
+
+  def type(h : Host, s : String) : Nil
+    s.each_char { |c| h.console.key(Input.pressed(c.ord.to_u16)) }
+    h.settle
+  end
+
+  def press(h : Host, vk : Int32, held : UInt32 = 0_u32, unit : Int32 = 0) : Nil
+    h.console.key(Record.key(true, vk, 0, unit.to_u16, held))
+    h.console.key(Record.key(false, vk, 0, unit.to_u16, held))
+    h.settle
+  end
+
+  def close(h : Host, what : String) : Nil
+    t0 = Time.monotonic
+    h.close
+    ms = (Time.monotonic - t0).total_milliseconds
+    expect ms < 3000, "#{what}: closed in #{ms} ms"
+  end
+
+  only = Program.args.first? || ""
+
+  if "cmd".includes?(only)
+    missing = Host.start("iytty-no-such-program.exe", 60, 20)
+    expect missing.is_a?(ConsoleError) && missing.message.starts_with?("cannot run"), "a program that is not there"
+
+    h = start("cmd.exe /f:on /k echo Merhaba ığüşöçİ 漢字& prompt $$")
+    t = h.console.term
+    see(h, "Merhaba ığüşöçİ 漢字|", "output")
+    type(h, "echo ğ漢& echo iki\r")
+    see(h, "|ğ漢|iki", "input")
+    type(h, "ping -n 60 127.0.0.1\r")
+    see(h, "TTL=", "a program that keeps running")
+    press(h, 0x43, LEFT_CTRL, 3)
+    quiet(h)
+    type(h, "echo durdu\r")
+    see(h, "|durdu|", "Ctrl+C stops it")
+
+    # The history, and completing a name: cmd does that itself, half way through a line. The
+    # key is Tab or none, by the registry; /f:on makes it Ctrl+F anywhere.
+    press(h, 0x26)
+    press(h, 0x25)
+    type(h, "X\r")
+    see(h, "|durdXu|", "a line from the history, changed")
+    type(h, "cd C:\\Windows\\Syst\u0006")
+    see(h, "$cd C:\\Windows\\System", "completing a name")
+    press(h, 0x1B, 0_u32, 0x1B)
+
+    # A line that wraps, another width, and a prompt after it.
+    long = (0...100).map { |i| (97 + i % 26).chr }.join
+    type(h, "echo #{long}\r")
+    see(h, "|#{long[60, 40]}|", "a long line")
+    h.console.resize(45, 20)
+    type(h, "echo dar\r")
+    see(h, "|dar|", "after a resize")
+    # What cmd's prompt can write, any program can: to the alternate screen and back.
+    type(h, "prompt $e[?1049h$$\r")
+    see(h, "||||||||$", "the alternate screen")
+    expect t.alternate?, "on it"
+    type(h, "prompt $e[?1049l$$\r")
+    see(h, "|dar|", "the main screen again")
+    expect_eq all(t).split("\n#{long}\n").size, 2, "the long line is there once and whole: #{all(t)}"
+    type(h, "prompt $$\r")
+    type(h, "cls\r")
+    expect starts?(h, "|$|||||"), "cls: #{text(t)}"
+    expect_eq t.scrollback.size, 0, "cls clears the scrollback"
+
+    # Closed while a program floods the console and nobody has answered for a while.
+    type(h, "for /L %i in (1,1,9999999) do @echo satir %i\r")
+    see(h, "satir 99", "a flood")
+    sleep 300
+    close(h, "cmd")
+  end
+
+  if "powershell".includes?(only)
+    h = start("powershell.exe -NoLogo -NoProfile")
+    see(h, "PS ", "PowerShell's prompt")
+    quiet(h)
+    type(h, "$w = [Console]::WindowWidth; \"en=$w ğüş\"\r")
+    see(h, "|en=60 ğüş", "PowerShell knows the size")
+    quiet(h)
+    type(h, "[Console]::ForegroundColor = 'Red'; [Console]::ForegroundColor\r")
+    see(h, "|Red", "colours by number")
+    quiet(h)
+    type(h, "Clear-Host; $Host.UI.RawUI.CursorPosition.Y\r")
+    see(h, "0|PS ", "Clear-Host")
+    quiet(h)
+    type(h, "Start-Sleep 60\r")
+    quiet(h)
+    press(h, 0x43, LEFT_CTRL, 3)
+    quiet(h)
+    type(h, "'uyandi' + 1\r")
+    see(h, "|uyandi1", "Ctrl+C wakes it")
+    quiet(h)
+    type(h, "exit\r")
+    t0 = Time.monotonic
+    until h.ended || (Time.monotonic - t0).total_seconds > 10
+      h.wait(20)
+      h.work(20_i64)
+    end
+    expect h.ended, "the console ends with its last program"
+    close(h, "PowerShell")
+  end
+
+  if "python".includes?(only)
+    h = Host.start("python.exe -c \"print('ad: ' + input('? '))\"", 60, 20)
+    if h.is_a?(Host)
+      see(h, "?|", "Python's prompt")
+      type(h, "Tuğçe\r")
+      see(h, "|ad: Tuğçe", "a line for Python")
+      close(h, "Python")
+    end
+  end
+
+  bash = "C:/Program Files/Git/bin/bash.exe"
+  if "bash".includes?(only) && File.exists?(bash)
+    h = start("\"#{bash}\" --norc --noprofile -i")
+    see(h, "$", "bash's prompt")
+    type(h, "PS1='> '; stty size\r")
+    see(h, "|20 60|", "bash knows the size")
+    type(h, "sleep 60\r")
+    quiet(h)
+    press(h, 0x43, LEFT_CTRL, 3)
+    quiet(h)
+    type(h, "echo ğdurdu\r")
+    see(h, "|ğdurdu", "Ctrl+C stops sleep")
+    quiet(h)
+    type(h, "vim -u NONE --cmd 'set mouse=a'\r")
+    see(h, "|~|~|", "vim")
+    quiet(h)
+    expect h.console.term.alternate?, "vim is on the alternate screen"
+    type(h, "iselam")
+    see(h, "selam", "typed into vim")
+    press(h, 0x1B, 0_u32, 0x1B)
+    type(h, ":q!\r")
+    see(h, "|ğdurdu", "back from vim")
+    type(h, "seq 200 | vim -u NONE --cmd 'set mouse=a' -\r")
+    see(h, "|2|3|4|", "vim with 200 lines")
+    quiet(h)
+    expect h.console.mouse_sequences?, "vim asks for the mouse"
+    3.times { h.console.input.write(h.console.term.mouse(MouseAct::Press, 65, 5, 5, false, false) || "") }
+    h.settle
+    see(h, "10|11|12|", "the wheel scrolls vim")
+    quiet(h)
+    top = text(h.console.term)
+    h.close if top.starts_with?("1|")
+    expect !top.starts_with?("1|"), "scrolled: #{top}"
+    type(h, ":q!\r")
+    see(h, "|ğdurdu", "back from vim again")
+    expect !h.console.term.alternate?, "on the main screen"
+    close(h, "bash")
+  end
+{% end %}

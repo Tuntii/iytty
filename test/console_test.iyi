@@ -1,0 +1,311 @@
+# The console's calls, as programs make them, without a driver: what they answer, what
+# they do to the screen, and lines edited while a program reads them.
+
+module test/console_test
+
+import std/random::{Random}
+import std/slice::{Slice, Bytes}
+import iytty/console::{Console, Reply, INPUT, CTRL_C, CTRL_BREAK}
+import iytty/input::{Record, LEFT_CTRL, SHIFT}
+import test/helper::*
+
+SCREEN = 2_u64
+ME     = 100_u64
+
+# Bytes from numbers of the widths named: "4 2 1".
+def packed(widths : String, *values : Int32) : Bytes
+  list = [] of UInt8
+  widths.split(" ").each_with_index do |w, i|
+    v = values[i]
+    w.to_i.times { |k| list << (v >> k * 8 & 0xFF).to_u8 }
+  end
+  Slice(UInt8).new(list.size) { |i| list[i] }
+end
+
+def utf16(s : String) : Bytes
+  list = [] of UInt8
+  s.each_char do |c|
+    list << (c.ord & 0xFF).to_u8
+    list << (c.ord >> 8).to_u8
+  end
+  Slice(UInt8).new(list.size) { |i| list[i] }
+end
+
+def from16(b : Bytes) : String
+  String.build { |io| (b.size // 2).times { |i| io << (b[i * 2].to_i | b[i * 2 + 1].to_i << 8).chr } }
+end
+
+def got16(r : Reply?) : String
+  r ? from16(r.data) : "nothing"
+end
+
+def n16(b : Bytes, at : Int32) : Int32
+  b[at].to_i | b[at + 1].to_i << 8
+end
+
+NONE = Slice(UInt8).new(0, 0_u8)
+
+def call(c : Console, n : Int32, body : Bytes, data : Bytes = NONE, room : Int32 = 0, on : UInt64 = SCREEN) : Reply
+  r = c.call(1_u64, ME, on, n.to_u32, body, data, room)
+  return r if r
+  expect false, "call #{n.to_s(16)} waits"
+  Reply.new(-1)
+end
+
+def new_console(cols : Int32 = 20, rows : Int32 = 5) : Console
+  c = Console.new(cols, rows)
+  c.connect(ME, 7_u32, "cmd.exe")
+  c
+end
+
+def say(c : Console, s : String) : Nil
+  expect c.write(SCREEN, utf16(s), true), "write"
+end
+
+# A program's ReadConsoleW: nil if it waits.
+def ask(c : Console, id : Int32 = 1, room : Int32 = 200, initial : String = "", mask : Int32 = 0) : Reply?
+  given = utf16(initial)
+  data = utf16("CMD.EXE" + initial)
+  c.call(id.to_u64, ME, INPUT, 0x1000005_u32, packed("1 1 2 4 4 4 4", 1, 0, 7, given.size, mask, 0, 0), data, room)
+end
+
+# Keys as the window reports them, and what the reads that waited then get.
+def type(c : Console, s : String) : String
+  s.each_char { |ch| c.key(Record.key(true, 0, 0, ch.ord.to_u16, 0_u32)) }
+  served(c)
+end
+
+def press(c : Console, vk : Int32, held : UInt32 = 0_u32, unit : Int32 = 0) : String
+  c.key(Record.key(true, vk, 0, unit.to_u16, held))
+  c.key(Record.key(false, vk, 0, unit.to_u16, held))
+  served(c)
+end
+
+def served(c : Console) : String
+  got = ""
+  c.serve { |id, r, body| got += "#{id}:#{r.status}:#{from16(r.data)};" }
+  got
+end
+
+# ---- Output ----
+
+c = new_console
+say(c, "bir\niki\r\nüç 漢")
+expect_eq text(c.term), "bir|iki|üç 漢||", "a line feed returns too"
+call(c, 0x1000002, packed("4", 0xF))
+say(c, "\r\nx\ny")
+expect_eq text(c.term), "bir|iki|üç 漢|x| y", "unless the mode says no"
+expect_eq call(c, 0x1000002, packed("4", 0x40)).status, -1073741811, "a mode there is not"
+m = packed("4", 0)
+call(c, 0x1000001, m)
+expect_eq n16(m, 0), 0xF, "the mode"
+say(c, "\e[?7l")
+call(c, 0x1000001, m)
+expect_eq n16(m, 0), 0xD, "wrapping switched off by a sequence"
+
+c = new_console
+say(c, "a" * 20 + "\r\nb")
+expect_eq text(c.term), "#{"a" * 20}||b||", "a full row moves on at once in the old mode"
+c = new_console
+call(c, 0x1000002, packed("4", 7))
+say(c, "a" * 20 + "\r\nb")
+expect_eq text(c.term), "#{"a" * 20}|b|||", "and waits in the new one"
+c.write(SCREEN, packed("2", 0xD83D), true)
+c.write(SCREEN, packed("2", 0xDE00), true)
+expect_eq c.term.line(c.term.top_line + 1)[1].cp, 0x1F600_u32, "a character split over two writes"
+
+# ---- The screen's state ----
+
+c = new_console
+say(c, "\e[91;44mrenk")
+m = Slice(UInt8).new(92, 0_u8)
+call(c, 0x2000007, m)
+expect_eq (0...12).map { |i| n16(m, i * 2) }, [20, 5, 4, 0, 0, 0, 0x1C, 20, 5, 20, 5, 0xF5], "screen buffer info"
+call(c, 0x200000D, packed("2", 0x0A))
+say(c, "y")
+cell = c.term.line(c.term.top_line)[4]
+expect_eq({cell.fg, cell.bg}, {0x0100000A_u32, 0_u32}, "a colour by number")
+call(c, 0x200000A, packed("2 2", 3, 2))
+say(c, "z")
+expect_eq text(c.term), "renky||   z||", "the cursor set"
+expect_eq call(c, 0x200000A, packed("2 2", 20, 2)).status, -1073741811, "off the screen"
+expect_eq call(c, 0x2000007, Slice(UInt8).new(92, 0_u8), NONE, 0, INPUT).status, -1073741816, "the input is no screen"
+[0x1000003, 0x1000004, 0x2000003, 0x2000010].each do |n|
+  expect_eq call(c, n, Slice(UInt8).new(20, 0_u8)).status, -1073741816, "a screen is no input: #{n.to_s(16)}"
+end
+call(c, 0x2000015, packed("1", 1), utf16("başlık"))
+m = packed("4 1 1 2", 0, 1, 0, 0)
+r = call(c, 0x2000014, m, NONE, 100)
+expect_eq({n16(m, 0), from16(r.data)}, {6, "başlık\0"}, "the title")
+
+# ---- Cells ----
+
+c = new_console(6, 3)
+m = packed("2 2 2 2 2", 1, 0, 3, 1, 1)
+cells = Slice(UInt8).new(24, 0_u8)
+"abcdef".chars.each_with_index { |ch, i| cells[i * 4] = ch.ord.to_u8; cells[i * 4 + 2] = 0x1E_u8 }
+call(c, 0x2000011, m, cells)
+expect_eq text(c.term), " abc| def|", "a rectangle written"
+m = packed("2 2 2 2 2", 2, 1, 9, 9, 1)
+r = call(c, 0x2000013, m, NONE, 8 * 9 * 4)
+expect_eq({n16(m, 0), n16(m, 2), n16(m, 4), n16(m, 6)}, {2, 1, 5, 2}, "the part on the screen")
+expect_eq({r.data[0], r.data[2], r.data[4]}, {'e'.ord.to_u8, 0x1E_u8, 'f'.ord.to_u8}, "a rectangle read")
+m = packed("2 2 4 4", 4, 0, 2, 0)
+r = call(c, 0x200000F, m, NONE, 12)
+expect_eq({n16(m, 8), from16(r.data)}, {6, "   def"}, "text read over a row's end")
+marks = new_console(6, 1)
+say(marks, "ax\u{301}b")
+m = packed("2 2 4 4", 0, 0, 2, 0)
+expect_eq from16(call(marks, 0x200000F, m, NONE, 6).data), "axb", "a letter read back without its marks"
+call(c, 0x2000000, packed("2 2 4 2 2 4", 5, 1, 2, 'x'.ord, 0, 3))
+expect_eq text(c.term), " abc| def x|xx", "filled"
+# One row up inside a clip, then all of it: cmd's cls.
+call(c, 0x200000C, packed("2 2 2 2 2 2 2 2 1 1 2 2 2 2", 0, 1, 5, 2, 0, 0, 3, 2, 1, 1, 0, 0, '.'.ord, 7))
+expect_eq text(c.term), " def|xx   x|....", "a rectangle moved inside a clip"
+say(c, "\r\n\n\n\n\n")
+call(c, 0x200000C, packed("2 2 2 2 2 2 2 2 1 1 2 2 2 2", 0, 0, 5, 2, 0, 0, 0, 0, 0, 1, 0, -3, 32, 7))
+expect_eq({text(c.term), c.term.scrollback.size, cursor(c.term)}, {"||", 0, {0, 0}}, "cls")
+
+# ---- Lines ----
+
+c = new_console
+say(c, "$ ")
+expect ask(c).nil?, "a read waits"
+expect_eq type(c, "echo ab"), "", "no line yet"
+press(c, 0x25)
+type(c, "X")
+expect_eq text(c.term), "$ echo aXb||||", "typed in the middle"
+press(c, 0x24)
+press(c, 0x2E)
+press(c, 0x23)
+expect_eq type(c, "\b!"), "", "still none"
+expect_eq text(c.term), "$ cho aX!||||", "deleted at both ends"
+expect_eq type(c, "\rdir\r"), "1:0:cho aX!\r\n;", "Enter"
+expect_eq text(c.term), "$ cho aX!||||", "and the next row"
+expect_eq cursor(c.term), {0, 1}, "where the program goes on"
+r = ask(c)
+expect_eq got16(r), "dir\r\n", "what was typed before the program asked"
+ask(c)
+press(c, 0x26)
+press(c, 0x26)
+expect_eq type(c, "\r"), "1:0:cho aX!\r\n;", "a line from the history"
+
+# Over the end of the row and of the screen, then shorter again.
+c = new_console(10, 3)
+say(c, "\n\n$ ")
+ask(c)
+type(c, "0123456789abcdefgh")
+expect_eq text(c.term), "$ 01234567|89abcdefgh|", "a long line"
+expect_eq cursor(c.term), {0, 2}, "the cursor is in the row after it"
+press(c, 0x1B, 0_u32, 0x1B)
+expect_eq({text(c.term), cursor(c.term)}, {"$||", {2, 0}}, "Esc empties it")
+type(c, "漢漢漢漢漢x")
+expect_eq text(c.term), "$ 漢漢漢漢|漢x|", "two-cell characters"
+c.resize(7, 3)
+expect_eq text(c.term), "$ 漢漢|漢漢漢x|", "another width"
+expect_eq type(c, "y\r"), "1:0:漢漢漢漢漢xy\r\n;", "and it goes on"
+
+# cmd's Tab: the program takes over, writes, and asks again with what it wrote.
+c = new_console
+say(c, "$ ")
+ask(c, 1, 200, "", 0x200)
+expect_eq type(c, "cd p\t"), "1:0:cd p\t;", "Tab ends the read"
+say(c, "\r$ cd poise")
+ask(c, 2, 200, "cd poise", 0x200)
+type(c, "\b\b")
+expect_eq text(c.term), "$ cd poi||||", "the text given is edited where it stands"
+expect_eq type(c, "\r"), "2:0:cd poi\r\n;", "and read"
+
+# Ctrl+C.
+ask(c, 3)
+type(c, "abc")
+expect_eq press(c, 0x43, LEFT_CTRL, 3), "3:257:;", "Ctrl+C ends the read"
+expect_eq c.events, [{CTRL_C, 0_u32}], "and is told"
+c.events.clear
+expect ask(c, 4).nil?, "a new line"
+expect_eq type(c, "d\r"), "4:0:d\r\n;", "without the old text"
+call(c, 0x1000002, packed("4", 0x1F0), NONE, 0, INPUT)
+press(c, 0x43, LEFT_CTRL, 3)
+expect c.events.empty?, "a program that wants Ctrl+C itself"
+c.input.records.clear
+
+# No echo, and a buffer smaller than the line.
+call(c, 0x1000002, packed("4", 0x1F3), NONE, 0, INPUT)
+before = text(c.term)
+ask(c, 5, 4)
+expect_eq type(c, "gizli\r"), "5:0:gi;", "the first part"
+r = ask(c, 6, 100)
+expect_eq got16(r), "zli\r\n", "the rest"
+expect_eq text(c.term), before, "nothing shown"
+expect c.read_file(7_u64, ME, 100).nil?, "a file read waits"
+c.key(Record.key(true, 0, 0, 0x1A_u16, 0_u32))
+c.key(Record.key(true, 0, 0, 0x0D_u16, 0_u32))
+c.serve { |id, r, body| expect id == 7 && r.count == 0, "Ctrl+Z ends a file" }
+
+# ---- Keys and the mouse as records ----
+
+c = new_console
+call(c, 0x1000002, packed("4", 0x98), NONE, 0, INPUT)
+expect c.mouse?, "the mouse is the program's"
+peek = packed("4 2 1 1", 0, 3, 1, 0)
+expect_eq call(c, 0x1000004, peek, NONE, 200, INPUT).count, 0_u64, "nothing to peek at"
+expect c.call(8_u64, ME, INPUT, 0x1000004_u32, packed("4 2 1 1", 0, 0, 1, 0), NONE, 20).nil?, "a read of records waits"
+c.key(Record.key(true, 0x41, 30, 0x61_u16, SHIFT))
+got = [] of Int32
+c.serve { |id, r, body| got = (0...10).map { |i| n16(r.data, i * 2) } }
+expect_eq got, [1, 0, 1, 0, 1, 0x41, 30, 0x61, 16, 0], "a key's record"
+c.resize(30, 5)
+c.resize(31, 6)
+expect_eq c.input.records.size, 1, "one size of two"
+expect_eq c.input.records[0].b, 31_u32 | 6_u32 << 16, "the last"
+
+c.input.records.clear
+call(c, 0x1000002, packed("4", 0x200), NONE, 0, INPUT)
+press(c, 0x26)
+press(c, 0x08, 0_u32, 8)
+press(c, 0x10, SHIFT)
+c.paste("ğ\n")
+say(c, "\e[6n")
+r = ask(c)
+expect_eq got16(r), "\e[A\u{7f}ğ\r\e[1;1R", "sequences"
+
+# ---- Programs and screens ----
+
+c = new_console
+c.connect(200_u64, 7_u32, "vim.exe")
+m = packed("4", 0)
+r = call(c, 0x3000029, m, NONE, 40)
+expect_eq({n16(m, 0), n16(r.data, 0), n16(r.data, 4)}, {2, 200, 100}, "the programs, newest first")
+say(c, "birinci")
+b = c.open(3_u32, 0xC0000000_u32) || 0_u64
+call(c, 0x2000002, NONE, NONE, 0, b)
+c.write(b, utf16("ikinci"), true)
+expect_eq text(c.term), "ikinci||||", "another screen"
+# The window keeps what it drew by the characters' numbers, whatever screen they are on.
+c.write(b, utf16("x\u{301}"), true)
+mine = c.term.line(c.term.top_line)[6].cp
+c.close(b)
+expect_eq text(c.term), "birinci||||", "and the first again"
+say(c, "y\u{301}")
+expect c.term.line(c.term.top_line)[7].cp != mine, "one number is one character"
+c.disconnect(200_u64)
+expect_eq c.clients.size, 1, "a program gone"
+
+# ---- Anything a program may send ----
+
+rnd = Random.new(7_u64)
+c = new_console(30, 8)
+20_000.times do |i|
+  layer = rnd.rand(4) + 1
+  n = layer << 24 | rnd.rand(46)
+  small = rnd.rand(2) == 0
+  body = Slice(UInt8).new(rnd.rand(5) == 0 ? rnd.rand(30) : 92) { |k| (small && k % 2 == 1 ? 0 : rnd.rand(small ? 12 : 256)).to_u8 }
+  data = Slice(UInt8).new(rnd.rand(300)) { rnd.rand(256).to_u8 }
+  c.call(i.to_u64, ME, rnd.rand(4).to_u64, n.to_u32, body, data, rnd.rand(500))
+  c.write(SCREEN, data, rnd.rand(2) == 0) if i % 5 == 0
+  c.key(Record.key(rnd.rand(3) > 0, rnd.rand(128), 0, rnd.rand(200).to_u16, rnd.rand(512).to_u32))
+  c.resize(rnd.rand(40) + 1, rnd.rand(10) + 1) if i % 50 == 0
+  c.serve { |id, r, b| expect r.data.size <= 500, "more than there is room for" }
+  c.events.clear
+  c.input.records.clear if c.input.records.size > 2000
+end
