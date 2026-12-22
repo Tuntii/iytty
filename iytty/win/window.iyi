@@ -65,6 +65,8 @@ COLS = 120
 ROWS = 30
 # A frame at 60 a second, in ms.
 FRAME_MS = 16.0
+# After a change that came alone, in ms.
+SOON_MS = 1.0
 # Longest stretch of answering programs before keys and the screen get their turn.
 READ_MS = 8.0
 WHEEL_LINES = 3
@@ -197,12 +199,17 @@ pub class Window
     @renderer.draw(term, @focused)
     @changed = false
     took = now - start
-    # A lone change is drawn at once. While more keep coming, there is a frame for each the
-    # display shows. Programs wait meanwhile, so if that took more than an eighth of the time
-    # there are 60 a second, and fewer still if those took more than a third.
+    # A lone change is drawn at once, and what else a program does for the same key soon after.
+    # While more keep coming, there is a frame for each the display shows. Programs wait
+    # meanwhile, so if that took more than an eighth of the time there are 60 a second, and
+    # fewer still if those took more than a third.
     wait = Math.max(period, Math.max(3 * took, Math.min(8 * took, FRAME_MS)))
-    # From when this one was due, not from when it was drawn, or there would be fewer.
-    @next_frame = (start - @next_frame < wait ? @next_frame : start) + wait
+    if start - @next_frame > wait
+      @next_frame = start + Math.max(3 * took, SOON_MS)
+    else
+      # From when this one was due, not from when it was drawn, or there would be fewer.
+      @next_frame += wait
+    end
     # From now, in 100 ns; a positive time would be a date.
     due = Math.min((now - @next_frame) * 10_000, -1.0).to_i64
     LibClock.SetWaitableTimer(@timer, pointerof(due), 0, null, null, 0)
