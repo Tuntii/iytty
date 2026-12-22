@@ -94,14 +94,12 @@ pub class Host
   end
 
   # Answers the calls that have come, for about that long. False if there were none.
-  pub def work(ms : Int64) : Bool
+  pub def work(ms : Float64) : Bool
     return false unless @driver.message?
     start = Time.monotonic
-    n = 0
-    while @driver.message?
+    while @driver.message? || @driver.soon?
       handle
-      n += 1
-      break if n & 15 == 0 && (Time.monotonic - start).total_milliseconds >= ms
+      break if (Time.monotonic - start).total_milliseconds >= ms
     end
     settle
     true
@@ -174,7 +172,7 @@ pub class Host
     start = Time.monotonic
     until @driver.ended || (Time.monotonic - start).total_milliseconds > CLOSE_MS
       wait(50)
-      work(50_i64)
+      work(50.0)
     end
     @console.clients.each do |c|
       # PROCESS_TERMINATE. Still on this console, so the number is still that program's.

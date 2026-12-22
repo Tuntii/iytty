@@ -56,3 +56,44 @@ pub def all(t : Term) : String
   t.deselect
   s
 end
+
+# The same numbers for the same seed.
+pub class Dice
+  def initialize(@x : UInt64)
+  end
+
+  pub def below(n : Int32) : Int32
+    @x ^= @x << 13
+    @x ^= @x >> 7
+    @x ^= @x << 17
+    (@x % n.to_u64).to_i
+  end
+end
+
+FINALS = "@ABCDEFGHIJKLMPSTWXZ`abcdefghlmnpqrstu"
+PIECES = ["漢", "ş", "g\u{306}", "x\u{301}", "👨\u{200D}", "\r\n", "\t", "\b", "\e7", "\e8", "\eM", "\eD", "\e(0", "\e(B", "\ec", "\e]0;t\a", "\e]11;?\a", "\e]4;", "\eP$q", "\eP$qm\e\\", "\e[?6$p",
+          "\e[?1049h", "\e[?1049l", "\e[?6h", "\e[?6l", "\e[?1003h", "\e[?1006h", "\e[?7l", "\e[?7h", "\e[4h", "\e[4l", "\e[3J", "\e#8", "\eP", "\e\\", "\u{18}", "\u{e}", "\u{f}", "\e)0", "\e(\"", "\e(A",
+          "\e]4;1;#", "\e]10;rgb:1/22/333;?", "\e]104;", "\e]52;c;TWVy", "=\a", "\e[?5W", "\e[8;", "\e[22t", "\e[23t", "\e[?2026h"]
+
+# At least n bytes a terminal may be sent, or should not be.
+pub def noise(r : Dice, n : Int32) : Array(UInt8)
+  out_ = [] of UInt8
+  while out_.size < n
+    case r.below(6)
+    when 0
+      out_ << r.below(256).to_u8
+    when 1
+      PIECES[r.below(PIECES.size)].each_byte { |b| out_ << b }
+    when 2, 3
+      s = String.build do |io|
+        io << "\e[" << ["", "?", ">", ""][r.below(4)]
+        r.below(5).times { |i| io << [";", ":", ";"][r.below(3)] if i > 0; io << [0, 1, 2, 3, 5, 38, 48, 80, 99_999][r.below(9)] }
+        io << FINALS.byte_at(r.below(FINALS.bytesize)).to_i.chr
+      end
+      s.each_byte { |b| out_ << b }
+    else
+      r.below(30).times { out_ << (32 + r.below(95)).to_u8 }
+    end
+  end
+  out_
+end

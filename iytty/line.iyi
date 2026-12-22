@@ -131,8 +131,7 @@ pub class Line
     @chosen = -1
     s = @term.screen
     @under.each_with_index do |cells, r|
-      s.row(r).copy_from(cells)
-      s.touch(r)
+      s.edit(r).copy_from(cells)
     end
     @under = [] of Slice(Cell)
   end
@@ -182,7 +181,7 @@ pub class Line
     s = @term.screen
     # Halves of what is wide at the box's sides go too.
     s.erase(r, left, left + cols + 2, Cell.new)
-    line = s.row(r)
+    line = s.edit(r)
     line[left] = Cell.new(edge[0].ord.to_u32, 0_u32, BOX_TEXT, BOX_BACK)
     line[left + cols + 1] = Cell.new(edge[2].ord.to_u32, 0_u32, BOX_TEXT, BOX_BACK)
     fg, bg = chosen ? {BOX_BACK, BOX_TEXT} : {BOX_TEXT, BOX_BACK}

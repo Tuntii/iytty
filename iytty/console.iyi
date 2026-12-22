@@ -654,9 +654,8 @@ pub class Console
 
   # A cell keeps its character and gets another look.
   def paint(s : Screen, x : Int32, y : Int32, l : Cell) : Nil
-    c = s.row(y)[x]
-    s.row(y)[x] = Cell.new(c.cp, (c.attr & (WIDE | TAIL | PAD)) | l.attr, l.fg, l.bg)
-    s.touch(y)
+    line = s.edit(y)
+    line[x] = Cell.new(line[x].cp, (line[x].attr & (WIDE | TAIL | PAD)) | l.attr, l.fg, l.bg)
   end
 
   def fill(process : UInt64, b : Buffer, m : Bytes) : Reply
@@ -872,15 +871,14 @@ pub class Console
     kept = Slice(Cell).new(w * (y1 - y0 + 1)) { |i| s.row(y0 + i // w)[x0 + i % w] }
     blank = Cell.new(u <= 32 ? 0_u32 : picture(u), l.attr, l.fg, l.bg)
     (Math.max(y0, cy0)..Math.min(y1, cy1)).each do |y|
-      (Math.max(x0, cx0)..Math.min(x1, cx1)).each { |x| s.row(y)[x] = blank }
-      s.touch(y)
+      line = s.edit(y)
+      (Math.max(x0, cx0)..Math.min(x1, cx1)).each { |x| line[x] = blank }
     end
     kept.each_with_index do |c, i|
       x = x0 + i % w + dx
       y = y0 + i // w + dy
       next if x < cx0 || x > cx1 || y < cy0 || y > cy1
-      s.row(y)[x] = c
-      s.touch(y)
+      s.edit(y)[x] = c
     end
     s.rows.times { |y| mend(s, y) }
   end
@@ -891,7 +889,7 @@ pub class Console
     row.size.times do |x|
       a = row[x].attr
       lone = a & TAIL != 0 ? x == 0 || row[x - 1].attr & WIDE == 0 : a & WIDE != 0 && (x + 1 == row.size || row[x + 1].attr & TAIL == 0)
-      row[x] = Cell.new(0_u32, a & ~(WIDE | TAIL), row[x].fg, row[x].bg) if lone
+      s.edit(y)[x] = Cell.new(0_u32, a & ~(WIDE | TAIL), row[x].fg, row[x].bg) if lone
     end
   end
 

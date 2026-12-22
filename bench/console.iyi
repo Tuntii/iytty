@@ -18,7 +18,7 @@ busy = 0.0
 until h.ended
   h.wait(1000)
   t = Time.monotonic
-  h.work(100_i64)
+  h.work(100.0)
   busy += (Time.monotonic - t).total_milliseconds
 end
 s = (Time.monotonic - t0).total_seconds

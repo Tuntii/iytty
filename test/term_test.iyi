@@ -42,6 +42,10 @@ expect_eq cursor(feed(t, "\e[99999999999;2H")), {1, 4}, "a huge parameter"
 # Erasing.
 expect_eq text(term(5, 3, "aaaaa\r\nbbbbb\r\nccccc\e[2;3H\e[K")), "aaaaa|bb|ccccc", "EL 0"
 expect_eq text(term(5, 3, "aaaaa\r\nbbbbb\r\nccccc\e[2;3H\e[1K")), "aaaaa|   bb|ccccc", "EL 1"
+t = term(9, 2, "one two\e[3G\e[1K\r\n\r\nx")
+expect_eq line(t, 0_i64), "    two", "what is left of a row scrolls off whole"
+expect_eq text(t), "|x", "and the row that comes in is blank"
+expect_eq text(feed(term(9, 2, "\e[42mone two\e[2K\e[m\r\n"), "\r\nx")), "|x", "after a coloured one too"
 expect_eq text(term(5, 3, "aaaaa\r\nbbbbb\r\nccccc\e[2;3H\e[2K")), "aaaaa||ccccc", "EL 2"
 expect_eq text(term(5, 3, "aaaaa\r\nbbbbb\r\nccccc\e[2;3H\e[J")), "aaaaa|bb|", "ED 0"
 expect_eq text(term(5, 3, "aaaaa\r\nbbbbb\r\nccccc\e[2;3H\e[1J")), "|   bb|ccccc", "ED 1"

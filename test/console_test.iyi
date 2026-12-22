@@ -592,6 +592,12 @@ say(c, "\e[1;2H\u{301}\e[1;3H\u{301}\e[1;4H")
 call(c, 0x200000C, packed("2 2 2 2 2 2 2 2 1 1 2 2 2 2", 0, 0, 5, 3, 0, 0, 5, 3, 0, 1, 1, 0, 0xDEB3, 7))
 expect_eq text(c.term)[0, 3], "�", "by scrolling"
 
+# Much output at once leaves cells their colour: characters put into them later have it.
+c = new_console(20, 4)
+say(c, "\e[33m" + "line\r\n" * 3000)
+call(c, 0x2000012, packed("2 2 4 4", 9, 1, 2, 0), packed("2 2", 'o'.ord, 'k'.ord))
+expect_eq c.term.line(c.term.top_line + 1)[9].fg, PALETTE | 3, "a colour that was on while much was printed"
+
 # ---- Anything a program may send ----
 
 rnd = Random.new(7_u64)

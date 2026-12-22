@@ -6,46 +6,8 @@ module test/fuzz_test
 import std/slice::{Slice, Bytes}
 import iytty/term::{Term, Place}
 import iytty/cell::*
+import iytty/clusters::{Clusters}
 import test/helper::*
-
-class Random
-  def initialize(@x : UInt64)
-  end
-
-  def below(n : Int32) : Int32
-    @x ^= @x << 13
-    @x ^= @x >> 7
-    @x ^= @x << 17
-    (@x % n.to_u64).to_i
-  end
-end
-
-FINALS = "@ABCDEFGHIJKLMPSTWXZ`abcdefghlmnpqrstu"
-PIECES = ["漢", "ş", "g\u{306}", "x\u{301}", "👨\u{200D}", "\r\n", "\t", "\b", "\e7", "\e8", "\eM", "\eD", "\e(0", "\e(B", "\ec", "\e]0;t\a", "\e]11;?\a", "\e]4;", "\eP$q", "\eP$qm\e\\", "\e[?6$p",
-          "\e[?1049h", "\e[?1049l", "\e[?6h", "\e[?6l", "\e[?1003h", "\e[?1006h", "\e[?7l", "\e[?7h", "\e[4h", "\e[4l", "\e[3J", "\e#8", "\eP", "\e\\", "\u{18}", "\u{e}", "\u{f}", "\e)0", "\e(\"", "\e(A",
-          "\e]4;1;#", "\e]10;rgb:1/22/333;?", "\e]104;", "\e]52;c;TWVy", "=\a", "\e[?5W", "\e[8;", "\e[22t", "\e[23t", "\e[?2026h"]
-
-def noise(r : Random, n : Int32) : Array(UInt8)
-  out_ = [] of UInt8
-  while out_.size < n
-    case r.below(6)
-    when 0
-      out_ << r.below(256).to_u8
-    when 1
-      PIECES[r.below(PIECES.size)].each_byte { |b| out_ << b }
-    when 2, 3
-      s = String.build do |io|
-        io << "\e[" << ["", "?", ">", ""][r.below(4)]
-        r.below(5).times { |i| io << [";", ":", ";"][r.below(3)] if i > 0; io << [0, 1, 2, 3, 5, 38, 48, 80, 99_999][r.below(9)] }
-        io << FINALS.byte_at(r.below(FINALS.bytesize)).to_i.chr
-      end
-      s.each_byte { |b| out_ << b }
-    else
-      r.below(30).times { out_ << (32 + r.below(95)).to_u8 }
-    end
-  end
-  out_
-end
 
 def slice(a : Array(UInt8), from : Int32, n : Int32) : Bytes
   Slice(UInt8).new(n) { |i| a[from + i] }
@@ -71,7 +33,7 @@ def check(t : Term) : Nil
 end
 
 200.times do |seed|
-  r = Random.new((seed + 1).to_u64 &* 0x9E3779B97F4A7C15_u64 | 1_u64)
+  r = Dice.new((seed + 1).to_u64 &* 0x9E3779B97F4A7C15_u64 | 1_u64)
   cols = 2 + r.below(40)
   rows = 1 + r.below(12)
   whole = Term.new(cols, rows, 200)
@@ -111,6 +73,96 @@ end
   end
 end
 
+WORDS = ["error:", "a", "the quick brown fox", "0123456789abcdef", "ığüşöç", "ÇĞİ", "привет", "漢字仮名", "ｱｲｳ", "e\u{301}", "🙂",
+         "👨\u{200D}👩", "한글", "→", "\u{200B}", "क्षि", "   ", "\t", "\t\t", "\r", "\b", "\u{85}", "\u{7F}"]
+LOOKS = ["\e[m", "\e[0m", "\e[1;32m", "\e[38;5;123m", "\e[48;5;17m", "\e[38;2;1;2;3m", "\e[48:2::250:128:7m", "\e[7m", "\e[49m",
+         "\e[4:3m", "\e[K", "\e(B", "\e[?25l", "\e]0;name\a", "\e[2;3m", "\e[A", "\e[2K", "\e[3b", "\e[1;31", "\e[!p",
+         "\u{e}", "\u{f}", "\e)0", "\e(0", "\e(A", "\e[1;33m\e[K", "\e]4;1;#123456\a", "\e[?2026h", "\e7\e[31m\e8"]
+
+# Lines as programs print them, stranger with a higher kind.
+def print_out(r : Dice, n : Int32, kind : Int32) : Array(UInt8)
+  ends = ["\r\n", "\n", "\r\r\n"][r.below(3)]
+  out_ = [] of UInt8
+  while out_.size < n
+    r.below(9).times do
+      case r.below(6)
+      when 0, 1 then r.below(40).times { out_ << (32 + r.below(95)).to_u8 }
+      when 2, 3 then WORDS[r.below(5 + kind * 6)].each_byte { |b| out_ << b }
+      when 4    then LOOKS[r.below(1 + kind * 9)].each_byte { |b| out_ << b }
+      else           out_ << r.below(256).to_u8 if kind == 3 && r.below(9) == 0
+      end
+    end
+    ends.each_byte { |b| out_ << b }
+  end
+  out_
+end
+
+# A cell as it is seen: nothing written and a space are the same, and so are the looks of
+# blanks that show nothing.
+def seen(c : Cell) : Cell
+  return Cell.new(32_u32, c.attr & PAD) if c.blank? && c.attr & TAIL == 0
+  c.cp == 0 ? Cell.new(32_u32, c.attr, c.fg, c.bg) : c
+end
+
+# All that two terminals hold.
+def same(a : Term, b : Term, what : String) : Nil
+  expect_eq({a.cols, a.rows, a.scrollback.next, a.view, a.cursor_col, a.cursor_row}, {b.cols, b.rows, b.scrollback.next, b.view, b.cursor_col, b.cursor_row}, what)
+  expect_eq a.pen, b.pen, "#{what}: the look of what comes"
+  n = a.scrollback.first > b.scrollback.first ? a.scrollback.first : b.scrollback.first
+  while n < a.scrollback.next + a.rows
+    one = a.line(n)
+    # Both lines may be read into the same place.
+    one = Slice(Cell).new(one.size) { |x| one[x] }
+    other = b.line(n)
+    one.size.times { |x| expect false, "#{what}: line #{n} column #{x}" if seen(one[x]) != seen(other[x]) }
+    n += 1
+  end
+end
+
+# Much output at once goes straight to the scrollback; a terminal that is looked at all the
+# time makes cells of it first. Both must hold the same, whatever comes in between.
+100.times do |seed|
+  r = Dice.new((seed + 1).to_u64 &* 0xA0761D6478BD642F_u64 | 1_u64)
+  cols = 2 + r.below(r.below(3) == 0 ? 12 : 100)
+  rows = 1 + r.below(12)
+  # Few enough lines that old ones go.
+  most = seed % 27 == 0 ? 300 : 5000
+  # The same number for the same marks.
+  clusters = Clusters.new
+  fast = Term.new(cols, rows, most, clusters)
+  slow = Term.new(cols, rows, most, clusters)
+  fast.newline = slow.newline = r.below(3) > 0
+  fast.eager = slow.eager = r.below(4) == 0
+  4.times do |step|
+    data = print_out(r, most == 300 ? 50_000 : 2500, seed % 4)
+    fast.feed(slice(data, 0, data.size))
+    at = 0
+    while at < data.size
+      n = 1 + r.below(200)
+      n = data.size - at if n > data.size - at
+      slow.feed(slice(data, at, n))
+      slow.screen
+      at += n
+    end
+    what = "seed #{seed} step #{step}"
+    case r.below(5)
+    when 0
+      x, y = {r.below(cols), r.below(rows)}
+      [fast, slow].each { |t| t.move(x, y) }
+    when 1
+      n = 1 + r.below(rows)
+      [fast, slow].each { |t| t.scroll(n) }
+    when 2
+      cols = 2 + r.below(100)
+      [fast, slow].each { |t| t.resize(cols, rows) }
+    end
+    same(fast, slow, what)
+    expect fast.scrollback.size >= most || fast.scrollback.size == fast.scrollback.next, "#{what}: only #{fast.scrollback.size} lines"
+    n = r.below(3) == 0 ? r.below(100) : -5000
+    [fast, slow].each { |t| t.scroll_view(n) }
+  end
+end
+
 # The cursor's place in all there is, in cells.
 def place(t : Term) : Int64
   (t.top_line + (t.cursor_row || 0)) * t.cols + t.cursor_col
@@ -124,7 +176,7 @@ end
 # Resizing keeps the text and the cursor's place in it: writing where the cursor is and
 # then resizing gives the same text as resizing and then writing.
 600.times do |seed|
-  r = Random.new((seed + 1).to_u64 &* 0xD1342543DE82EF95_u64 | 1_u64)
+  r = Dice.new((seed + 1).to_u64 &* 0xD1342543DE82EF95_u64 | 1_u64)
   cols = 2 + r.below(40)
   rows = 1 + r.below(12)
   # Two alike until the last step.
