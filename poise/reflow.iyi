@@ -34,21 +34,16 @@ pub class Reflow
   # A yielded row is valid until the block ends.
   pub def add(cells : Slice(Cell), goes_on : Bool, & : Slice(Cell), Bool -> Nil) : Nil
     size = cells.size
-    rest = Cell.new
     if goes_on
       while size > 0 && cells[size - 1].attr & PAD != 0
         size -= 1
       end
     else
-      # Blanks at the end are not text. What they look like fills the new row's end, so a
-      # coloured bar stays as wide as the window.
-      last = cells[size - 1]
-      if empty?(last)
-        rest = Cell.new(0_u32, last.attr & 0xFF, last.fg, last.bg)
-        least = Math.min(@marks[0] + 1, size)
-        while size > least && empty?(cells[size - 1]) && cells[size - 1].same_look?(last)
-          size -= 1
-        end
+      # Blanks at the end are not text, whatever their colour. The Windows console does not
+      # wrap them either, and its rows and these must be the same ones.
+      least = Math.min(@marks[0] + 1, size)
+      while size > least && empty?(cells[size - 1])
+        size -= 1
       end
     end
     if @x == @cols
@@ -73,7 +68,12 @@ pub class Reflow
     note(size, ALL, @x)
     @marks.fill(-1)
     return if goes_on
-    @row.fill(rest, @x, @cols - @x)
+    # As many of the blanks as fit. In a wider row the last one goes on, so a coloured bar
+    # stays as wide as the window.
+    (@cols - @x).times do |k|
+      last = cells[Math.min(size + k, cells.size - 1)]
+      @row[@x + k] = empty?(last) ? Cell.new(0_u32, last.attr & 0xFF, last.fg, last.bg) : Cell.new
+    end
     yield @row, false
     turn
   end

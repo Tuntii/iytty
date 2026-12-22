@@ -75,6 +75,16 @@ t.resize(6, 3)
 expect_eq text(t), "bar|x|", "narrower"
 t.resize(12, 3)
 expect_eq t.line(t.top_line)[11].bg, PALETTE | 4, "wider"
+# Nor does one in many colours, in one step or in many: the console does not wrap it, and
+# rows below would no longer be where the console has them.
+bar = String.build { |io| 8.times { |i| io << "\e[4" << i % 8 << "m " } } + "\e[m\r\nx"
+[[5], [7, 6, 5]].each do |steps|
+  t = term(8, 3, bar)
+  steps.each { |cols| t.resize(cols, 3) }
+  expect_eq text(t), "|x|", "in #{steps.size} steps"
+  expect_eq cursor(t), {1, 1}, "the cursor after #{steps.size} steps"
+  5.times { |i| expect_eq t.line(t.top_line)[i].bg, PALETTE | i, "colour #{i} after #{steps.size} steps" }
+end
 
 # A program on the alternate screen: the shell's cursor waits in the right place.
 t = term(10, 5, "abcdefghij\r\n$ vi a.b\e[?1049h\e[4;4H\e7full")
