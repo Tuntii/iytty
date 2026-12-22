@@ -91,6 +91,36 @@ expect t.selected(4_i64).nil?, "a line outside"
 t.deselect
 expect_eq t.selected_text, "", "nothing"
 
+# Words: what a double click selects.
+def word(t : Term, line : Int32, col : Int32, line2 : Int32 = line, col2 : Int32 = col) : String?
+  t.select_words(Place.new(line.to_i64, col), Place.new(line2.to_i64, col2))
+  t.selection ? t.selected_text : nil
+end
+t = term(80, 3, "cd C:\\Users\\ığ-x_1 \"a b\" (see https://iyi.dev/a?b=c#d), x.c:12;y|z")
+expect_eq word(t, 0, 0), "cd", "the first"
+expect_eq word(t, 0, 9), "C:\\Users\\ığ-x_1", "a path"
+expect_eq word(t, 0, 3), "C:\\Users\\ığ-x_1", "from its first letter"
+expect_eq word(t, 0, 17), "C:\\Users\\ığ-x_1", "and its last"
+expect_eq word(t, 0, 20), "a", "quotes end it"
+expect_eq word(t, 0, 19), "\"", "a quote is alone"
+expect_eq word(t, 0, 35), "https://iyi.dev/a?b=c#d", "an address"
+expect_eq word(t, 0, 57), "x.c:12", "a place in a file"
+expect_eq word(t, 0, 2), nil, "a blank is no word"
+expect_eq word(t, 2, 5), nil, "nor is what nothing was written to"
+expect_eq word(t, 0, 0, 0, 9), "cd C:\\Users\\ığ-x_1", "two words and all between"
+expect_eq word(t, 0, 9, 0, 1), "cd C:\\Users\\ığ-x_1", "backwards"
+expect_eq word(t, 0, 9, 0, 2), " C:\\Users\\ığ-x_1", "to a blank"
+# Over the end of rows, into the scrollback, with a cell left over before a two-cell character.
+t = term(6, 2, "a bcd漢字fghijk l")
+expect_eq({t.scrollback.size, text(t)}, {1, "漢字fg|hijk l"}, "three rows")
+3.times { |r| expect_eq word(t, r, 3), "bcd漢字fghijk", "from row #{r}" }
+expect_eq word(t, 1, 1), "bcd漢字fghijk", "from a right half"
+t = term(6, 3, "abcdef\r\nghi")
+expect_eq word(t, 0, 5), "abcdef", "a full row that ends its line"
+expect_eq word(t, 1, 0), "ghi", "and the next line"
+t = term(4, 2, "abcdefghijkl\e[?1049h\e[Hmnop")
+expect_eq word(t, 1, 0), "mnop", "the alternate screen does not go on from the scrollback"
+
 # Resizing.
 t = term(6, 4, "one\r\ntwo\r\nthree\r\nfour")
 t.resize(6, 2)

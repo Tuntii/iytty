@@ -55,7 +55,7 @@ so Windows may ask before it runs it the first time.
 
 | | |
 |---|---|
-| Select | drag |
+| Select | drag; double click for a word, and drag on for more of them |
 | Copy | Ctrl+Shift+C, or right click with a selection |
 | Paste | Ctrl+Shift+V, or right click without one |
 | Scroll | wheel, Shift+PageUp, Shift+PageDown |
@@ -180,7 +180,7 @@ much, as above.
   eight marks at most, and a program that reads the screen back gets it without those that
   do not combine with it.
 - Programs get mouse events in the SGR form (mode 1006 with 1000, 1002 or 1003) or as the
-  console's own records, without double clicks, and none while the view is scrolled back.
+  console's own records, and none while the view is scrolled back.
 - `doskey` macros do nothing, and F7 shows no list of the lines typed. The arrow keys, F3 and
   F8 do find them.
 - A program that sets the console's font is told it worked, and nothing changes.
@@ -188,8 +188,9 @@ much, as above.
   key; it does the same with no terminal involved.
 - Git for Windows' `cat` (its runtime 3.6.5) leaves out a character every 32 KB, in Windows'
   own console too.
-- There is no word selection by double click and no scroll bar.
-- The font is Cascadia Mono, or Consolas where that is missing, at 12 points.
+- There is no selection of a line by triple click and no scroll bar.
+- The font is Cascadia Mono, or Consolas where that is missing. Its size is 12 points again
+  the next time iytty starts.
 
 ## License
 

@@ -55,7 +55,7 @@ pub struct Record
   end
 
   # Buttons: 1 left, 2 right, 4 middle, and how far the wheel turned in the high half.
-  # What: 0 a button, 1 a move, 4 the wheel.
+  # What: 0 a button, 1 a move, 2 a double click's second press, 4 the wheel.
   pub def self.mouse(col : Int32, row : Int32, buttons : UInt32, held : UInt32, what : UInt32) : Record
     Record.new(MOUSE_EVENT, col.to_u32 | row.to_u32 << 16, buttons, held, what)
   end

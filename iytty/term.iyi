@@ -23,6 +23,9 @@ pub MAX_ROWS = 500
 MAX_PARAMS = 32
 MAX_TITLE  = 1024
 
+# Where a word ends, besides at blanks. Not at what paths, addresses and `file.c:12` have.
+WORD_ENDS = "\"'`,;|()[]{}<>│".chars.map { |c| c.ord.to_u32 }
+
 # DEC special graphics, for the bytes 0x60 to 0x7E.
 GRAPHICS = "◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·".chars
 
@@ -169,6 +172,62 @@ pub class Term
     touch_all
   end
 
+  # Selects the words at both places and all between; nothing if there are none.
+  pub def select_words(a : Place, b : Place) : Nil
+    a, b = b, a if b.before?(a)
+    one = word(a)
+    two = word(b)
+    return deselect unless one || two
+    self.select(one ? one[0] : a, two ? two[1] : b)
+  end
+
+  # The first and the last cell of the word at a place, over the ends of wrapped rows; nil
+  # for a blank. What ends a word is one by itself.
+  def word(p : Place) : Tuple(Place, Place)?
+    c = row_at(p.line)[0][p.col]
+    return {p, p} if WORD_ENDS.includes?(c.cp)
+    in_word?(c) ? {word_end(p, -1), word_end(p, 1)} : nil
+  end
+
+  def word_end(p : Place, step : Int32) : Place
+    n = p.line
+    x = p.col
+    cells, goes_on = row_at(n)
+    # The alternate screen's first row does not go on from the scrollback.
+    first = alternate? ? @scrollback.next : @scrollback.first
+    loop do
+      x += step
+      if x < 0
+        break if n == first
+        n -= 1
+        cells, goes_on = row_at(n)
+        break unless goes_on
+        x = cols - 1
+      elsif x == cols
+        break if !goes_on || n == @scrollback.next + rows - 1
+        n += 1
+        cells, goes_on = row_at(n)
+        x = 0
+      end
+      break unless in_word?(cells[x])
+      p = Place.new(n, x)
+    end
+    p
+  end
+
+  # A right half belongs to its left one, and a cell left over at a row's end to the word
+  # that goes on in the next.
+  def in_word?(c : Cell) : Bool
+    c.attr & (TAIL | PAD) != 0 || (c.cp > 32 && !WORD_ENDS.includes?(c.cp))
+  end
+
+  # The cells of line n, valid until the next call, and whether it goes on in the next.
+  def row_at(n : Int64) : Tuple(Slice(Cell), Bool)
+    r = n - @scrollback.next
+    return {@s.row(r.to_i), @s.wrapped?(r.to_i)} if r >= 0 && r < rows
+    {@scratch, @scrollback.read(n, @scratch)}
+  end
+
   pub def deselect : Nil
     return if @selection.nil?
     @selection = nil
@@ -194,15 +253,7 @@ pub class Term
     String.build do |io|
       n = from
       while n <= to
-        goes_on = false
-        cells = @scratch
-        r = n - @scrollback.next
-        if r >= 0
-          cells = @s.row(r.to_i)
-          goes_on = @s.wrapped?(r.to_i)
-        else
-          goes_on = @scrollback.read(n, @scratch)
-        end
+        cells, goes_on = row_at(n)
         x0, x1 = selected(n) || {0, 0}
         while x1 > x0 && (goes_on ? cells[x1 - 1].attr & PAD != 0 : cells[x1 - 1].cp <= 32 && cells[x1 - 1].attr & TAIL == 0)
           x1 -= 1
