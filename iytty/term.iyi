@@ -666,13 +666,20 @@ pub class Term
       return
     end
     if @mark != 0
-      return unless @mark == '?'.ord || (@mark == '>'.ord && b == 'c'.ord)
+      if @mark == '>'.ord
+        return if arg(0) != 0
+        @reply += "\e[>0;0;0c" if b == 'c'.ord
+        @reply += "\eP>|iytty\e\\" if b == 'q'.ord
+        return
+      end
+      return unless @mark == '?'.ord
       case b
       when 'h'.ord then @count.times { |i| mode(@params[i], true) }
       when 'l'.ord then @count.times { |i| mode(@params[i], false) }
       when 'J'.ord then erase_display(arg(0))
       when 'K'.ord then erase_line(arg(0))
-      when 'c'.ord then @reply += "\e[>0;0;0c" if @mark == '>'.ord && arg(0) == 0
+      # Whether the colours are dark (1) or light (2): they are always dark.
+      when 'n'.ord then @reply += "\e[?997;1n" if arg(0) == 996
       end
       return
     end

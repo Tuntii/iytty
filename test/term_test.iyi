@@ -99,6 +99,8 @@ expect_eq text(t), "one|two!", "the main screen and its cursor come back"
 expect_eq term(5, 5, "\e[2;3H\e[6n\e[5n").take_reply, "\e[2;3R\e[0n", "DSR"
 expect term(5, 5, "\e[c").take_reply.starts_with?("\e[?62"), "DA"
 expect_eq term(5, 5, "\e[=c\e[?1;2c").take_reply, "", "other marks get no answer"
+expect_eq term(5, 5, "\e[>q\e[>0q\e[>1q").take_reply, "\eP>|iytty\e\\" * 2, "the terminal's name"
+expect_eq term(5, 5, "\e[?996n\e[?995n").take_reply, "\e[?997;1n", "dark colours"
 
 # Modes the window asks for.
 t = term(5, 1, "\e[?1h\e[?2004h\e[?25l\e[5 q")
