@@ -97,11 +97,9 @@ pub class Host
   pub def work(ms : Int64) : Bool
     return false unless @driver.message?
     start = Time.monotonic
-    n = 0
-    while @driver.message?
+    while @driver.message? || @driver.soon?
       handle
-      n += 1
-      break if n & 15 == 0 && (Time.monotonic - start).total_milliseconds >= ms
+      break if (Time.monotonic - start).total_milliseconds >= ms
     end
     settle
     true

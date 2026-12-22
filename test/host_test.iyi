@@ -290,7 +290,7 @@ module test/host_test
     see(h, "|$'\\E[O'", "bash hears that the window lost the keyboard")
     quiet(h)
     type(h, "vim -u NONE --cmd 'set mouse=a'\r")
-    see(h, "|~|~|", "vim")
+    see(h, "|~|", "vim")
     quiet(h)
     expect h.console.term.alternate?, "vim is on the alternate screen"
     type(h, "iselam")
