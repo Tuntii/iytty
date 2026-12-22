@@ -17,7 +17,7 @@ export default {
     [
       "@semantic-release/github",
       {
-        assets: [{ path: "poise.exe" }],
+        assets: [{ path: "iytty.exe" }],
         successComment: false,
         failTitle: false,
       },

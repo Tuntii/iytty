@@ -1,12 +1,12 @@
 # Lays rows out for another width. Rows that wrapping joined are one line of text, and
 # that line is wrapped anew.
 
-module poise/reflow
+module iytty/reflow
 
 import std/slice::{Slice}
 import std/math::{Math}
 import std/static_array
-import poise/cell::*
+import iytty/cell::*
 
 pub class Reflow
   # Rows given out so far; the one being filled has this number.

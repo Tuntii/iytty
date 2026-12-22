@@ -1,4 +1,4 @@
-# Why poise draws its own text: the same frame as bench/render.iyi on kilim's canvas,
+# Why iytty draws its own text: the same frame as bench/render.iyi on kilim's canvas,
 # one text call per cell, since kilim 0.14's only font is not monospaced. Windows only.
 # Run: iyi run --release bench/kilim_grid.iyi
 

@@ -3,14 +3,14 @@
 # newest lines, so a full scrollback allocates nothing.
 
 @[Unsafe("a line of plain ASCII is packed through raw pointers: every line of a large output goes this way")]
-module poise/scrollback
+module iytty/scrollback
 
 import std/deque::{Deque}
 import std/math::{Math}
 import std/slice::{Slice, Bytes}
-import poise/cell::*
-import poise/reflow::{Reflow}
-import poise/width::{width}
+import iytty/cell::*
+import iytty/reflow::{Reflow}
+import iytty/width::{width}
 
 CHUNK = 65_536
 # A run is cells (2 bytes), attributes (2), foreground (4) and background (4).

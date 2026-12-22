@@ -2,8 +2,8 @@
 
 module test/term_test
 
-import poise/term::{Term, CursorShape, MouseAct}
-import poise/cell::*
+import iytty/term::{Term, CursorShape, MouseAct}
+import iytty/cell::*
 import test/helper::*
 
 def cell(t : Term, x : Int32, y : Int32) : Cell

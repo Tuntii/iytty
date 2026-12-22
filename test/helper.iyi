@@ -3,8 +3,8 @@
 module test/helper
 
 import std/slice::{Bytes}
-import poise/term::{Term, Place}
-import poise/cell::*
+import iytty/term::{Term, Place}
+import iytty/cell::*
 
 pub def expect(ok : Bool, what : String) : Nil
   return if ok

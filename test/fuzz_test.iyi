@@ -4,8 +4,8 @@
 module test/fuzz_test
 
 import std/slice::{Slice, Bytes}
-import poise/term::{Term, Place}
-import poise/cell::*
+import iytty/term::{Term, Place}
+import iytty/cell::*
 import test/helper::*
 
 class Random

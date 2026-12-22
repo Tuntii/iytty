@@ -2,12 +2,12 @@
 # index, so scrolling moves row numbers, not cells.
 
 @[Unsafe("rows are written through a raw pointer once their bounds are checked: the parser's inner loop")]
-module poise/screen
+module iytty/screen
 
 import std/slice::{Slice, Bytes}
 import std/math::{Math}
-import poise/cell::*
-import poise/reflow::{Reflow}
+import iytty/cell::*
+import iytty/reflow::{Reflow}
 
 # What ESC 7 keeps.
 pub struct Saved

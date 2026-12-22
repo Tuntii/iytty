@@ -2,7 +2,7 @@
 
 module test/keys_test
 
-import poise/keys::{Key, key_sequence}
+import iytty/keys::{Key, key_sequence}
 import test/helper::*
 
 [

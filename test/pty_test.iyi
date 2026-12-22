@@ -4,8 +4,8 @@ module test/pty_test
 
 {% if flag?(:win32) %}
   import std/time::{Time}
-  import poise/term::{Term}
-  import poise/win/pty::{Pty, PtyError}
+  import iytty/term::{Term}
+  import iytty/win/pty::{Pty, PtyError}
   import test/helper::*
 
   # Reads into the terminal until it shows the text; false if that takes over five seconds.
@@ -22,7 +22,7 @@ module test/pty_test
     false
   end
 
-  missing = Pty.start("poise-no-such-program.exe", 60, 20)
+  missing = Pty.start("iytty-no-such-program.exe", 60, 20)
   expect missing.is_a?(PtyError) && missing.message.starts_with?("cannot run"), "a program that is not there"
 
   t = Term.new(60, 20)

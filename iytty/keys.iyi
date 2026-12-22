@@ -1,6 +1,6 @@
 # What the keys that are not text send to the shell.
 
-module poise/keys
+module iytty/keys
 
 pub enum Key
   Up

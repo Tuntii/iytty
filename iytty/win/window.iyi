@@ -2,23 +2,23 @@
 # thread that sleeps until one of them has something.
 
 @[Unsafe("drives a Win32 window, its message loop and the clipboard")]
-module poise/win/window
+module iytty/win/window
 
 import std/box::{Box}
 import std/float
 import std/math::{Math}
 import github.com/tuntii/kilim/kilim/win32::*
-import poise/keys::{Key, key_sequence}
-import poise/term::{Term, Place, MouseAct}
-import poise/win/pty::{Pty, PtyError}
-import poise/win/renderer::{Renderer, fail}
+import iytty/keys::{Key, key_sequence}
+import iytty/term::{Term, Place, MouseAct}
+import iytty/win/pty::{Pty, PtyError}
+import iytty/win/renderer::{Renderer, fail}
 
 # A program with a window and no console. The compiler's runtime (vcruntime140.dll) does not
 # come with Windows, so these functions of it are linked in, before iyi asks for the DLL.
 @[Link(ldflags: "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup")]
 @[Link(ldflags: "/INCLUDE:__C_specific_handler /INCLUDE:__current_exception /INCLUDE:__current_exception_context /INCLUDE:__std_type_info_destroy_list libvcruntime.lib")]
 @[Link("user32")]
-lib ::LibPoise
+lib ::LibIytty
   fun SetWindowTextW(hwnd : Void*, text : UInt16*) : Int32
   fun SetTimer(hwnd : Void*, id : UInt64, ms : UInt32, callback : Void*) : UInt64
   fun KillTimer(hwnd : Void*, id : UInt64) : Int32
@@ -56,7 +56,7 @@ pub class Window
   # Opens a window with the command running in it.
   def initialize(command : String)
     @term = Term.new(COLS, ROWS)
-    @cls = wide("poise")
+    @cls = wide("iytty")
     LibWin.SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
     inst = LibWin.GetModuleHandleW(Pointer(UInt16).new(0_u64))
     wc = LibWin::WndClassExW.new
@@ -128,7 +128,7 @@ pub class Window
     if @term.title != @title
       @title = @term.title
       t = wide(@title)
-      LibPoise.SetWindowTextW(@hwnd, t.to_unsafe)
+      LibIytty.SetWindowTextW(@hwnd, t.to_unsafe)
     end
     draw if @changed && now >= @next_frame
   end
@@ -175,10 +175,10 @@ pub class Window
       return 0_i64
     when WM_ENTERSIZEMOVE
       # Windows runs its own loop until the frame is let go; the timer keeps ours going.
-      LibPoise.SetTimer(@hwnd, 1_u64, FRAME_MS.to_u32, null)
+      LibIytty.SetTimer(@hwnd, 1_u64, FRAME_MS.to_u32, null)
       return 0_i64
     when WM_EXITSIZEMOVE
-      LibPoise.KillTimer(@hwnd, 1_u64)
+      LibIytty.KillTimer(@hwnd, 1_u64)
       return 0_i64
     when WM_TIMER
       work

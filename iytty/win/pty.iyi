@@ -2,7 +2,7 @@
 # one thread waits for the program and for the window at once.
 
 @[Unsafe("starts a process on a pseudo console through kernel32 and hands it raw buffers")]
-module poise/win/pty
+module iytty/win/pty
 
 import std/deque::{Deque}
 import std/slice::{Slice, Bytes}
@@ -17,7 +17,7 @@ lib ::LibPty
     event : Void*
   end
 
-  # STARTUPINFOEXW, the fields poise does not set left as space.
+  # STARTUPINFOEXW, the fields iytty does not set left as space.
   struct StartupInfoEx
     size : UInt32
     pad : UInt32
@@ -91,7 +91,7 @@ pub class Pty
 
   # Runs a command line on a console of that size.
   pub def self.start(command : String, cols : Int32, rows : Int32) : Pty | PtyError
-    name = "\\\\.\\pipe\\poise-#{LibPty.GetCurrentProcessId}"
+    name = "\\\\.\\pipe\\iytty-#{LibPty.GetCurrentProcessId}"
     # PIPE_ACCESS_INBOUND 1 and OUTBOUND 2, FILE_FLAG_OVERLAPPED, FILE_FLAG_FIRST_PIPE_INSTANCE;
     # PIPE_REJECT_REMOTE_CLIENTS 8. GENERIC_WRITE 0x40000000, GENERIC_READ 0x80000000, OPEN_EXISTING 3.
     from_w = wide("#{name}-out")
@@ -125,12 +125,12 @@ pub class Pty
     return Pty.failed("UpdateProcThreadAttribute") if LibPty.UpdateProcThreadAttribute(list, 0, 0x20016_u64, @console, 8_u64, null, null) == 0
     startup = LibPty::StartupInfoEx.new
     startup.size = sizeof(LibPty::StartupInfoEx).to_u32
-    # STARTF_USESTDHANDLES with no handles: the program must not get poise's own.
+    # STARTF_USESTDHANDLES with no handles: the program must not get iytty's own.
     startup.flags = 0x100_u32
     startup.attributes = list
     info = LibPty::ProcessInfo.new
     line = wide(command)
-    # Whoever started poise may have set it to ignore Ctrl+C, which the program would inherit.
+    # Whoever started iytty may have set it to ignore Ctrl+C, which the program would inherit.
     LibPty.SetConsoleCtrlHandler(null, 0)
     # EXTENDED_STARTUPINFO_PRESENT
     ok = LibPty.CreateProcessW(Pointer(UInt16).new(0_u64), line.to_unsafe, null, null, 0, 0x80000, null,

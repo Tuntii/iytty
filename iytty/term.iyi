@@ -2,17 +2,17 @@
 # system; `feed` it output, draw its rows, send `take_reply` back.
 
 @[Unsafe("output is scanned for plain text through a raw pointer, inside the slice it came in")]
-module poise/term
+module iytty/term
 
 import std/math::{Math}
 import std/slice::{Slice, Bytes}
 import std/static_array
 import std/text
 import std/unicode::{Unicode}
-import poise/cell::*
-import poise/screen::{Screen, Saved}
-import poise/scrollback::{Scrollback}
-import poise/width::{width}
+import iytty/cell::*
+import iytty/screen::{Screen, Saved}
+import iytty/scrollback::{Scrollback}
+import iytty/width::{width}
 
 # Two, so that every character fits.
 MIN_COLS = 2

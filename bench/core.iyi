@@ -6,7 +6,7 @@ module bench/core
 import std/float
 import std/slice::{Slice, Bytes}
 import std/time::{Time}
-import poise/term::{Term}
+import iytty/term::{Term}
 
 COLS = 120
 ROWS = 30

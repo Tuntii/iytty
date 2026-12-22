@@ -5,8 +5,8 @@ module bench/console
 
 import std/float
 import std/time::{Time}
-import poise/term::{Term}
-import poise/win/pty::{Pty, PtyError}
+import iytty/term::{Term}
+import iytty/win/pty::{Pty, PtyError}
 
 t = Term.new(120, 30)
 p = Pty.start(Program.args.join(" "), 120, 30)

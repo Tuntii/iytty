@@ -2,8 +2,8 @@
 
 module test/reflow_test
 
-import poise/cell::*
-import poise/term::{Term, Place}
+import iytty/cell::*
+import iytty/term::{Term, Place}
 import test/helper::*
 
 # Narrower and wide again, on the screen.
