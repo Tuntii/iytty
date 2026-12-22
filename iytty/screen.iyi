@@ -104,7 +104,7 @@ pub class Screen
 
   # The last cell stays unused: a two-cell character that came there wraps.
   pub def pad : Nil
-    erase(@y, @cols - 1, @cols, 0_u32)
+    erase(@y, @cols - 1, @cols, Cell.new)
     row(@y)[@cols - 1] = Cell.new(0_u32, PAD)
   end
 
@@ -114,28 +114,28 @@ pub class Screen
     line[to] = Cell.new if to > 0 && to < @cols && line[to].attr & TAIL != 0
   end
 
-  # Clears [from, to) of row r to blank cells of background bg.
-  pub def erase(r : Int32, from : Int32, to : Int32, bg : UInt32) : Nil
+  # Clears [from, to) of row r: makes each cell the blank one.
+  pub def erase(r : Int32, from : Int32, to : Int32, blank : Cell) : Nil
     from = Math.max(from, 0)
     to = Math.min(to, @cols)
     return if from >= to
     line = row(r)
     split(line, from, to)
-    line.fill(Cell.new(0_u32, 0_u32, 0_u32, bg), from, to - from)
+    line.fill(blank, from, to - from)
     wrap(r, false) if to == @cols
     @dirty[r] = true
   end
 
   # Moves rows top..bottom up by n; the rows that come in are blank.
-  pub def scroll_up(top : Int32, bottom : Int32, n : Int32, bg : UInt32) : Nil
-    turn(top, bottom, Math.min(n, bottom - top + 1), bg, true)
+  pub def scroll_up(top : Int32, bottom : Int32, n : Int32, blank : Cell) : Nil
+    turn(top, bottom, Math.min(n, bottom - top + 1), blank, true)
   end
 
-  pub def scroll_down(top : Int32, bottom : Int32, n : Int32, bg : UInt32) : Nil
-    turn(top, bottom, Math.min(n, bottom - top + 1), bg, false)
+  pub def scroll_down(top : Int32, bottom : Int32, n : Int32, blank : Cell) : Nil
+    turn(top, bottom, Math.min(n, bottom - top + 1), blank, false)
   end
 
-  def turn(top : Int32, bottom : Int32, n : Int32, bg : UInt32, up : Bool) : Nil
+  def turn(top : Int32, bottom : Int32, n : Int32, blank : Cell, up : Bool) : Nil
     return if n <= 0
     n.times do
       if up
@@ -156,7 +156,6 @@ pub class Screen
         @index[top] = gone
       end
       into = @cells[gone * @cols, @cols].to_unsafe
-      blank = Cell.new(0_u32, 0_u32, 0_u32, bg)
       i = 0
       while i < @cols
         into[i] = blank
@@ -168,7 +167,7 @@ pub class Screen
   end
 
   # Opens (n > 0) or closes (n < 0) |n| cells at the cursor.
-  pub def shift(n : Int32, bg : UInt32) : Nil
+  pub def shift(n : Int32, blank : Cell) : Nil
     line = row(@y)
     k = Math.min(n.abs, @cols - @x)
     return if k == 0
@@ -181,7 +180,7 @@ pub class Screen
         line[i] = line[i - k]
         i -= 1
       end
-      line.fill(Cell.new(0_u32, 0_u32, 0_u32, bg), @x, k)
+      line.fill(blank, @x, k)
     else
       split(line, @x + k, @x + k)
       i = @x
@@ -189,7 +188,7 @@ pub class Screen
         line[i] = line[i + k]
         i += 1
       end
-      line.fill(Cell.new(0_u32, 0_u32, 0_u32, bg), @cols - k, k)
+      line.fill(blank, @cols - k, k)
     end
     wrap(@y, false)
     @dirty[@y] = true
@@ -237,7 +236,7 @@ pub class Screen
   # Moves everything down by n rows. The block fills those that come in at the top, the
   # lowest first, and answers whether each is wrapped.
   pub def lower(n : Int32, & : Slice(Cell) -> Bool) : Nil
-    scroll_down(0, @rows - 1, n, 0_u32)
+    scroll_down(0, @rows - 1, n, Cell.new)
     r = n
     while r > 0
       r -= 1

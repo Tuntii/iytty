@@ -160,3 +160,10 @@ expect_eq text(term(9, 1, "\e(0lqk\e(Bq")), "┌─┐q", "line drawing"
 expect_eq text(term(9, 1, "a\e[3\r1mb")), "b", "a control character inside a sequence"
 expect_eq text(term(9, 1, "a\e[31\u{18}mb")), "amb", "CAN ends a sequence"
 expect_eq text(term(2, 2, "\e#8")), "EE|EE", "DECALN"
+
+# What is cleared keeps the colours of the moment, the text's too: Windows' calls write
+# characters into cells and leave their colours.
+{"\e[2J", "\e[K", "\e[X", "\e[@", "\eM", "\e[2;1H\n\e[2;1H"}.each do |how|
+  t = term(3, 2, "\e[33;44m#{how}")
+  expect_eq t.line(t.top_line + t.screen.y)[0], Cell.new(0_u32, 0_u32, PALETTE | 3, PALETTE | 4), "colours of what #{how[1, 9]} clears"
+end

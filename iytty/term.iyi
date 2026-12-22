@@ -527,7 +527,7 @@ pub class Term
         @s.x = @s.cols - w
       end
     end
-    @s.shift(w, @bg) if @insert
+    @s.shift(w, blank) if @insert
     @s.put(@s.x, cp.to_u32, w == 2, @attr, @fg, @bg)
     if @s.x + w < @s.cols
       @s.x += w
@@ -628,7 +628,7 @@ pub class Term
   def reverse_index : Nil
     @s.wrap_next = false
     if @s.y == @s.top
-      @s.scroll_down(@s.top, @s.bottom, 1, @bg)
+      @s.scroll_down(@s.top, @s.bottom, 1, blank)
     elsif @s.y > 0
       @s.y -= 1
     end
@@ -638,7 +638,7 @@ pub class Term
   pub def scroll(n : Int32) : Nil
     n = Math.min(n, @s.bottom - @s.top + 1)
     n.times { |r| keep(r) } if @s.top == 0 && !alternate?
-    @s.scroll_up(@s.top, @s.bottom, n, @bg)
+    @s.scroll_up(@s.top, @s.bottom, n, blank)
   end
 
   def escape(b : UInt8) : Nil
@@ -845,7 +845,7 @@ pub class Term
     end
     n = arg(0, 1)
     case b
-    when '@'.ord then @s.wrap_next = false; @s.shift(n, @bg)
+    when '@'.ord then @s.wrap_next = false; @s.shift(n, blank)
     when 'A'.ord then up(n)
     when 'B'.ord, 'e'.ord then down(n)
     when 'C'.ord, 'a'.ord then move(@s.x + n, @s.y)
@@ -859,10 +859,10 @@ pub class Term
     when 'K'.ord then erase_line(arg(0))
     when 'L'.ord then insert_lines(n, true)
     when 'M'.ord then insert_lines(n, false)
-    when 'P'.ord then @s.wrap_next = false; @s.shift(-n, @bg)
+    when 'P'.ord then @s.wrap_next = false; @s.shift(-n, blank)
     when 'S'.ord then scroll(n)
-    when 'T'.ord then @s.scroll_down(@s.top, @s.bottom, n, @bg)
-    when 'X'.ord then @s.wrap_next = false; @s.erase(@s.y, @s.x, @s.x + n, @bg)
+    when 'T'.ord then @s.scroll_down(@s.top, @s.bottom, n, blank)
+    when 'X'.ord then @s.wrap_next = false; @s.erase(@s.y, @s.x, @s.x + n, blank)
     when 'Z'.ord then tab(-n)
     when 'b'.ord then repeat(n)
     when 'c'.ord then @reply += "\e[?62;22c" if arg(0) == 0
@@ -905,18 +905,24 @@ pub class Term
     @s.x = 0
     @s.wrap_next = false
     if insert
-      @s.scroll_down(@s.y, @s.bottom, n, @bg)
+      @s.scroll_down(@s.y, @s.bottom, n, blank)
     else
-      @s.scroll_up(@s.y, @s.bottom, n, @bg)
+      @s.scroll_up(@s.y, @s.bottom, n, blank)
     end
+  end
+
+  # What is cleared keeps the colours of the moment: Windows' calls write characters into
+  # cells and leave those.
+  def blank : Cell
+    Cell.new(0_u32, 0_u32, @fg, @bg)
   end
 
   def erase_line(how : Int32) : Nil
     @s.wrap_next = false
     case how
-    when 0 then @s.erase(@s.y, @s.x, cols, @bg)
-    when 1 then @s.erase(@s.y, 0, @s.x + 1, @bg)
-    when 2 then @s.erase(@s.y, 0, cols, @bg)
+    when 0 then @s.erase(@s.y, @s.x, cols, blank)
+    when 1 then @s.erase(@s.y, 0, @s.x + 1, blank)
+    when 2 then @s.erase(@s.y, 0, cols, blank)
     end
   end
 
@@ -926,13 +932,13 @@ pub class Term
     @scrollback.cut if !alternate? && (how == 2 || (how == 0 && @s.x == 0 && @s.y == 0))
     case how
     when 0
-      @s.erase(@s.y, @s.x, cols, @bg)
-      (@s.y + 1...rows).each { |r| @s.erase(r, 0, cols, @bg) }
+      @s.erase(@s.y, @s.x, cols, blank)
+      (@s.y + 1...rows).each { |r| @s.erase(r, 0, cols, blank) }
     when 1
-      (0...@s.y).each { |r| @s.erase(r, 0, cols, @bg) }
-      @s.erase(@s.y, 0, @s.x + 1, @bg)
+      (0...@s.y).each { |r| @s.erase(r, 0, cols, blank) }
+      @s.erase(@s.y, 0, @s.x + 1, blank)
     when 2
-      rows.times { |r| @s.erase(r, 0, cols, @bg) }
+      rows.times { |r| @s.erase(r, 0, cols, blank) }
     when 3
       @scrollback.clear
       @view = 0
@@ -992,7 +998,7 @@ pub class Term
     y = @s.y
     @s = on ? @alt : @main
     @on_alt = on
-    rows.times { |r| @s.erase(r, 0, cols, 0_u32) } if on
+    rows.times { |r| @s.erase(r, 0, cols, Cell.new) } if on
     move(x, y)
     @view = 0
     @selection = nil

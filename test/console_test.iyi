@@ -334,7 +334,10 @@ end
 
 c = new_console
 say(c, "\e[38;5;196mA\e[48;5;21mB\e[38;5;244;48;5;17mC\e[0;38;2;255;128;0mD\e[48;2;10;200;30mE\e[38;2;1;1;1mF")
-expect_eq looks(c, 6), [0x0C, 0x9C, 0x18, 0x06, 0xA6, 0xA0], "colours past the sixteen are told as the nearest"
+expect_eq looks(c, 6), [0x0C, 0x9C, 0x18, 0x06, 0xA6, 0xA0], "colours past the sixteen are told as one of them"
+c = new_console
+say(c, "\e[38;5;130mA\e[38;2;102;217;239mB\e[38;2;230;219;116mC\e[38;5;81mD")
+expect_eq looks(c, 4), [0x04, 0x0B, 0x0E, 0x0B], "as Windows' own table has it"
 c = new_console
 say(c, "\e[1mA\e[31mB\e[22mC\e[2mD\e[1;94mE")
 expect_eq looks(c, 5), [0x0F, 0x0C, 0x04, 0x04, 0x09], "bold is told as bright"

@@ -43,10 +43,12 @@ BYTE = 0x10000_u32
 pub CTRL_C     = 0
 pub CTRL_BREAK = 1
 
-# The sixteen of the first PCs. Which of them a colour is most like is what Windows tells
-# programs, whatever it draws them in.
-FIRST_COLOURS = [0x000000, 0x000080, 0x008000, 0x008080, 0x800000, 0x800080, 0x808000, 0xC0C0C0,
-                 0x808080, 0x0000FF, 0x00FF00, 0x00FFFF, 0xFF0000, 0xFF00FF, 0xFFFF00, 0xFFFFFF]
+# Which of the sixteen Windows tells programs a colour is: a digit for each colour of eight
+# bits, three of red, three of green and two of blue.
+TOLD = "0119001121112819223322B3AABBAAAB0511001181112819223322B3AAABAAAB" \
+       "5551451188192899223322B3AABBAAAB45514551855188992289A2B3AABBAAAB" \
+       "4D554D554DDD68D96889AAB3AABBAAAB4DDD4DDD4CDD6CDD66896677AEE7AAEB" \
+       "4CDD4CDD4CDD6CCD66C766776EE7EEEFCCDDCCDDCCCDCCCD6CC766776EE7EEEF"
 
 # What the code page of the first PCs shows for the characters below the blank.
 PICTURES = " ☺☻♥♦♣♠•◘○◙♂♀♪♫☼►◄↕‼¶§▬↨↑↓→←∟↔▲▼".chars.map { |c| c.ord.to_u32 }
@@ -567,23 +569,11 @@ pub class Console
 
   def colour(c : UInt32, usual : UInt32) : UInt32
     return usual if c == 0
-    c & PALETTE != 0 && c & 0xFF < 16 ? turn(c & 0xF) : nearest(c & RGB != 0 ? c : COLOURS[(c & 0xFF).to_i])
+    c & PALETTE != 0 && c & 0xFF < 16 ? turn(c & 0xF) : one_of_sixteen(c & RGB != 0 ? c : COLOURS[(c & 0xFF).to_i])
   end
 
-  def nearest(rgb : UInt32) : UInt32
-    best = 0
-    least = 2_147_483_647
-    FIRST_COLOURS.each_with_index do |o, i|
-      d = 0
-      {16, 8, 0}.each do |k|
-        by = (rgb >> k & 0xFF).to_i - (o >> k & 0xFF).to_i
-        d += by * by
-      end
-      next if d >= least
-      least = d
-      best = i
-    end
-    best.to_u32
+  def one_of_sixteen(rgb : UInt32) : UInt32
+    TOLD.byte_at((rgb >> 16 & 0xE0 | rgb >> 11 & 0x1C | rgb >> 6 & 3).to_i).to_i.chr.to_i(16).to_u32
   end
 
   # Between red 1, blue 4 and red 4, blue 1.
