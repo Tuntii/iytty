@@ -84,7 +84,7 @@ module test/host_test
     missing = Host.start("iytty-no-such-program.exe", 60, 20)
     expect missing.is_a?(ConsoleError) && missing.message.starts_with?("cannot run"), "a program that is not there"
 
-    h = start("cmd.exe /k echo Merhaba ığüşöçİ 漢字& prompt $$")
+    h = start("cmd.exe /f:on /k echo Merhaba ığüşöçİ 漢字& prompt $$")
     t = h.console.term
     see(h, "Merhaba ığüşöçİ 漢字|", "output")
     type(h, "echo ğ漢& echo iki\r")
@@ -96,13 +96,14 @@ module test/host_test
     type(h, "echo durdu\r")
     see(h, "|durdu|", "Ctrl+C stops it")
 
-    # The history, and a Tab that completes: cmd does that itself, half way through a line.
+    # The history, and completing a name: cmd does that itself, half way through a line. The
+    # key is Tab or none, by the registry; /f:on makes it Ctrl+F anywhere.
     press(h, 0x26)
     press(h, 0x25)
     type(h, "X\r")
     see(h, "|durdXu|", "a line from the history, changed")
-    type(h, "cd \\Windows\\Syst\t")
-    see(h, "$cd \\Windows\\System", "Tab")
+    type(h, "cd \\Windows\\Syst\u0006")
+    see(h, "$cd \\Windows\\System", "completing a name")
     press(h, 0x1B, 0_u32, 0x1B)
 
     # A line that wraps, another width, and a prompt after it.
