@@ -185,6 +185,12 @@ module test/host_test
     type(h, "echo ğdurdu\r")
     see(h, "|ğdurdu", "Ctrl+C stops sleep")
     quiet(h)
+    type(h, "printf '\\e[?1004h'; IFS= read -rsn3 x; printf '\\e[?1004l%q\\n' \"$x\"\r")
+    quiet(h)
+    h.console.focus(false)
+    h.settle
+    see(h, "|$'\\E[O'", "bash hears that the window lost the keyboard")
+    quiet(h)
     type(h, "vim -u NONE --cmd 'set mouse=a'\r")
     see(h, "|~|~|", "vim")
     quiet(h)

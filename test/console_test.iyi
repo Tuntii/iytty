@@ -254,6 +254,9 @@ c.resize(30, 5)
 c.resize(31, 6)
 expect_eq c.input.records.size, 1, "one size of two"
 expect_eq c.input.records[0].b, 31_u32 | 6_u32 << 16, "the last"
+c.input.records.clear
+c.focus(true)
+expect_eq({c.input.records[0].kind, c.input.records[0].a}, {16, 1_u32}, "the keyboard is the window's")
 
 c.input.records.clear
 call(c, 0x1000002, packed("4", 0x200), NONE, 0, INPUT)
@@ -264,6 +267,13 @@ c.paste("ğ\n")
 say(c, "\e[6n")
 r = ask(c)
 expect_eq got16(r), "\e[A\u{7f}ğ\r\e[1;1R", "sequences"
+c.focus(true)
+expect c.input.records.empty?, "focus is not told unasked"
+say(c, "\e[?1004h")
+c.focus(false)
+c.focus(true)
+r = ask(c)
+expect_eq got16(r), "\e[O\e[I", "focus"
 
 # ---- Programs and screens ----
 

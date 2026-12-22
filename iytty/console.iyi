@@ -210,8 +210,13 @@ pub class Console
     @input.on?(VT_INPUT) && term.mouse?
   end
 
+  # As a sequence to a program that reads those and asked for it, or else as a record.
   pub def focus(on : Bool) : Nil
-    @input.push(Record.new(16_u32, on ? 1_u32 : 0_u32), false)
+    if @input.on?(VT_INPUT)
+      @input.write(on ? "\e[I" : "\e[O") if term.focus_events
+    else
+      @input.push(Record.new(16_u32, on ? 1_u32 : 0_u32), false)
+    end
   end
 
   pub def resize(cols : Int32, rows : Int32) : Nil
