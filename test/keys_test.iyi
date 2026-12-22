@@ -1,0 +1,22 @@
+# The sequences keys send.
+
+module test/keys_test
+
+import poise/keys::{Key, key_sequence}
+import test/helper::*
+
+[
+  {Key::Up, false, false, false, false, "\e[A"},
+  {Key::Left, false, false, false, true, "\eOD"},
+  {Key::Right, false, false, true, true, "\e[1;5C"},
+  {Key::Home, true, false, false, false, "\e[1;2H"},
+  {Key::End, false, false, false, false, "\e[F"},
+  {Key::Delete, false, false, false, false, "\e[3~"},
+  {Key::PageDown, false, true, false, false, "\e[6;3~"},
+  {Key::F1, false, false, false, false, "\eOP"},
+  {Key::F4, false, false, true, false, "\e[1;5S"},
+  {Key::F5, false, false, false, false, "\e[15~"},
+  {Key::F12, true, false, false, false, "\e[24;2~"},
+].each do |c|
+  expect_eq key_sequence(c[0], c[1], c[2], c[3], c[4]), c[5], c[0].to_s
+end

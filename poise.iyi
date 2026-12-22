@@ -1,0 +1,13 @@
+# poise, a terminal for Windows. `poise` runs PowerShell, `poise vim a.txt` runs that.
+
+module poise
+
+{% if flag?(:win32) %}
+  import poise/win/window::{Window}
+
+  words = Program.args.map { |a| a.includes?(" ") ? "\"#{a}\"" : a }
+  Window.new(words.empty? ? "powershell.exe -NoLogo" : words.join(" ")).run
+{% else %}
+  puts "poise runs on Windows only"
+  exit 1
+{% end %}

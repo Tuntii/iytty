@@ -1,0 +1,41 @@
+# The colours cells are drawn in, as 0xRRGGBB.
+
+module poise/palette
+
+import poise/cell::*
+
+pub BACKGROUND = 0x0C0C0C_u32
+pub FOREGROUND = 0xCCCCCC_u32
+pub CURSOR     = 0xFFFFFF_u32
+pub SELECTION  = 0x264F78_u32
+
+# The first sixteen are the Windows console's (Campbell); then a 6x6x6 cube and greys.
+@[SafeReach("filled before the first call, then only read")]
+COLOURS = build
+
+def build : Array(UInt32)
+  a = [0x0C0C0C_u32, 0xC50F1F_u32, 0x13A10E_u32, 0xC19C00_u32, 0x0037DA_u32, 0x881798_u32, 0x3A96DD_u32, 0xCCCCCC_u32,
+       0x767676_u32, 0xE74856_u32, 0x16C60C_u32, 0xF9F1A5_u32, 0x3B78FF_u32, 0xB4009E_u32, 0x61D6D6_u32, 0xF2F2F2_u32]
+  216.times do |i|
+    r, g, b = {i // 36, i // 6 % 6, i % 6}.map { |v| v == 0 ? 0_u32 : (55 + v * 40).to_u32 }
+    a << (r << 16 | g << 8 | b)
+  end
+  24.times { |i| a << (8 + i * 10).to_u32 * 0x010101_u32 }
+  a
+end
+
+def colour(c : UInt32, default : UInt32) : UInt32
+  return default if c == 0
+  c & RGB != 0 ? c & 0xFFFFFF : COLOURS[(c & 0xFF).to_i]
+end
+
+# A cell's text and background colours.
+pub def colours(c : Cell) : Tuple(UInt32, UInt32)
+  fg = colour(c.fg, FOREGROUND)
+  bg = colour(c.bg, BACKGROUND)
+  fg, bg = bg, fg if c.attr & INVERSE != 0
+  # Halfway to the background.
+  fg = ((fg & 0xFEFEFE) >> 1) + ((bg & 0xFEFEFE) >> 1) if c.attr & DIM != 0
+  fg = bg if c.attr & HIDDEN != 0
+  {fg, bg}
+end

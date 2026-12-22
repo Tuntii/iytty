@@ -1,0 +1,373 @@
+# The window: keys and mouse to the shell, the shell's output to the screen, all on one
+# thread that sleeps until one of them has something.
+
+@[Unsafe("drives a Win32 window, its message loop and the clipboard")]
+module poise/win/window
+
+import std/box::{Box}
+import std/float
+import std/math::{Math}
+import github.com/tuntii/kilim/kilim/win32::*
+import poise/keys::{Key, key_sequence}
+import poise/term::{Term, Place}
+import poise/win/pty::{Pty, PtyError}
+import poise/win/renderer::{Renderer, fail}
+
+# A program with a window and no console.
+@[Link(ldflags: "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup")]
+@[Link("user32")]
+lib ::LibPoise
+  fun SetWindowTextW(hwnd : Void*, text : UInt16*) : Int32
+  fun SetTimer(hwnd : Void*, id : UInt64, ms : UInt32, callback : Void*) : UInt64
+  fun KillTimer(hwnd : Void*, id : UInt64) : Int32
+end
+
+COLS = 120
+ROWS = 30
+# Between frames while output keeps coming, in ms; a lone change is drawn at once.
+FRAME_MS = 16_i64
+# Longest stretch of reading output before keys and the screen get their turn.
+READ_MS = 8_i64
+WHEEL_LINES = 3
+
+WM_SETFOCUS      = 0x0007_u32
+WM_KILLFOCUS     = 0x0008_u32
+WM_SYSCHAR       = 0x0106_u32
+WM_TIMER         = 0x0113_u32
+WM_ENTERSIZEMOVE = 0x0231_u32
+WM_EXITSIZEMOVE  = 0x0232_u32
+IDC_IBEAM        = 32513_u64
+
+KEYS = {
+  0x26_u64 => Key::Up, 0x28_u64 => Key::Down, 0x27_u64 => Key::Right, 0x25_u64 => Key::Left,
+  0x24_u64 => Key::Home, 0x23_u64 => Key::End, 0x2D_u64 => Key::Insert, 0x2E_u64 => Key::Delete,
+  0x21_u64 => Key::PageUp, 0x22_u64 => Key::PageDown,
+}
+
+pub class Window
+  # Opens a window with the command running in it.
+  def initialize(command : String)
+    @term = Term.new(COLS, ROWS)
+    @cls = wide("poise")
+    LibWin.SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+    inst = LibWin.GetModuleHandleW(Pointer(UInt16).new(0_u64))
+    wc = LibWin::WndClassExW.new
+    wc.cb_size = sizeof(LibWin::WndClassExW).to_u32
+    # Not a closure, C calls it: the window is found through GWLP_USERDATA.
+    wc.wnd_proc = ->(hwnd : Void*, msg : UInt32, wp : UInt64, lp : Int64) do
+      me = LibWin.GetWindowLongPtrW(hwnd, GWLP_USERDATA)
+      if me == 0
+        LibWin.DefWindowProcW(hwnd, msg, wp, lp)
+      else
+        Box(Window).unbox(Pointer(Void).new(me.unsafe_to_u64)).message(msg, wp, lp)
+      end
+    end
+    wc.instance = inst
+    wc.cursor = LibWin.LoadCursorW(null, IDC_IBEAM)
+    wc.class_name = @cls.to_unsafe
+    fail("RegisterClassExW: error #{LibWin.GetLastError}") if LibWin.RegisterClassExW(pointerof(wc)) == 0
+    @hwnd = LibWin.CreateWindowExW(0_u32, @cls.to_unsafe, @cls.to_unsafe, WS_OVERLAPPEDWINDOW,
+      CW_USEDEFAULT, CW_USEDEFAULT, 800, 600, null, null, inst, null)
+    fail("CreateWindowExW: error #{LibWin.GetLastError}") if @hwnd.address == 0
+    dpi = LibWin.GetDpiForWindow(@hwnd)
+    @renderer = Renderer.new(@hwnd, dpi)
+    p = Pty.start(command, COLS, ROWS)
+    fail(p.message) if p.is_a?(PtyError)
+    @pty = p.as(Pty)
+    r = LibWin::RectI.new
+    r.right = COLS * @renderer.cell_w + 2 * @renderer.padding
+    r.bottom = ROWS * @renderer.cell_h + 2 * @renderer.padding
+    LibWin.AdjustWindowRectExForDpi(pointerof(r), WS_OVERLAPPEDWINDOW, 0, 0_u32, dpi)
+    dark = 1_i32
+    LibDwm.DwmSetWindowAttribute(@hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, pointerof(dark).as(Void*), 4_u32)
+    # From here messages come to `message`: only now is every field set.
+    @self = null
+    @self = Box.box(self)
+    LibWin.SetWindowLongPtrW(@hwnd, GWLP_USERDATA, @self.address.unsafe_to_i64)
+    LibWin.SetWindowPos(@hwnd, null, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
+    LibWin.ShowWindow(@hwnd, SW_SHOWNORMAL)
+  end
+
+  # Until the window is closed or the shell ends.
+  pub def run : Nil
+    handles = StaticArray(Void*, 3).new(null)
+    until @quit
+      handles[0] = @pty.process
+      handles[1] = @pty.read_event
+      handles[2] = @pty.write_event
+      n = @pty.ended ? 1_u32 : @pty.writing ? 3_u32 : 2_u32
+      wait = @changed ? Math.max(@next_frame - now, 0_i64).to_u32 : INFINITE
+      woke = LibWin.MsgWaitForMultipleObjectsEx(n, handles.to_unsafe.as(Void*), wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+      work
+      pump
+      # The shell has ended, and what it wrote last has been read.
+      @quit = true if woke == 0 && !@changed
+    end
+    LibWin.ShowWindow(@hwnd, SW_HIDE)
+    @pty.close
+  end
+
+  # Reads output, sends input and draws, as far as each is due.
+  def work : Nil
+    @pty.flush
+    start = now
+    while b = @pty.read
+      @term.feed(b)
+      @changed = true
+      break if now - start >= READ_MS
+    end
+    @pty.write(@term.take_reply)
+    if @term.title != @title
+      @title = @term.title
+      t = wide(@title)
+      LibPoise.SetWindowTextW(@hwnd, t.to_unsafe)
+    end
+    draw if @changed && now >= @next_frame
+  end
+
+  def draw : Nil
+    @changed = !@renderer.draw(@term, @focused)
+    @next_frame = now + FRAME_MS
+  end
+
+  def now : Int64
+    LibWin.GetTickCount64.unsafe_to_i64
+  end
+
+  def pump : Nil
+    msg = LibWin::Msg.new
+    while LibWin.PeekMessageW(pointerof(msg), null, 0_u32, 0_u32, PM_REMOVE) != 0
+      # A key taken here makes no character.
+      next if (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) && key(msg.wparam)
+      LibWin.TranslateMessage(pointerof(msg))
+      LibWin.DispatchMessageW(pointerof(msg))
+    end
+  end
+
+  def message(msg : UInt32, wp : UInt64, lp : Int64) : Int64
+    case msg
+    when WM_CLOSE
+      @quit = true
+      return 0_i64
+    when WM_ERASEBKGND
+      return 1_i64
+    when WM_PAINT
+      LibWin.ValidateRect(@hwnd, Pointer(LibWin::RectI).new(0_u64))
+      @term.touch_all
+      draw
+      return 0_i64
+    when WM_SIZE
+      resize unless wp == SIZE_MINIMIZED
+      return 0_i64
+    when WM_DPICHANGED
+      @renderer.scale((wp & 0xFFFF).to_u32)
+      r = Pointer(LibWin::RectI).new(lp.unsafe_to_u64).value
+      LibWin.SetWindowPos(@hwnd, null, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE)
+      resize
+      return 0_i64
+    when WM_ENTERSIZEMOVE
+      # Windows runs its own loop until the frame is let go; the timer keeps ours going.
+      LibPoise.SetTimer(@hwnd, 1_u64, FRAME_MS.to_u32, null)
+      return 0_i64
+    when WM_EXITSIZEMOVE
+      LibPoise.KillTimer(@hwnd, 1_u64)
+      return 0_i64
+    when WM_TIMER
+      work
+      return 0_i64
+    when WM_SETFOCUS, WM_KILLFOCUS
+      @focused = msg == WM_SETFOCUS
+      @changed = true
+      return 0_i64
+    when WM_CHAR
+      char(wp.unsafe_to_u16, false)
+      return 0_i64
+    when WM_SYSCHAR
+      # Alt+Space is the window's menu.
+      unless wp == 0x20
+        char(wp.unsafe_to_u16, true)
+        return 0_i64
+      end
+    when WM_LBUTTONDOWN
+      LibWin.SetCapture(@hwnd)
+      @term.deselect
+      @anchor = place(lp)
+      @changed = true
+      return 0_i64
+    when WM_MOUSEMOVE
+      drag(lp) if wp & 1 != 0
+      return 0_i64
+    when WM_LBUTTONUP
+      LibWin.ReleaseCapture
+      @anchor = nil
+      return 0_i64
+    when WM_RBUTTONDOWN
+      @term.selection ? copy : paste
+      return 0_i64
+    when WM_MOUSEWHEEL
+      # 120 is a notch; touchpads send parts of one.
+      @wheel += hi16(wp.unsafe_to_i64) * WHEEL_LINES
+      scroll(@wheel // 120)
+      @wheel = @wheel % 120
+      return 0_i64
+    end
+    LibWin.DefWindowProcW(@hwnd, msg, wp, lp)
+  end
+
+  def resize : Nil
+    r = LibWin::RectI.new
+    LibWin.GetClientRect(@hwnd, pointerof(r))
+    @renderer.resize(r.right, r.bottom)
+    p = 2 * @renderer.padding
+    @term.resize((r.right - p) // @renderer.cell_w, (r.bottom - p) // @renderer.cell_h)
+    size = {@term.cols, @term.rows}
+    if size != @size
+      @size = size
+      @pty.resize(size[0], size[1])
+    end
+    draw
+  end
+
+  def scroll(lines : Int32) : Nil
+    @term.scroll_view(lines)
+    @changed = true
+  end
+
+  # ---- Mouse ----
+
+  def place(lp : Int64) : Place
+    x = (lo16(lp) - @renderer.padding) // @renderer.cell_w
+    y = (hi16(lp) - @renderer.padding) // @renderer.cell_h
+    Place.new(@term.top_line + y.clamp(0, @term.rows - 1), x.clamp(0, @term.cols - 1))
+  end
+
+  def drag(lp : Int64) : Nil
+    a = @anchor
+    return unless a
+    # Past the edge, the view follows.
+    y = hi16(lp)
+    scroll(1) if y < 0
+    scroll(-1) if y > @term.rows * @renderer.cell_h + 2 * @renderer.padding
+    b = place(lp)
+    return if b == a && @term.selection.nil?
+    @term.select(a, b)
+    @changed = true
+  end
+
+  # ---- Keys ----
+
+  def down?(vk : Int32) : Bool
+    LibWin.GetKeyState(vk) < 0
+  end
+
+  # True if the key was one for the terminal or a sequence for the shell.
+  def key(vk : UInt64) : Bool
+    shift = down?(VK_SHIFT)
+    ctrl = down?(VK_CONTROL)
+    alt = down?(VK_MENU)
+    if ctrl && shift && !alt
+      if vk == 'C'.ord
+        copy
+        return true
+      elsif vk == 'V'.ord
+        paste
+        return true
+      end
+    end
+    if shift && !ctrl && !alt && (vk == VK_PRIOR || vk == VK_NEXT)
+      scroll(vk == VK_PRIOR ? @term.rows - 1 : 1 - @term.rows)
+      return true
+    end
+    # Alt+F4 closes the window.
+    return false if alt && vk == 0x73
+    k = vk >= 0x70 && vk <= 0x7B ? Key.new(Key::F1.value + (vk - 0x70).to_i) : KEYS[vk]?
+    return false unless k
+    send(key_sequence(k, shift, alt, ctrl, @term.app_cursor))
+    true
+  end
+
+  # One UTF-16 unit of typed text; a character past U+FFFF comes as two.
+  def char(u : UInt16, alt : Bool) : Nil
+    if u >= 0xD800 && u < 0xDC00
+      @high = u
+      return
+    end
+    text = ""
+    if u >= 0xDC00 && u < 0xE000
+      return if @high == 0
+      text = (0x10000 + ((@high.to_i - 0xD800) << 10) + (u.to_i - 0xDC00)).chr.to_s
+    else
+      text = case u
+             # Backspace is DEL to a shell, and Ctrl+Backspace is BS.
+             when 0x08 then "\u{7f}"
+             when 0x7F then "\b"
+             when 0x09 then down?(VK_SHIFT) ? "\e[Z" : "\t"
+             when 0x20 then down?(VK_CONTROL) && !down?(VK_MENU) ? "\0" : " "
+             else           u.to_i.chr.to_s
+             end
+    end
+    @high = 0_u16
+    send(alt ? "\e#{text}" : text)
+  end
+
+  # Typing shows the newest line.
+  def send(text : String) : Nil
+    if @term.view > 0
+      @term.scroll_view(-@term.view)
+      @changed = true
+    end
+    @pty.write(text)
+  end
+
+  # ---- Clipboard ----
+
+  def copy : Nil
+    text = @term.selected_text
+    return if text.empty?
+    @term.deselect
+    @changed = true
+    w = wide(text.gsub("\n", "\r\n"))
+    return if LibWin.OpenClipboard(@hwnd) == 0
+    LibWin.EmptyClipboard
+    mem = LibWin.GlobalAlloc(GMEM_MOVEABLE, (w.size * 2).to_u64)
+    p = LibWin.GlobalLock(mem).as(UInt16*)
+    if p.address != 0
+      w.each_with_index { |u, i| p[i] = u }
+      LibWin.GlobalUnlock(mem)
+      # The clipboard owns the memory once it has it.
+      LibWin.GlobalFree(mem) if LibWin.SetClipboardData(CF_UNICODETEXT, mem).address == 0
+    end
+    LibWin.CloseClipboard
+  end
+
+  def paste : Nil
+    return if LibWin.OpenClipboard(@hwnd) == 0
+    text = ""
+    mem = LibWin.GetClipboardData(CF_UNICODETEXT)
+    p = mem.address == 0 ? null : LibWin.GlobalLock(mem)
+    if p.address != 0
+      text = from_wide(p.as(UInt16*))
+      LibWin.GlobalUnlock(mem)
+    end
+    LibWin.CloseClipboard
+    send(@term.paste(text)) unless text.empty?
+  end
+
+  @term : Term
+  @hwnd : Void*
+  @cls : Array(UInt16)
+  # This window, boxed for GWLP_USERDATA, which the collector does not see.
+  @self : Void*
+  @renderer : Renderer
+  @pty : Pty
+  @quit : Bool = false
+  # Something on screen is not drawn yet.
+  @changed : Bool = true
+  @next_frame : Int64 = 0_i64
+  @focused : Bool = true
+  @title : String = ""
+  @size : Tuple(Int32, Int32) = {COLS, ROWS}
+  @anchor : Place? = nil
+  @high : UInt16 = 0_u16
+  @wheel : Int32 = 0
+end

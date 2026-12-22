@@ -1,0 +1,48 @@
+# What the keys that are not text send to the shell.
+
+module poise/keys
+
+pub enum Key
+  Up
+  Down
+  Right
+  Left
+  Home
+  End
+  Insert
+  Delete
+  PageUp
+  PageDown
+  F1
+  F2
+  F3
+  F4
+  F5
+  F6
+  F7
+  F8
+  F9
+  F10
+  F11
+  F12
+end
+
+LETTERS = "ABCDHF"
+NUMBERS = [2, 3, 5, 6, 0, 0, 0, 0, 15, 17, 18, 19, 20, 21, 23, 24]
+
+# xterm's sequences. app: the program asked for application cursor keys.
+pub def key_sequence(key : Key, shift : Bool, alt : Bool, ctrl : Bool, app : Bool) : String
+  mods = 1 + (shift ? 1 : 0) + (alt ? 2 : 0) + (ctrl ? 4 : 0)
+  k = key.value
+  if k >= Key::F1.value && k <= Key::F4.value
+    letter = "PQRS".byte_at(k - Key::F1.value).to_i.chr
+    return mods == 1 ? "\eO#{letter}" : "\e[1;#{mods}#{letter}"
+  end
+  if k <= Key::End.value
+    letter = LETTERS.byte_at(k).to_i.chr
+    return "\e[1;#{mods}#{letter}" if mods > 1
+    return app ? "\eO#{letter}" : "\e[#{letter}"
+  end
+  n = NUMBERS[k - Key::Insert.value]
+  mods == 1 ? "\e[#{n}~" : "\e[#{n};#{mods}~"
+end
