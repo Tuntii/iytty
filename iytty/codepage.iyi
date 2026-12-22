@@ -105,6 +105,15 @@ pub def utf8(text : Slice(UInt16), into : Bytes, high : UInt16) : Tuple(Int32, U
     if c < 0x80
       to[n] = c.to_u8
       n &+= 1
+      # After one letter of ASCII mostly come more: four at once.
+      while i <= text.size &- 4
+        four = (from + i).as(UInt64*).value
+        break if four & 0xFF80FF80FF80FF80_u64 != 0
+        four |= four >> 8
+        (to + n).as(UInt32*).value = (four & 0xFFFF | four >> 16 & 0xFFFF0000_u64).to_u32
+        n &+= 4
+        i &+= 4
+      end
     elsif c < 0x800
       to[n] = (0xC0 | c >> 6).to_u8
       to[n + 1] = (0x80 | (c & 0x3F)).to_u8

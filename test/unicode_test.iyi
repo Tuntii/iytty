@@ -4,6 +4,7 @@ module test/unicode_test
 
 import std/slice::{Bytes, Slice}
 import iytty/cell::*
+import iytty/codepage::{units, utf8, UTF8}
 import iytty/term::{Place}
 import iytty/width::{width}
 import test/helper::*
@@ -54,6 +55,17 @@ expect_eq text(term(5, 1, "漢字\e[Gx")), "x 字", "writing over the left half 
 expect_eq text(term(5, 1, "漢字\e[2G\e[K")), "", "erasing from the right half"
 expect_eq text(term(5, 1, "漢字\e[2G\e[P")), " 字", "deleting the right half"
 expect_eq text(term(5, 1, "漢字\e[2G\e[@")), "   字", "opening a cell between the halves"
+
+# UTF-16, as programs send it too, cut anywhere.
+s = "abcdefgğhij漢klmn😀opqrs\u{7F}\u{80}tuvwxyz\u{FFFD}"
+u = units(Bytes.of(s), UTF8)
+(0..u.size).each do |cut|
+  into = Slice(UInt8).new(u.size * 3 + 6, 0_u8)
+  n, high = utf8(u[0, cut], into, 0_u16)
+  k, high = utf8(u[cut, u.size - cut], into[n, into.size - n], high)
+  expect_eq String.new(into[0, n + k]), s, "UTF-16 cut after #{cut} units"
+  expect_eq high, 0_u16, "nothing left over"
+end
 
 # Bytes that are not UTF-8.
 def bytes(b : Array(Int32)) : String
