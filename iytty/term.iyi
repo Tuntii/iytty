@@ -14,7 +14,7 @@ import iytty/clusters::{Clusters, cluster?}
 import iytty/palette::{COLOURS, FOREGROUND, BACKGROUND, CURSOR}
 import iytty/screen::{Screen, Saved}
 import iytty/scrollback::{Scrollback}
-import iytty/utf8::{character}
+import iytty/utf8::{character, copy}
 import iytty/width::{width}
 
 # Two, so that every character fits.
@@ -104,6 +104,7 @@ pub class Term
     @params = StaticArray(Int32, MAX_PARAMS).new(0)
     @sub = StaticArray(Bool, MAX_PARAMS).new(false)
     @scratch = Slice(Cell).new(cols, Cell.new)
+    @lot = cols * rows
   end
 
   pub def cols : Int32
@@ -129,7 +130,7 @@ pub class Term
   # The cells of line n; valid until the next call.
   pub def line(n : Int64) : Slice(Cell)
     r = n - @scrollback.next
-    return @s.row(r.to_i) if r >= 0 && r < rows
+    return screen.row(r.to_i) if r >= 0 && r < rows
     @scrollback.read(n, @scratch)
     @scratch
   end
@@ -145,16 +146,16 @@ pub class Term
   end
 
   pub def dirty?(r : Int32) : Bool
-    @view > 0 || @s.dirty?(r)
+    @view > 0 || @deep || @s.dirty?(r)
   end
 
-  # Whether any row of the screen is.
+  # Whether any row of the view is.
   pub def changed? : Bool
-    @s.changed?
+    @deep || @s.changed?
   end
 
   pub def clean : Nil
-    @s.clean
+    screen.clean
   end
 
   pub def touch_all : Nil
@@ -230,7 +231,7 @@ pub class Term
   # The cells of line n, valid until the next call, and whether it goes on in the next.
   def row_at(n : Int64) : Tuple(Slice(Cell), Bool)
     r = n - @scrollback.next
-    return {@s.row(r.to_i), @s.wrapped?(r.to_i)} if r >= 0 && r < rows
+    return {screen.row(r.to_i), @s.wrapped?(r.to_i)} if r >= 0 && r < rows
     {@scratch, @scrollback.read(n, @scratch)}
   end
 
@@ -279,6 +280,8 @@ pub class Term
 
   # The cells the program writes to, wherever the view is.
   pub def screen : Screen
+    surface if @deep
+    @unseen = 0_i64
     @s
   end
 
@@ -296,6 +299,7 @@ pub class Term
 
   # Clears the screen and the scrollback, and puts the cursor in the corner.
   pub def wipe : Nil
+    surface if @deep
     erase_display(2)
     erase_display(3)
     move(0, 0)
@@ -353,6 +357,7 @@ pub class Term
     cols = cols.clamp(MIN_COLS, MAX_COLS)
     rows = rows.clamp(1, MAX_ROWS)
     return if cols == self.cols && rows == self.rows
+    surface if @deep
     top = top_line
     @scrollback, top = @scrollback.rewrapped(self.cols, cols, top) if cols != self.cols
     above = nil
@@ -366,6 +371,7 @@ pub class Term
     @s = @on_alt ? @alt : @main
     @tabs = default_tabs(cols)
     @scratch = Slice(Cell).new(cols, Cell.new)
+    @lot = cols * rows
     @view = (@scrollback.next - top).clamp(0_i64, @scrollback.size.to_i64).to_i if @view > 0
     @selection = nil
   end
@@ -387,7 +393,18 @@ pub class Term
     n = data.size
     i = 0
     while i < n
+      if @deep || @unseen > @lot
+        # Another character comes, so the row it wraps to can begin.
+        next_row if @s.wrap_next && @state.ground? && @need == 0 && own?(p, i, n)
+        if @s.x == 0 && flows?
+          dive unless @deep
+          i = flow(p, i, n)
+          break if i == n
+        end
+      end
+      from = i
       i = step(p, i, n)
+      @unseen &+= i - from
     end
   end
 
@@ -464,6 +481,124 @@ pub class Term
         utf8(b)
       end
     end
+  end
+
+  # ---- Output that scrolls off at once ----
+
+  # Most of a large output is never seen: it has scrolled off before the next frame. While
+  # nobody looks, the rows above the cursor's are the last lines of the scrollback, and
+  # whole rows of text are packed behind them as they are read, without ever being cells.
+
+  # Whether a row that begins here can be.
+  def flows? : Bool
+    y = @s.rows - 1
+    @s.y == y && @s.top == 0 && @s.bottom == y && @s.empty?(y) && !@on_alt && !@scrollback.none? &&
+      @state.ground? && @need == 0 && @autowrap && !@insert && !@graphics
+  end
+
+  def dive : Nil
+    @deep = true
+    @scrollback.lent = rows - 1
+    (rows - 1).times { |r| @scrollback.push(@main.text(r), @main.wrapped?(r)) }
+  end
+
+  # Takes the rows above the cursor's back.
+  def surface : Nil
+    @deep = false
+    @unseen = 0_i64
+    @scrollback.lent = 0
+    r = rows - 2
+    while r >= 0
+      @main.wrap(r, @scrollback.pop(@main.edit(r)))
+      r -= 1
+    end
+  end
+
+  # Packs the rows that begin at i as far as `pack` can, and answers where the next begins.
+  def flow(p : UInt8*, i : Int32, n : Int32) : Int32
+    while i < n
+      to = pack(p, i, n)
+      break if to == i
+      i = to
+      @view = Math.min(@view + 1, @scrollback.size) if @view > 0
+      if @bg != 0
+        # The row that comes in has this colour.
+        @s.erase(@s.y, 0, @s.cols, @bg)
+        break
+      end
+    end
+    i
+  end
+
+  # Packs the row that begins at i, if it is all there and holds nothing but text, tabs and
+  # colours. Answers where the next one begins, or i.
+  @[NoInline]
+  def pack(p : UInt8*, i : Int32, n : Int32) : Int32
+    s = @scrollback
+    cols = @s.cols
+    from = i
+    was = pen
+    text = s.start(cols)
+    s.look(0, @attr, @fg, @bg)
+    x = at = 0
+    # Where the last character ends.
+    mark = i
+    while i < n
+      size, cells = copy(p + i, n &- i, text + at, cols &- x)
+      if size > 0
+        i &+= size
+        at &+= size
+        x &+= cells
+        mark = i
+        break if i == n
+      end
+      # The next character wraps; one of two cells does already in the last column.
+      if x >= cols &- 1 && (x == cols && @eager || own?(p, i, n))
+        s.finish(at, x, true)
+        @last = last(p, mark)
+        return i
+      end
+      case p[i]
+      when 0x0D, 0x0A
+        j = i
+        while j < n && p[j] == 0x0D
+          j &+= 1
+        end
+        break if j == n || p[j] != 0x0A || (j == i && !@newline)
+        s.finish(at, x, false)
+        @last = last(p, mark) if mark > from
+        return j &+ 1
+      when 0x1B
+        j = scan(p, i, n)
+        break if j < 0 || @mark != 0
+        if p[j] == 'm'.ord
+          sgr
+          s.look(x, @attr, @fg, @bg)
+        else
+          # Erases to the right, where nothing is yet.
+          break if p[j] != 'K'.ord || arg(0) != 0 || @bg != 0 || x == cols
+        end
+        i = j &+ 1
+      when 0x09
+        break if x >= cols &- 1
+        to = x &+ 1
+        while to < cols &- 1 && !@tabs[to]
+          to &+= 1
+        end
+        s.look(x, 0_u32, 0_u32, 0_u32)
+        while x < to
+          text[at] = 32_u8
+          at &+= 1
+          x &+= 1
+        end
+        s.look(x, @attr, @fg, @bg)
+        i &+= 1
+      else
+        break
+      end
+    end
+    self.pen = was
+    from
   end
 
   # ---- Characters ----
@@ -605,6 +740,7 @@ pub class Term
   end
 
   pub def move(x : Int32, y : Int32) : Nil
+    surface if @deep && y != @s.y
     @s.x = x.clamp(0, @s.cols - 1)
     @s.y = y.clamp(0, @s.rows - 1)
     @s.wrap_next = false
@@ -658,6 +794,11 @@ pub class Term
 
   # Scrolls the region up; rows that leave the top of the main screen are kept.
   pub def scroll(n : Int32) : Nil
+    if @deep && n == 1
+      keep(@s.y)
+      return @s.scroll_up(@s.y, @s.y, 1, @bg)
+    end
+    surface if @deep
     n = Math.min(n, @s.bottom - @s.top + 1)
     n.times { |r| keep(r) } if @s.top == 0 && !alternate?
     @s.scroll_up(@s.top, @s.bottom, n, @bg)
@@ -665,6 +806,8 @@ pub class Term
 
   def escape(b : UInt8) : Nil
     @state = State::Ground
+    # Sequences follow, or character sets, which leave the rows alone.
+    surface if @deep && b != '['.ord && b != ']'.ord && b != '('.ord
     case b
     when '['.ord
       @state = State::Csi
@@ -738,6 +881,7 @@ pub class Term
 
   # ESC # 8: the screen filled with E.
   def alignment : Nil
+    surface if @deep
     rows.times do |r|
       @s.edit(r).fill(Cell.new(0x45_u32))
       @s.wrap(r, false)
@@ -897,6 +1041,8 @@ pub class Term
   end
 
   def csi(b : UInt8) : Nil
+    # Colours and erasing to the right stay in the cursor's row.
+    surface if @deep && b != 'm'.ord && b != 'K'.ord
     if @between != 0
       shape(arg(0)) if @between == 0x20 && b == 'q'.ord && @mark == 0
       soft_reset if @between == 0x21 && b == 'p'.ord
@@ -1172,6 +1318,12 @@ pub class Term
   @graphics : Bool = false
   @insert : Bool = false
   @origin : Bool = false
+  # The rows above the cursor's are the last lines of the scrollback (see `flow`).
+  @deep : Bool = false
+  # Bytes read since something looked at the screen. More than a screenful, @lot, makes
+  # that worth it.
+  @unseen : Int64 = 0_i64
+  @lot : Int32
   # The last character written, for REP.
   @last : Int32 = 0
 

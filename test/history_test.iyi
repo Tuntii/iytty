@@ -66,6 +66,19 @@ while kept > 0
 end
 expect_eq({s.size, s.goes_on?}, {0, false}, "none left")
 
+# Lines that are lent are not among those kept.
+s = Scrollback.new(1000, Clusters.new)
+while s.bytes < 2 * 65_536
+  s.push(plain, false)
+end
+chunk = s.size - 1
+s = Scrollback.new(2 * chunk - 20, Clusters.new)
+s.lent = 40
+(9 * chunk).times do |i|
+  s.push(plain, false)
+  expect s.size >= 2 * chunk - 20 || s.size == i + 1 - 40, "kept #{s.size} lines and 40 lent"
+end
+
 # Programs can put anything into a cell: a half of a character, a mark, a wide character
 # where there is one cell for it. In the scrollback each takes the cell it had.
 s = Scrollback.new(1000, Clusters.new)
@@ -90,6 +103,14 @@ t.scroll_view(-1000)
 expect_eq text(t), "line 8|line 9|line 10", "the bottom"
 feed(t, "\e[3J")
 expect_eq t.scrollback.size, 0, "ED 3 clears it"
+
+# A frame after much output draws every row, though the first one read brings them back.
+t = term(10, 4, lines(4))
+t.clean
+expect !t.changed?, "nothing to draw"
+feed(t, "\r\n" + lines(500))
+expect t.changed?, "much to draw"
+4.times { |r| expect t.dirty?(r), "row #{r} is drawn"; line(t, t.top_line + r) }
 
 # Selection: across lines, a wrapped line, two-cell characters, either direction.
 t = term(6, 3, "one   \r\nabcdefgh\r\n漢字 x")

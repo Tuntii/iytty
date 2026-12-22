@@ -73,8 +73,8 @@ end
 pub class Scrollback
   # The number of the oldest line: they are numbered from 0 as they come.
   getter first : Int64 = 0_i64
-  # Lines kept.
-  getter size : Int32 = 0
+  # So many of the last lines are the screen's, which takes them back.
+  property lent : Int32 = 0
   # Of a line that `wrap` has under way: whether there is one, its cells and bytes so far.
   getter open : Bool = false
   getter x : Int32 = 0
@@ -93,9 +93,14 @@ pub class Scrollback
     @max == 0
   end
 
+  # Lines kept, without those lent.
+  pub def size : Int32
+    @all - @lent
+  end
+
   # The number after the last one's.
   pub def next : Int64
-    @first + @size
+    @first + size
   end
 
   pub def bytes : Int64
@@ -187,7 +192,7 @@ pub class Scrollback
     if c.nil? || c.room < size
       c = @spare || (drop ? recycle : nil) || Chunk.new
       @spare = nil
-      c.first = @first + @size
+      c.first = @first + @all
       c.clear
       @chunks.push(c)
       @last = c
@@ -195,7 +200,7 @@ pub class Scrollback
     to = c.data + c.used
     move(to, line, size) if to != line
     c.add(size)
-    @size += 1
+    @all += 1
   end
 
   # ---- Lines ----
@@ -281,7 +286,7 @@ pub class Scrollback
     raise "no line to take back" unless c
     on = unpack(c, c.count - 1, into)
     c.drop
-    @size -= 1
+    @all -= 1
     if c.count == 0
       @chunks.pop
       @last = @chunks.empty? ? nil : @chunks[@chunks.size - 1]
@@ -292,16 +297,16 @@ pub class Scrollback
 
   # Drops the oldest chunk if the others hold enough lines.
   def recycle : Chunk?
-    return nil if @chunks.empty? || @size - @chunks[0].count < @max
+    return nil if @chunks.empty? || self.size - @chunks[0].count < @max
     c = @chunks.shift
-    @size -= c.count
+    @all -= c.count
     @first += c.count
     c
   end
 
   pub def clear : Nil
-    @first += @size
-    @size = 0
+    @first += @all
+    @all = 0
     @chunks.clear
     @last = nil
   end
@@ -433,10 +438,10 @@ pub class Scrollback
 
   # Takes a chunk whose lines stay as they are.
   def adopt(c : Chunk) : Nil
-    c.first = @first + @size
+    c.first = @first + @all
     @chunks.push(c)
     @last = c
-    @size += c.count
+    @all += c.count
   end
 
   # Unpacks line number n into cells, cut or padded to its size; true if the line goes
@@ -515,6 +520,8 @@ pub class Scrollback
 
   @clusters : Clusters
   @chunks : Deque(Chunk)
+  # Lines in them.
+  @all : Int32 = 0
   @last : Chunk? = nil
   # The line under way: where it is, and its looks: from which cell on, attributes and
   # colours, four numbers each.

@@ -77,6 +77,12 @@ pub class Screen
     Slice(Cell).new(@cells.to_unsafe + i &* @cols, @wrapped[i] ? @cols : @used[i], read_only: true)
   end
 
+  # Whether nothing was written to row r.
+  pub def empty?(r : Int32) : Bool
+    i = at(r)
+    @used[i] == 0 && !@wrapped[i]
+  end
+
   # Whether row r's text goes on in the next row.
   pub def wrapped?(r : Int32) : Bool
     @wrapped[at(r)]
