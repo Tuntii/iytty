@@ -10,6 +10,7 @@ import std/static_array
 import std/text
 import std/unicode::{Unicode}
 import iytty/cell::*
+import iytty/clusters::{Clusters, cluster?}
 import iytty/screen::{Screen, Saved}
 import iytty/scrollback::{Scrollback}
 import iytty/width::{width}
@@ -64,6 +65,8 @@ end
 
 pub class Term
   getter scrollback : Scrollback
+  # What the cells' numbers past the last code point stand for.
+  getter clusters : Clusters
   property title : String = ""
   getter cursor_shape : CursorShape = CursorShape::Block
   property cursor_visible : Bool = true
@@ -84,10 +87,10 @@ pub class Term
   # The program wants to know when the window gets the keyboard and when it loses it.
   getter focus_events : Bool = false
 
-  def initialize(cols : Int32, rows : Int32, scrollback : Int32 = 10_000)
+  def initialize(cols : Int32, rows : Int32, scrollback : Int32 = 10_000, @clusters : Clusters = Clusters.new)
     cols = cols.clamp(MIN_COLS, MAX_COLS)
     rows = rows.clamp(1, MAX_ROWS)
-    @scrollback = Scrollback.new(scrollback)
+    @scrollback = Scrollback.new(scrollback, @clusters)
     @main = Screen.new(cols, rows)
     @alt = Screen.new(cols, rows)
     @s = @main
@@ -204,7 +207,7 @@ pub class Term
         end
         while x0 < x1
           c = cells[x0]
-          io << (c.cp == 0 ? ' ' : c.cp.to_i.chr) if c.attr & TAIL == 0
+          io << (c.cp == 0 ? " " : @clusters.text(c.cp)) if c.attr & TAIL == 0
           x0 += 1
         end
         io << '\n' unless goes_on || n == to
@@ -474,9 +477,9 @@ pub class Term
     end
   end
 
-  # A combining mark joins the character before it when Unicode has the two as one.
-  # shortcut: the others, and emoji joiners, are dropped; cells hold one code point.
-  # Give cells a side table of clusters when a script that needs them is asked for.
+  # A combining mark joins the character before it: as the one character Unicode has for
+  # the two, or else as a cluster. Neither takes a cell of its own, nor does an emoji's
+  # joiner, and the emoji after that keeps its cells.
   def combine(mark : Int32) : Nil
     x = @s.wrap_next ? @s.x : @s.x - 1
     return if x < 0
@@ -484,9 +487,13 @@ pub class Term
     x -= 1 if x > 0 && line[x].attr & TAIL != 0
     c = line[x]
     return if c.cp <= 32
-    one = Unicode.normalize("#{c.cp.to_i.chr}#{mark.chr}")
-    return unless one.size == 1
-    one.each_char { |ch| line[x] = Cell.new(ch.ord.to_u32, c.attr, c.fg, c.bg) }
+    cp = c.cp
+    unless cluster?(cp)
+      one = Unicode.normalize("#{cp.to_i.chr}#{mark.chr}")
+      one.each_char { |ch| cp = ch.ord.to_u32 } if one.size == 1
+    end
+    cp = @clusters.join(cp, mark) if cp == c.cp
+    line[x] = Cell.new(cp, c.attr, c.fg, c.bg)
     @s.touch(@s.y)
   end
 

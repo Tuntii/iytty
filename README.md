@@ -105,9 +105,10 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
 - `iytty/`: the core, which knows no operating system. `console.iyi` answers the programs'
   calls, `line.iyi` edits the line being typed, `input.iyi` queues keys and the mouse,
   `codepage.iyi` turns text to and from UTF-8. `term.iyi` reads the escape sequences,
-  `screen.iyi` is the grid, `scrollback.iyi` the packed history, `reflow.iyi` wraps rows to
-  another width, `width.iyi` has the width of each character, `keys.iyi` what keys send,
-  `palette.iyi` the colours, `command.iyi` finds what to run.
+  `screen.iyi` is the grid, `clusters.iyi` has the characters too long for one cell,
+  `scrollback.iyi` is the packed history, `reflow.iyi` wraps rows to another width,
+  `width.iyi` has the width of each character, `keys.iyi` what keys send, `palette.iyi` the
+  colours, `command.iyi` finds what to run.
 - `iytty/win/`: `driver.iyi` exchanges messages with the console driver, `host.iyi` starts the
   shell and hands its calls to the core, `renderer.iyi` draws with Direct2D and DirectWrite,
   `window.iyi` is the window and its one thread.
@@ -172,8 +173,9 @@ much, as above.
   stays cut at the top of the screen. The alternate screen is not wrapped anew; its program
   redraws it.
 - Blanks at the end of a line, coloured ones too, are not wrapped but cut.
-- Marks that do not combine into one character are dropped, and so are emoji joined from
-  several.
+- Emoji joined from several are drawn one by one; copied, they are whole. A character takes
+  eight marks at most, and a program that reads the screen back gets it without those that
+  do not combine with it.
 - Programs get mouse events in the SGR form (mode 1006 with 1000, 1002 or 1003) or as the
   console's own records, without double clicks, and none while the view is scrolled back.
 - `doskey` macros do nothing, and F7 shows no list of the lines typed. The arrow keys, F3 and

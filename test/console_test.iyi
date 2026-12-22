@@ -153,6 +153,10 @@ expect_eq({r.data[0], r.data[2], r.data[4]}, {'e'.ord.to_u8, 0x1E_u8, 'f'.ord.to
 m = packed("2 2 4 4", 4, 0, 2, 0)
 r = call(c, 0x200000F, m, NONE, 12)
 expect_eq({n16(m, 8), from16(r.data)}, {6, "   def"}, "text read over a row's end")
+marks = new_console(6, 1)
+say(marks, "ax\u{301}b")
+m = packed("2 2 4 4", 0, 0, 2, 0)
+expect_eq from16(call(marks, 0x200000F, m, NONE, 6).data), "axb", "a letter read back without its marks"
 call(c, 0x2000000, packed("2 2 4 2 2 4", 5, 1, 2, 'x'.ord, 0, 3))
 expect_eq text(c.term), " abc| def x|xx", "filled"
 # One row up inside a clip, then all of it: cmd's cls.
@@ -293,8 +297,13 @@ b = c.open(3_u32, 0xC0000000_u32) || 0_u64
 call(c, 0x2000002, NONE, NONE, 0, b)
 c.write(b, utf16("ikinci"), true)
 expect_eq text(c.term), "ikinci||||", "another screen"
+# The window keeps what it drew by the characters' numbers, whatever screen they are on.
+c.write(b, utf16("x\u{301}"), true)
+mine = c.term.line(c.term.top_line)[6].cp
 c.close(b)
 expect_eq text(c.term), "birinci||||", "and the first again"
+say(c, "y\u{301}")
+expect c.term.line(c.term.top_line)[7].cp != mine, "one number is one character"
 c.disconnect(200_u64)
 expect_eq c.clients.size, 1, "a program gone"
 

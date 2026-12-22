@@ -9,6 +9,7 @@ import std/deque::{Deque}
 import std/math::{Math}
 import std/slice::{Slice, Bytes}
 import iytty/cell::*
+import iytty/clusters::{Clusters, MAX_MARKS, cluster?}
 import iytty/reflow::{Reflow}
 import iytty/width::{width}
 
@@ -54,7 +55,7 @@ pub class Scrollback
   getter first : Int64 = 0_i64
 
   # Keeps at least the last max lines, whole chunks at a time.
-  def initialize(@max : Int32)
+  def initialize(@max : Int32, @clusters : Clusters)
     @chunks = Deque(Chunk).new
     @line = Bytes.new(0)
   end
@@ -102,7 +103,7 @@ pub class Scrollback
   # has there. Nothing is dropped, though it may be more lines than are kept otherwise: a
   # window made narrow and wide again loses nothing.
   pub def rewrapped(was : Int32, cols : Int32, n : Int64) : Tuple(Scrollback, Int64)
-    s = Scrollback.new(@max)
+    s = Scrollback.new(@max, @clusters)
     f = Reflow.new(cols)
     cells = Slice(Cell).new(was, Cell.new)
     at = @first
@@ -149,7 +150,8 @@ pub class Scrollback
         size -= 1
       end
     end
-    most = 3 + size * (RUN + 4)
+    # A run and the longest cluster for each cell; that of the widest line fits a chunk.
+    most = 3 + size * (RUN + 4 * (1 + MAX_MARKS))
     @line = Bytes.new(most) if @line.size < most
     return size + 1 if ascii(cells[0, size], wrapped)
     # i stays below size, which cells[0, size] has checked.
@@ -184,7 +186,11 @@ pub class Scrollback
     i = 0
     while i < size
       c = from[i]
-      at = put_char(@line, at, c.cp == 0 ? 32_u32 : c.cp) if c.attr & TAIL == 0
+      if cluster?(c.cp)
+        @clusters.text(c.cp).each_byte { |b| @line[at] = b; at += 1 }
+      elsif c.attr & TAIL == 0
+        at = put_char(@line, at, c.cp == 0 ? 32_u32 : c.cp)
+      end
       i += 1
     end
     at
@@ -219,14 +225,7 @@ pub class Scrollback
       left = 0
     end
     x = 0
-    while at < to && x < into.size
-      if left <= 0
-        left += get16(d, run)
-        attr = get16(d, run + 2).to_u32
-        fg = get32(d, run + 4)
-        bg = get32(d, run + 8)
-        run += RUN
-      end
+    while at < to
       b = d[at].to_u32
       if b < 0x80
         cp = b
@@ -241,7 +240,23 @@ pub class Scrollback
         cp = (b & 0x07) << 18 | (d[at + 1] & 0x3F).to_u32 << 12 | (d[at + 2] & 0x3F).to_u32 << 6 | (d[at + 3] & 0x3F)
         at += 4
       end
-      if cp >= 0x1100 && width(cp.to_i) == 2
+      w = 1
+      if cp >= 0x300
+        w = width(cp.to_i)
+        if w == 0 && x > 0
+          mark(into, x, cp.to_i)
+          next
+        end
+      end
+      break if x >= into.size
+      if left <= 0
+        left += get16(d, run)
+        attr = get16(d, run + 2).to_u32
+        fg = get32(d, run + 4)
+        bg = get32(d, run + 8)
+        run += RUN
+      end
+      if w == 2
         # Half of it does not fit: the line was wider when it was written.
         break if x + 2 > into.size
         into[x] = Cell.new(cp, attr | WIDE, fg, bg)
@@ -259,6 +274,14 @@ pub class Scrollback
     wrapped
   end
 
+  # Gives the character that ends before column x its mark.
+  def mark(into : Slice(Cell), x : Int32, cp : Int32) : Nil
+    x -= into[x - 1].attr & TAIL != 0 ? 2 : 1
+    c = into[x]
+    into[x] = Cell.new(@clusters.join(c.cp, cp), c.attr, c.fg, c.bg)
+  end
+
+  @clusters : Clusters
   @chunks : Deque(Chunk)
   # The line being packed; kept, so packing allocates only for a longer line.
   @line : Bytes

@@ -151,7 +151,7 @@ pub class Console
     case kind
     when 1 then return INPUT
     when 3
-      b = Buffer.new(@buffers.max_by { |x| x.id }.id + 1, Term.new(term.cols, term.rows, 0))
+      b = Buffer.new(@buffers.max_by { |x| x.id }.id + 1, Term.new(term.cols, term.rows, 0, term.clusters))
       @buffers << b
     when 2, 4
       # GENERIC_READ alone is the input.
@@ -572,7 +572,7 @@ pub class Console
     list = [] of UInt16
     while at < all
       c = s.row(at // s.cols)[at % s.cols]
-      list << (kind == 3 ? word(c) : unit(c)) if kind == 3 || c.attr & TAIL == 0
+      list << (kind == 3 ? word(c) : unit(t, c)) if kind == 3 || c.attr & TAIL == 0
       at += 1
     end
     got = Slice(UInt16).new(list.size) { |i| list[i] }
@@ -582,8 +582,10 @@ pub class Console
     Reply.new(OK, into.size.to_u64, into)
   end
 
-  def unit(c : Cell) : UInt16
-    c.cp < 32 ? 32_u16 : c.cp > 0xFFFF ? 0xFFFD_u16 : c.cp.to_u16
+  # A program gets one unit a cell, so a letter comes without its marks.
+  def unit(t : Term, c : Cell) : UInt16
+    cp = t.clusters.letter(c.cp)
+    cp < 32 ? 32_u16 : cp > 0xFFFF ? 0xFFFD_u16 : cp.to_u16
   end
 
   # The part of a rectangle that is on the screen: left, top, right and bottom.
@@ -645,7 +647,7 @@ pub class Console
         # Both halves of a two-cell character hold it.
         tail = line[x].attr & TAIL != 0 && x > 0
         c = tail ? line[x - 1] : line[x]
-        u = unit(c)
+        u = unit(t, c)
         if m[8] == 0
           a = bytes(Slice(UInt16).new(1, u), @output_page)
           u = a.size == 1 ? a[0].to_u16 : 0x3F_u16
