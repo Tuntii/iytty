@@ -242,3 +242,5 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
 ## License
 
 [Apache-2.0](LICENSE), like iyi and kilim.
+
+Working on a project of your own? Show it on [r/ForgeYourProject](https://www.reddit.com/r/ForgeYourProject).
