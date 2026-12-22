@@ -1,0 +1,216 @@
+# What the keyboard and the mouse did, in the form Windows' programs read it: a queue of
+# INPUT_RECORDs. A program may ask for terminal sequences instead; then each character
+# of one is a record.
+
+module iytty/input
+
+import std/deque::{Deque}
+import std/slice::{Slice, Bytes}
+import iytty/keys::{Key, key_sequence}
+
+# The input's mode.
+pub PROCESSED  = 0x001_u32
+pub LINES      = 0x002_u32
+pub ECHO       = 0x004_u32
+pub WINDOW     = 0x008_u32
+pub MOUSE      = 0x010_u32
+pub QUICK_EDIT = 0x040_u32
+pub VT_INPUT   = 0x200_u32
+# What a console starts with; the four from 0x20 on are kept when a mode has none of them.
+FIRST_MODE = 0x1F7_u32
+OWN_MODES  = 0x1E0_u32
+
+# Keys held, in a key's record and the mouse's.
+pub RIGHT_ALT  = 0x001_u32
+pub LEFT_ALT   = 0x002_u32
+pub RIGHT_CTRL = 0x004_u32
+pub LEFT_CTRL  = 0x008_u32
+pub SHIFT      = 0x010_u32
+pub ENHANCED   = 0x100_u32
+
+KEY_EVENT    = 1_u32
+MOUSE_EVENT  = 2_u32
+SIZE_EVENT   = 4_u32
+FOCUS_EVENT  = 16_u32
+
+KEYS = {
+  0x26 => Key::Up, 0x28 => Key::Down, 0x27 => Key::Right, 0x25 => Key::Left,
+  0x24 => Key::Home, 0x23 => Key::End, 0x2D => Key::Insert, 0x2E => Key::Delete,
+  0x21 => Key::PageUp, 0x22 => Key::PageDown,
+}
+
+# An INPUT_RECORD: 20 bytes, as five words.
+pub struct Record
+  getter a : UInt32
+  getter b : UInt32
+  getter c : UInt32
+  getter d : UInt32
+  getter e : UInt32
+
+  def initialize(@a : UInt32, @b : UInt32 = 0_u32, @c : UInt32 = 0_u32, @d : UInt32 = 0_u32, @e : UInt32 = 0_u32)
+  end
+
+  pub def self.key(down : Bool, vk : Int32, scan : Int32, unit : UInt16, held : UInt32, repeat : Int32 = 1) : Record
+    Record.new(KEY_EVENT, down ? 1_u32 : 0_u32, repeat.to_u32 | vk.to_u32 << 16, scan.to_u32 | unit.to_u32 << 16, held)
+  end
+
+  # Buttons: 1 left, 2 right, 4 middle, and how far the wheel turned in the high half.
+  # What: 0 a button, 1 a move, 4 the wheel.
+  pub def self.mouse(col : Int32, row : Int32, buttons : UInt32, held : UInt32, what : UInt32) : Record
+    Record.new(MOUSE_EVENT, col.to_u32 | row.to_u32 << 16, buttons, held, what)
+  end
+
+  pub def key? : Bool
+    kind == KEY_EVENT
+  end
+
+  # The other half of the first word is nobody's.
+  def kind : UInt32
+    @a & 0xFFFF
+  end
+
+  pub def down? : Bool
+    @b != 0
+  end
+
+  pub def vk : Int32
+    (@c >> 16).to_i
+  end
+
+  pub def scan : Int32
+    (@d & 0xFFFF).to_i
+  end
+
+  pub def unit : UInt16
+    (@d >> 16).to_u16
+  end
+
+  pub def held : UInt32
+    @e
+  end
+
+  pub def ctrl? : Bool
+    @e & (LEFT_CTRL | RIGHT_CTRL) != 0
+  end
+
+  pub def alt? : Bool
+    @e & (LEFT_ALT | RIGHT_ALT) != 0
+  end
+
+  pub def shift? : Bool
+    @e & SHIFT != 0
+  end
+end
+
+pub class Input
+  getter records : Deque(Record)
+  getter mode : UInt32 = FIRST_MODE
+  # The release of the key that ended a line is nobody's.
+  property skip_release : Bool = false
+
+  def initialize
+    @records = Deque(Record).new
+  end
+
+  pub def mode=(m : UInt32) : UInt32
+    @mode = m & OWN_MODES == 0 ? m | (@mode & OWN_MODES) : m
+  end
+
+  pub def on?(flag : UInt32) : Bool
+    @mode & flag != 0
+  end
+
+  # A record from the window or from a program. app: arrow keys are application keys.
+  pub def push(r : Record, app : Bool) : Nil
+    if r.key? && !r.down? && @skip_release
+      @skip_release = false
+      return if r.vk != 0x12
+    end
+    if r.kind == SIZE_EVENT
+      return unless on?(WINDOW)
+      # Only the last of several sizes matters.
+      @records.pop if @records.size > 0 && @records[@records.size - 1].kind == SIZE_EVENT
+    elsif r.key? && on?(VT_INPUT) && r.vk != 0
+      return sequence(r, app)
+    end
+    @records.push(r)
+  end
+
+  # What a key sends a program that asked for sequences.
+  def sequence(r : Record, app : Bool) : Nil
+    unless r.down?
+      # A character typed by its number comes when Alt is let go.
+      unit(r.unit) if r.vk == 0x12 && r.unit != 0
+      return
+    end
+    k = r.vk >= 0x70 && r.vk <= 0x7B ? Key.new(Key::F1.value + r.vk - 0x70) : KEYS[r.vk]?
+    return write(key_sequence(k, r.shift?, r.alt?, r.ctrl?, app)) if k && r.unit == 0
+    u = r.unit
+    # Backspace is DEL to a shell, and Ctrl+Backspace is BS.
+    case r.vk
+    when 0x08 then u = r.ctrl? ? 0x08_u16 : 0x7F_u16
+    when 0x09 then return write("\e[Z") if r.shift?
+    when 0x20, 0x32
+      # Ctrl+Space and Ctrl+2 are the character 0.
+      if r.ctrl? && !r.alt? && (u == 0 || u == 0x20)
+        @records.push(Record.key(true, 0x32, 3, 0_u16, LEFT_CTRL))
+        return
+      end
+    end
+    return if u == 0
+    # AltGr, which is Ctrl and Alt, makes characters of its own.
+    unit(0x1B_u16) if r.alt? && !r.ctrl?
+    unit(u)
+  end
+
+  def unit(u : UInt16) : Nil
+    @records.push(Record.key(true, 0, 0, u, 0_u32))
+  end
+
+  # A sequence or an answer, each character as a record.
+  pub def write(text : String) : Nil
+    text.each_char do |c|
+      if c.ord > 0xFFFF
+        unit((0xD800 + ((c.ord - 0x10000) >> 10)).to_u16)
+        unit((0xDC00 + ((c.ord - 0x10000) & 0x3FF)).to_u16)
+      else
+        unit(c.ord.to_u16)
+      end
+    end
+  end
+
+  # Pasted text, as if typed: programs that look at keys know Enter and Tab by theirs.
+  pub def type(text : String) : Nil
+    return write(text) if on?(VT_INPUT)
+    from = @records.size
+    write(text)
+    (from...@records.size).each { |i| @records[i] = Input.pressed(@records[i].unit) }
+  end
+
+  # The key that types a character, where that is the same on all keyboards.
+  pub def self.pressed(unit : UInt16) : Record
+    u = unit.to_i
+    vk = u == 0x0D || u == 0x09 || u == 0x08 || u == 0x1B || u == 0x20 || (u >= 0x30 && u <= 0x39) || (u >= 0x41 && u <= 0x5A) ? u : u >= 0x61 && u <= 0x7A ? u - 32 : 0
+    Record.key(true, vk, 0, unit, u >= 0x41 && u <= 0x5A ? SHIFT : 0_u32)
+  end
+
+  # The next record that is a character or, if asked for, a key without one; what is
+  # neither is dropped.
+  pub def next_key(bare : Bool) : Record?
+    while @records.size > 0
+      r = @records.shift
+      next unless r.key?
+      if r.down?
+        return r if r.unit != 0 || zero?(r) || bare
+      elsif r.vk == 0x12 && r.unit != 0
+        return r
+      end
+    end
+    nil
+  end
+
+  # Ctrl+2 and Ctrl+Space type the character 0.
+  pub def zero?(r : Record) : Bool
+    r.unit == 0 && (r.vk == 0x32 || r.vk == 0x20) && r.ctrl? && !r.alt?
+  end
+end
