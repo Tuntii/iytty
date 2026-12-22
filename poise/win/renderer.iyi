@@ -307,8 +307,9 @@ pub class Renderer
   def other(c : Cell, x : Int32, y : Int32) : Nil
     layout = @layouts[c.cp]? || lay_out(c)
     return if layout.address == 0
-    # ID2D1RenderTarget::DrawTextLayout(origin, layout, brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT)
-    com(Proc(Void*, UInt64, Void*, Void*, UInt32, Nil), slot(@target, 28)).call(@target, point(x.to_f32, y.to_f32), layout, @brush, 4_u32)
+    # ID2D1RenderTarget::DrawTextLayout(origin, layout, brush, options). Only two-cell
+    # emoji have their own colours (ENABLE_COLOR_FONT 4); a narrow symbol takes the text's.
+    com(Proc(Void*, UInt64, Void*, Void*, UInt32, Nil), slot(@target, 28)).call(@target, point(x.to_f32, y.to_f32), layout, @brush, c.attr & WIDE != 0 ? 4_u32 : 0_u32)
   end
 
   # The layout is as high as a cell, its line centred, so tall fallback fonts fit.

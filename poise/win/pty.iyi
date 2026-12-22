@@ -41,7 +41,6 @@ lib ::LibPty
   # A COORD by value is one 32-bit argument: columns in the low half, rows in the high.
   fun CreatePseudoConsole(size : UInt32, input : Void*, output : Void*, flags : UInt32, console : Void**) : Int32
   fun ResizePseudoConsole(console : Void*, size : UInt32) : Int32
-  fun ClosePseudoConsole(console : Void*) : Void
   # From here the types are those iyi's own library declares these functions with.
   fun CreateNamedPipeW(name : UInt16*, open_mode : Int32, pipe_mode : Int32, max_instances : Int32, out_size : Int32, in_size : Int32, timeout : Int32, security : Void*) : Void*
   fun CreateFileW(name : UInt16*, access : Int32, share : Int32, security : Void*, disposition : Int32, flags : Int32, template : Void*) : Void*
@@ -50,12 +49,16 @@ lib ::LibPty
   fun InitializeProcThreadAttributeList(list : Void*, count : Int32, flags : Int32, size : UInt64*) : Int32
   fun UpdateProcThreadAttribute(list : Void*, flags : Int32, attribute : UInt64, value : Void*, size : UInt64, previous : Void*, return_size : Void*) : Int32
   fun DeleteProcThreadAttributeList(list : Void*) : Void
+  fun SetConsoleCtrlHandler(handler : Void*, add : Int32) : Int32
   fun GetCurrentProcessId : Int32
   fun GetLastError : Int32
   fun ReadFile(handle : Void*, buffer : Void*, count : Int32, read : Int32*, overlapped : Void*) : Int32
   fun WriteFile(handle : Void*, buffer : Void*, count : Int32, written : Int32*, overlapped : Void*) : Int32
-  fun CancelIoEx(handle : Void*, overlapped : Void*) : Int32
   fun CloseHandle(handle : Void*) : Int32
+  fun GetModuleHandleA(name : UInt8*) : Void*
+  fun GetProcAddress(library : Void*, name : UInt8*) : Void*
+  fun CreateThread(attributes : Void*, stack : UInt64, start : Void*, argument : Void*, flags : Int32, id : Int32*) : Void*
+  fun WaitForSingleObject(handle : Void*, ms : Int32) : Int32
 end
 
 READ_SIZE = 65_536
@@ -106,13 +109,20 @@ pub class Pty
     LibPty.CloseHandle(theirs_in)
     LibPty.CloseHandle(theirs_out)
     return PtyError.new("CreatePseudoConsole: HRESULT 0x#{hr.unsafe_to_u32.to_s(16)}") if hr < 0
+    pty = Pty.new(console, from, to)
+    err = pty.spawn(command)
+    return pty if err.nil?
+    pty.close
+    err
+  end
 
+  def spawn(command : String) : PtyError?
     size = 0_u64
     LibPty.InitializeProcThreadAttributeList(null, 1, 0, pointerof(size))
     list = Pointer(UInt8).malloc(size).as(Void*)
-    return failed("InitializeProcThreadAttributeList") if LibPty.InitializeProcThreadAttributeList(list, 1, 0, pointerof(size)) == 0
+    return Pty.failed("InitializeProcThreadAttributeList") if LibPty.InitializeProcThreadAttributeList(list, 1, 0, pointerof(size)) == 0
     # PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE; the value is the console itself.
-    return failed("UpdateProcThreadAttribute") if LibPty.UpdateProcThreadAttribute(list, 0, 0x20016_u64, console, 8_u64, null, null) == 0
+    return Pty.failed("UpdateProcThreadAttribute") if LibPty.UpdateProcThreadAttribute(list, 0, 0x20016_u64, @console, 8_u64, null, null) == 0
     startup = LibPty::StartupInfoEx.new
     startup.size = sizeof(LibPty::StartupInfoEx).to_u32
     # STARTF_USESTDHANDLES with no handles: the program must not get poise's own.
@@ -120,14 +130,17 @@ pub class Pty
     startup.attributes = list
     info = LibPty::ProcessInfo.new
     line = wide(command)
+    # Whoever started poise may have set it to ignore Ctrl+C, which the program would inherit.
+    LibPty.SetConsoleCtrlHandler(null, 0)
     # EXTENDED_STARTUPINFO_PRESENT
     ok = LibPty.CreateProcessW(Pointer(UInt16).new(0_u64), line.to_unsafe, null, null, 0, 0x80000, null,
       Pointer(UInt16).new(0_u64), pointerof(startup).as(Void*), pointerof(info).as(Void*))
-    err = ok == 0 ? failed("cannot run #{command}") : nil
+    err = ok == 0 ? Pty.failed("cannot run #{command}") : nil
     LibPty.DeleteProcThreadAttributeList(list)
     return err if err
     LibPty.CloseHandle(info.thread)
-    Pty.new(console, from, to, info.process)
+    @process = info.process
+    nil
   end
 
   def self.failed(what : String) : PtyError
@@ -138,7 +151,8 @@ pub class Pty
     cols.to_u32 | rows.to_u32 << 16
   end
 
-  def initialize(@console : Void*, @from : Void*, @to : Void*, @process : Void*)
+  def initialize(@console : Void*, @from : Void*, @to : Void*)
+    @process = null
     @read_event = LibPty.CreateEventW(null, 1, 0, Pointer(UInt16).new(0_u64))
     @write_event = LibPty.CreateEventW(null, 1, 0, Pointer(UInt16).new(0_u64))
     @reading = Pointer(LibPty::Overlapped).malloc(1_u64)
@@ -199,14 +213,15 @@ pub class Pty
     LibPty.ResizePseudoConsole(@console, Pty.coord(cols, rows))
   end
 
-  # Ends the console and the programs on it. The output pipe goes first: older Windows
-  # waits in ClosePseudoConsole for its last output to be read.
+  # Ends the console and the programs on it. ClosePseudoConsole does not return before
+  # the console's last output is read, so a thread calls it while this one reads.
   pub def close : Nil
-    LibPty.CancelIoEx(@from, null)
+    kernel = LibPty.GetModuleHandleA("kernel32.dll".to_unsafe)
+    closer = LibPty.CreateThread(null, 0_u64, LibPty.GetProcAddress(kernel, "ClosePseudoConsole".to_unsafe), @console, 0, Pointer(Int32).new(0_u64))
+    # Not forever, should the console hang: 500 waits are 5 to 8 seconds.
+    500.times { break if LibPty.WaitForSingleObject(closer, read ? 0 : 10) == 0 }
     LibPty.CloseHandle(@from)
     LibPty.CloseHandle(@to)
-    LibPty.ClosePseudoConsole(@console)
-    LibPty.CloseHandle(@process)
   end
 
   @console : Void*

@@ -1,0 +1,65 @@
+# Why poise draws its own text: the same frame as bench/render.iyi on kilim's canvas,
+# one text call per cell, since kilim 0.14's only font is not monospaced. Windows only.
+# Run: iyi run --release bench/kilim_grid.iyi
+
+module bench/kilim_grid
+
+import std/float
+import std/time::{Time}
+import github.com/tuntii/kilim
+import github.com/tuntii/kilim/kilim/canvas::{Canvas, Color}
+import github.com/tuntii/kilim/kilim/geom::{Size}
+import github.com/tuntii/kilim/kilim/widget::{Widget}
+
+CW = 9
+CH = 19
+
+class Grid < Widget
+  property shift : Int32 = 0
+
+  def initialize(@cols : Int32, @rows : Int32)
+    @letters = Array(String).new(90) { |i| (33 + i).chr.to_s }
+  end
+
+  def next : Nil
+    @shift += 1
+    invalidate
+  end
+
+  def preferred(c : Canvas) : Size
+    Size.new((@cols * CW).to_f32, (@rows * CH).to_f32)
+  end
+
+  def draw(c : Canvas) : Nil
+    @rows.times do |r|
+      @cols.times do |x|
+        k = (x // 6 + r + @shift) % 200
+        c.text((x * CW).to_f32, (r * CH).to_f32, @letters[(x * 7 + r * 3 + @shift) % 90], Color.new((55 + k).to_u8, (255 - k).to_u8, 128_u8))
+      end
+    end
+  end
+end
+
+def run(cols : Int32, rows : Int32) : Nil
+  g = Grid.new(cols, rows)
+  w = Kilim.window("kilim grid", cols * CW, rows * CH, g)
+  20.times { g.next; w.step }
+  n = 0
+  spent = 0.0
+  while spent < 1500 && n < 1000
+    g.next
+    t0 = Time.monotonic
+    w.step
+    spent += (Time.monotonic - t0).total_milliseconds
+    n += 1
+  end
+  i = w.canvas.measure("i").w
+  m = w.canvas.measure("W").w
+  puts "| #{cols}x#{rows} | #{(spent / n * 100).round / 100} | #{i} | #{m} |"
+  w.close
+end
+
+puts "| window | every row, ms | width of i | width of W |"
+puts "|---|---:|---:|---:|"
+run(120, 30)
+run(210, 55)

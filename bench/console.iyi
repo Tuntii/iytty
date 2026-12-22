@@ -1,0 +1,32 @@
+# How fast the Windows console hands over a program's output, and how much of that time
+# is the core's. Run: iyi run --release bench/console.iyi cmd /c type big.txt
+
+module bench/console
+
+import std/float
+import std/time::{Time}
+import poise/term::{Term}
+import poise/win/pty::{Pty, PtyError}
+
+t = Term.new(120, 30)
+p = Pty.start(Program.args.join(" "), 120, 30)
+if p.is_a?(PtyError)
+  puts p.message
+  exit 1
+end
+t0 = Time.monotonic
+last = t0
+bytes = 0_i64
+core = 0.0
+# Done when nothing has come for half a second.
+while (Time.monotonic - last).total_milliseconds < 500
+  if b = p.read
+    last = Time.monotonic
+    t.feed(b)
+    bytes += b.size
+    core += (Time.monotonic - last).total_milliseconds
+  end
+end
+p.close
+s = (last - t0).total_seconds
+puts "#{(bytes / 1.0e5).round / 10} MB in #{(s * 100).round / 100} s, #{(bytes / 1.0e5 / s).round / 10} MB/s; the core took #{core.round.to_i} ms of it"

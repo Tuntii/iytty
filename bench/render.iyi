@@ -1,0 +1,65 @@
+# What a frame costs when every row changed: poise's renderer in a real window, dense
+# text in many colours. Windows only. Run: iyi run --release bench/render.iyi
+
+@[Unsafe("opens a window through Win32")]
+module bench/render
+
+import std/float
+import std/slice::{Bytes}
+import std/time::{Time}
+import github.com/tuntii/kilim/kilim/win32::*
+import poise/term::{Term}
+import poise/win/renderer::{Renderer}
+
+def dense(cols : Int32, rows : Int32, shift : Int32) : String
+  String.build do |io|
+    io << "\e[H"
+    rows.times do |r|
+      io << "\r\n" if r > 0
+      cols.times do |c|
+        io << "\e[38;5;" << 17 + (c // 6 + r + shift) % 200 << 'm' if c % 6 == 0
+        io << (33 + (c * 7 + r * 3 + shift) % 90).chr
+      end
+    end
+  end
+end
+
+def run(cols : Int32, rows : Int32) : Nil
+  cls = wide("STATIC")
+  hwnd = LibWin.CreateWindowExW(0_u32, cls.to_unsafe, cls.to_unsafe, WS_POPUP, 0, 0, 100, 100, null, null, null, null)
+  r = Renderer.new(hwnd, 96_u32)
+  w = cols * r.cell_w + 2 * r.padding
+  h = rows * r.cell_h + 2 * r.padding
+  LibWin.SetWindowPos(hwnd, null, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
+  # SW_SHOWNA: visible, but the keyboard stays where it is.
+  LibWin.ShowWindow(hwnd, 8)
+  r.resize(w, h)
+  t = Term.new(cols, rows)
+  frames = [dense(cols, rows, 0), dense(cols, rows, 1)]
+  20.times { |i| t.feed(Bytes.of(frames[i % 2])); r.draw(t, true) }
+  n = 0
+  spent = 0.0
+  while spent < 1500 && n < 1000
+    t.feed(Bytes.of(frames[n % 2]))
+    t0 = Time.monotonic
+    r.draw(t, true)
+    spent += (Time.monotonic - t0).total_milliseconds
+    n += 1
+  end
+  # One row of it: what typing costs.
+  t.feed(Bytes.of("\e[5;5H"))
+  one = 0.0
+  200.times do |i|
+    t.feed(Bytes.of(i.even? ? "a\b" : "b\b"))
+    t0 = Time.monotonic
+    r.draw(t, true)
+    one += (Time.monotonic - t0).total_milliseconds
+  end
+  puts "| #{cols}x#{rows} (#{w}x#{h} px) | #{(spent / n * 100).round / 100} | #{(one / 200 * 100).round / 100} |"
+  LibWin.DestroyWindow(hwnd)
+end
+
+puts "| window | every row, ms | one row, ms |"
+puts "|---|---:|---:|"
+run(120, 30)
+run(210, 55)

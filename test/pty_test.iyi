@@ -1,40 +1,50 @@
-# A real console, read by a real terminal: only on Windows.
+# Real programs on a real console, read by a real terminal: only on Windows.
 
 module test/pty_test
 
 {% if flag?(:win32) %}
+  import std/time::{Time}
   import poise/term::{Term}
   import poise/win/pty::{Pty, PtyError}
   import test/helper::*
 
-  # Runs a command and answers the terminal once nothing has come for half a second.
-  def output(command : String, input : String = "") : Term
-    t = Term.new(60, 10)
-    p = Pty.start(command, 60, 10)
-    if p.is_a?(PtyError)
-      expect false, p.message
-      return t
-    end
-    p.write(input)
-    quiet = 0
-    while quiet < 50 && !p.ended
+  # Reads into the terminal until it shows the text; false if that takes over five seconds.
+  def shows?(p : Pty, t : Term, want : String) : Bool
+    500.times do
       p.flush
-      if b = p.read
+      while b = p.read
         t.feed(b)
         p.write(t.take_reply)
-        quiet = 0
-      else
-        sleep 10
-        quiet += 1
       end
+      return true if text(t).includes?(want)
+      sleep 10
     end
-    p.close
-    t
+    false
   end
 
-  expect text(output("cmd.exe /c echo Merhaba ığüşöçİ 漢字")).starts_with?("Merhaba ığüşöçİ 漢字|"), "output, UTF-8"
-  t = output("cmd.exe /q /k prompt $", "echo one& echo two\rexit\r")
-  expect text(t).includes?("one|two"), "input: #{text(t)}"
-  missing = Pty.start("poise-no-such-program.exe", 60, 10)
-  expect missing.is_a?(PtyError), "a program that is not there"
+  missing = Pty.start("poise-no-such-program.exe", 60, 20)
+  expect missing.is_a?(PtyError) && missing.message.starts_with?("cannot run"), "a program that is not there"
+
+  t = Term.new(60, 20)
+  p = Pty.start("cmd.exe /k echo Merhaba ığüşöçİ 漢字& prompt $$", 60, 20)
+  if p.is_a?(PtyError)
+    expect false, p.message
+  else
+    expect shows?(p, t, "Merhaba ığüşöçİ 漢字|"), "output: #{text(t)}"
+    p.write("echo ğ漢& echo iki\r")
+    expect shows?(p, t, "|ğ漢|iki"), "input: #{text(t)}"
+    p.write("ping -n 60 127.0.0.1\r")
+    expect shows?(p, t, "TTL="), "a program that keeps running: #{text(t)}"
+    p.write("\u{3}")
+    p.write("echo durdu\r")
+    expect shows?(p, t, "|durdu"), "Ctrl+C stops it: #{text(t)}"
+    # Closed while a program floods the console and nobody has read for a while.
+    p.write("for /L %i in (1,1,9999999) do @echo satir %i\r")
+    expect shows?(p, t, "satir 99"), "a flood: #{text(t)}"
+    sleep 1000
+    t0 = Time.monotonic
+    p.close
+    ms = (Time.monotonic - t0).total_milliseconds
+    expect ms < 2000, "closed in #{ms} ms"
+  end
 {% end %}
