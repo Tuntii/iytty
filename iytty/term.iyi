@@ -76,6 +76,8 @@ pub class Term
   getter app_cursor : Bool = false
   # Pasted text goes between ESC [200~ and ESC [201~.
   getter bracketed_paste : Bool = false
+  # The program wants keys whole (see `key_record`).
+  getter key_records : Bool = false
   # Lines the view is scrolled back from the newest.
   getter view : Int32 = 0
   getter selection : Tuple(Place, Place)? = nil
@@ -632,7 +634,8 @@ pub class Term
 
   def soft_reset : Nil
     @attr = @fg = @bg = 0_u32
-    @graphics = @insert = @origin = @app_cursor = @bracketed_paste = @sgr_mouse = @focus_events = false
+    @graphics = @insert = @origin = @app_cursor = @bracketed_paste = false
+    @sgr_mouse = @focus_events = @key_records = false
     @tracking = 0
     @autowrap = @cursor_visible = true
     @cursor_shape = CursorShape::Block
@@ -835,6 +838,7 @@ pub class Term
       alternate(on)
       restore unless on
     when 2004 then @bracketed_paste = on
+    when 9001 then @key_records = on
     end
   end
 

@@ -5,7 +5,7 @@ module test/host_test
 
 {% if flag?(:win32) %}
   import std/time::{Time}
-  import iytty/input::{Record, Input, LEFT_CTRL}
+  import iytty/input::{Record, Input, LEFT_CTRL, SHIFT}
   import iytty/term::{MouseAct}
   import iytty/win/driver::{ConsoleError}
   import iytty/win/host::{Host}
@@ -151,6 +151,16 @@ module test/host_test
     quiet(h)
     type(h, "'uyandi' + 1\r")
     see(h, "|uyandi1", "Ctrl+C wakes it")
+    quiet(h)
+    # Shift+Enter is not Enter, and a letter of another alphabet has its key.
+    type(h, "1..3 | % { $k = [Console]::ReadKey($true); '<' + $k.Modifiers + ' ' + $k.Key + ' ' + [int]$k.KeyChar + '>' }\r")
+    quiet(h)
+    press(h, 13, SHIFT, 13)
+    see(h, "<Shift Enter 13>", "Shift+Enter")
+    press(h, 13, LEFT_CTRL, 10)
+    see(h, "<Control Enter 10>", "Ctrl+Enter")
+    press(h, 0x47, 0_u32, 0x11F)
+    see(h, " G 287>", "ğ")
     quiet(h)
     type(h, "exit\r")
     t0 = Time.monotonic

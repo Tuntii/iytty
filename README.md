@@ -60,7 +60,8 @@ so Windows may ask before it runs it the first time.
 | Paste | Ctrl+Shift+V, or right click without one |
 | Scroll | wheel, Shift+PageUp, Shift+PageDown |
 
-Every other key goes to the program, Ctrl+C and Ctrl+V too.
+Every other key goes to the program, Ctrl+C and Ctrl+V too. Shift+Enter is not Enter
+to a program that reads keys, as PowerShell does, or that asks for whole keys (mode 9001).
 
 A program that asks for the mouse gets its clicks, drags and wheel; with Shift held they
 stay iytty's, as in the table. On the alternate screen of a program that does not ask, the

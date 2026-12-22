@@ -274,6 +274,12 @@ c.focus(false)
 c.focus(true)
 r = ask(c)
 expect_eq got16(r), "\e[O\e[I", "focus"
+say(c, "\e[?9001h")
+c.key(Record.key(true, 0x0D, 28, 0x0D_u16, SHIFT, 2))
+c.key(Record.key(false, 0x0D, 28, 0x0D_u16, SHIFT))
+c.key(Record.key(true, 0, 0, 0x11F_u16, 0_u32))
+r = ask(c)
+expect_eq got16(r), "\e[13;28;13;1;16;2_\e[13;28;13;0;16;1_ğ", "whole keys"
 
 # ---- Programs and screens ----
 

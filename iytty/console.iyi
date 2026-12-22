@@ -10,6 +10,7 @@ import std/slice::{Slice, Bytes}
 import iytty/cell::*
 import iytty/codepage::{first_page, page?, units, bytes, utf8, push, UTF8}
 import iytty/input::*
+import iytty/keys::{key_record}
 import iytty/line::{Line}
 import iytty/screen::{Screen}
 import iytty/term::{Term}
@@ -187,7 +188,12 @@ pub class Console
         return interrupt(CTRL_BREAK)
       end
     end
-    @input.push(r, term.app_cursor)
+    # What has no key number is text: from an input method, or a program that types.
+    if @input.on?(VT_INPUT) && term.key_records && r.vk != 0
+      @input.write(key_record(r.vk, r.scan, r.unit.to_i, r.down?, r.held, r.repeat))
+    else
+      @input.push(r, term.app_cursor)
+    end
   end
 
   # The reads of text that wait end with nothing, and the programs are to be told.
