@@ -5,30 +5,33 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Tuntii/poise/releases/latest"><img src="https://img.shields.io/github/v/release/Tuntii/poise" alt="Latest release"></a>
+  <a href="https://github.com/Tuntii/poise/actions/workflows/ci.yml"><img src="https://github.com/Tuntii/poise/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Tuntii/poise" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/iyi-0.22-blue" alt="iyi 0.22">
   <img src="https://img.shields.io/badge/platform-Windows-lightgrey" alt="Platform: Windows">
 </p>
 
 <p align="center">
-  <a href="#build">Build</a> ·
+  <a href="#install">Install</a> ·
   <a href="#use">Use</a> ·
+  <a href="#build">Build</a> ·
   <a href="#the-console">The console</a> ·
   <a href="#measured">Measured</a> ·
   <a href="#limits">Limits</a>
 </p>
 
 <p align="center">
-  <img src="assets/demo.gif" width="860" alt="poise printing colours, scripts and emoji; its lines wrapping anew as the window narrows and widens; vim scrolled by the wheel and clicked; a 50,000 line file printed in a tenth of a second and scrolled back">
+  <img src="assets/demo.gif" width="860" alt="poise printing colours, scripts and emoji; its lines wrapping anew as the window narrows and widens; vim scrolled by the wheel and clicked; a file of 50,000 lines printed in a third of a second and scrolled back">
 </p>
 
-One window, one shell, nothing to set up, in a program of 0.4 MB. There are no tabs, panes,
-settings, plugins or ligatures.
+One window, one shell, nothing to set up: a single file of 0.6 MB that needs nothing but
+Windows. There are no tabs, panes, settings, plugins or ligatures.
 
 - **Resizing keeps your text.** Lines wrap anew, those in the scrollback too, and the cursor
   stays at its character. 10,000 lines take 7 to 24 ms.
-- **Full-screen programs work.** vim and Claude Code get the mouse and scroll by wheel; hold
-  Shift to select text instead.
+- **Full-screen programs work.** vim gets the mouse and scrolls by wheel; hold Shift to
+  select text instead. (Not on Windows 10: see [the console](#the-console).)
 - **Fast.** The core reads 80 to 245 MB of output a second, and a full 120x30 frame takes
   1.3 ms to draw.
 - **Colours and Unicode.** 16, 256 and 24-bit colours; bold, dim, italic, underline, strike
@@ -36,24 +39,11 @@ settings, plugins or ligatures.
 - **One language.** There is no C here: iyi calls ConPTY, Direct2D and DirectWrite itself.
   The core knows no operating system, so its tests run on Linux as well.
 
-On Windows 10 the mouse and the rewrapping need [a newer console](#the-console) beside poise.
+## Install
 
-## Build
-
-There is no ready-made download yet. On Windows, with
-[iyi](https://github.com/iyilang/iyi) 0.22 and the MSVC build tools:
-
-    iyi build --release poise.iyi -o poise.exe
-
-On Linux, this writes `poise.obj` and prints the command that links it on Windows:
-
-    iyi build --release --cross-compile --target x86_64-windows-msvc poise.iyi -o poise
-
-The program in the video and the numbers below was built the second way; the build on
-Windows itself has not been tried.
-
-`iyi test test` runs the tests. The core's run anywhere; `test/pty_test.iyi` starts real
-programs on a real console and does nothing outside Windows.
+Download [poise.exe](https://github.com/Tuntii/poise/releases/latest/download/poise.exe) and
+run it. There is nothing to install and nothing else to download. The program is not signed,
+so Windows may ask before it runs it the first time.
 
 ## Use
 
@@ -74,15 +64,29 @@ wheel sends arrow keys, three a notch.
 
 ## The console
 
-Between a terminal and its programs Windows puts a console of its own. Windows 10's keeps
-to itself that a program wants the mouse, that it is on the alternate screen and that a line
-wrapped. With it the wheel does not scroll vim or Claude Code, and lines cut by the window's
-edge stay cut when the window grows.
+Between a terminal and its programs Windows puts a console of its own, and poise can only show
+what that one tells. Windows 10's keeps to itself that a program wants the mouse, that it is
+on the alternate screen and that a line wrapped. So on Windows 10 the wheel does not scroll
+vim or Claude Code, and lines cut by the window's edge stay cut when the window grows.
 
-Microsoft publishes a newer one, the NuGet package `Microsoft.Windows.Console.ConPTY`. Put
-its `conpty.dll` and `OpenConsole.exe` beside `poise.exe` and poise uses them. They are not
-in this repository. Tried with 1.25.2609.30003, in the video too. poise has not been tried
-on Windows 11.
+On build 26100 (Windows Server 2025, the build of Windows 11 24H2) all of it works. The video
+was made there, with the program from the releases. Builds between the two have not been tried.
+
+## Build
+
+On Windows, with [iyi](https://github.com/iyilang/iyi) 0.22 and the MSVC build tools:
+
+    iyi build --release poise.iyi -o poise.exe
+
+On Linux, this writes `poise.obj` and prints the command that links it on Windows:
+
+    iyi build --release --cross-compile --target x86_64-windows-msvc poise.iyi -o poise
+
+Releases are built the first way, by [CI](.github/workflows/ci.yml); the numbers below are
+from a program built the second way.
+
+`iyi test test` runs the tests. The core's run anywhere; `test/pty_test.iyi` starts real
+programs on a real console and does nothing outside Windows.
 
 ## Parts
 
@@ -120,14 +124,14 @@ The rest on a Windows 10 PC (19045), below normal priority.
 
 A large file, 4 MB and 50,000 lines (`bench/console.iyi`):
 
-| | Windows 10's console | the newer one | of it in the core |
-|---|---:|---:|---:|
-| `cat` (Git for Windows) | 1.52 s | 0.09 s | 21 to 25 ms |
-| `type` | 4.63 s | 2.50 s | 26 to 29 ms |
-| `type` in the window, from start to exit | 5.0 s | not measured | |
+| | time | of it in the core |
+|---|---:|---:|
+| `cat` (Git for Windows) | 1.52 s | 25 ms |
+| `type` | 4.63 s | 26 ms |
+| `type` in the window, from start to exit | 5.0 s | |
 
-The rest of the time is the console's and the program's: with Windows 10's, a reader that
-throws the output away waits as long.
+The rest of the time is the console's: a reader that throws the output away waits as long. On
+build 26100, as in the video, `cat` took 0.33 s in the window.
 
 A frame (`bench/render.iyi`, `bench/kilim_grid.iyi`), dense text in many colours:
 
@@ -158,6 +162,8 @@ much, as above.
   several.
 - Programs get mouse events in the SGR form only (mode 1006 with 1000, 1002 or 1003), and
   none while the view is scrolled back.
+- Git Bash's prompt loses the first key typed after a resize about every other time. It does
+  so with no terminal involved too; programs that read keys the native way lost none.
 - There is no word selection by double click and no scroll bar.
 - Windows 10's own console also sometimes places text one cell off (seen once in Claude
   Code's prompt, until the next redraw) and echoes emoji typed at `cmd` as `��`.
