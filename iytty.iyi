@@ -3,10 +3,12 @@
 module iytty
 
 {% if flag?(:win32) %}
+  import iytty/command::{command}
+  import iytty/win/pty::{command_line}
   import iytty/win/window::{Window}
 
-  words = Program.args.map { |a| a.includes?(" ") ? "\"#{a}\"" : a }
-  Window.new(words.empty? ? "powershell.exe -NoLogo" : words.join(" ")).run
+  wanted = command(command_line)
+  Window.new(wanted.empty? ? "powershell.exe -NoLogo" : wanted).run
 {% else %}
   puts "iytty runs on Windows only"
   exit 1

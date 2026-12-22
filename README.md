@@ -94,7 +94,7 @@ programs on a real console and does nothing outside Windows.
 - `iytty/`: the core, which knows no operating system. `term.iyi` reads the escape
   sequences, `screen.iyi` is the grid, `scrollback.iyi` the packed history, `reflow.iyi`
   wraps rows to another width, `width.iyi` has the width of each character, `keys.iyi` what
-  keys send, `palette.iyi` the colours.
+  keys send, `palette.iyi` the colours, `command.iyi` finds what to run.
 - `iytty/win/`: `pty.iyi` runs the shell on a pseudo console (ConPTY), `renderer.iyi` draws
   with Direct2D and DirectWrite, `window.iyi` is the window and its one thread.
 
