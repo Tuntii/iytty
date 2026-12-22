@@ -1,0 +1,93 @@
+# Resizing wraps lines anew: the text and the cursor's place in it stay.
+
+module test/reflow_test
+
+import poise/cell::*
+import poise/term::{Term, Place}
+import test/helper::*
+
+# Narrower and wide again, on the screen.
+t = term(10, 4, "abcdefgh\r\nxy")
+t.resize(5, 4)
+expect_eq text(t), "abcde|fgh|xy|", "narrower"
+expect_eq cursor(t), {2, 2}, "the cursor goes with its text"
+t.resize(10, 4)
+expect_eq text(t), "abcdefgh|xy||", "wide again"
+expect_eq cursor(t), {2, 1}, "and comes back"
+
+# Into the scrollback and through it.
+t = term(10, 2, "0123456789abcdef\r\n$ ")
+expect_eq text(t), "abcdef|$", "a wrapped line, half of it scrolled away"
+t.resize(4, 2)
+expect_eq t.scrollback.size, 4, "0123|4567|89 and abcd"
+expect_eq text(t), "ef|$", "the newest rows"
+expect_eq cursor(t), {2, 1}, "after the prompt's space"
+expect_eq all(t), "0123456789abcdef\n$", "the text is whole"
+t.resize(20, 2)
+expect_eq line(t, 0_i64), "0123456789abcd", "what was cut apart is one line again"
+expect_eq all(t), "0123456789abcdef\n$", "still whole"
+
+# Nothing is lost to a window that was narrow for a moment.
+t = Term.new(60, 5, 2000)
+6000.times { |i| feed(t, "line number #{i}, long enough to fill the row a bit\r\n") }
+before = all(t)
+kept = t.scrollback.size
+t.resize(3, 5)
+expect t.scrollback.size > kept * 5, "more rows"
+t.resize(60, 5)
+expect_eq all(t), before, "every line is back"
+
+# Two-cell characters wrap whole, and the cell left over is not a space.
+t = term(6, 3, "a漢字b")
+t.resize(4, 3)
+expect_eq text(t), "a漢|字b|", "wrapped before the character"
+expect_eq all(t), "a漢字b", "no space in the text"
+expect_eq all(term(4, 3, "a漢字b")), "a漢字b", "nor where output wrapped"
+t.resize(6, 3)
+expect_eq text(t), "a漢字b||", "joined"
+
+# The cursor: past a full row, on blanks after the text, on an empty row.
+t = term(5, 3, "abcde")
+t.resize(8, 3)
+expect_eq text(feed(t, "f")), "abcdef||", "a wrap that was due is not when there is room"
+t = term(8, 3, "abcd")
+t.resize(4, 3)
+expect_eq text(feed(t, "e")), "abcd|e|", "and is when there is none"
+t = term(8, 3, "abcdefgh")
+t.resize(4, 3)
+expect_eq text(feed(t, "i")), "abcd|efgh|i", "due before and after"
+t = term(10, 3, "ab\e[1;8H")
+t.resize(4, 3)
+expect_eq cursor(t), {3, 1}, "blanks before the cursor count"
+t = term(10, 5, "ab\r\n\r\n\r\n")
+t.resize(5, 5)
+expect_eq cursor(t), {0, 3}, "empty lines stay"
+
+# Rows below the cursor are cut only when there is no room.
+t = term(4, 4, "a\r\nb\r\nc\r\nd\e[1;1H")
+t.resize(4, 2)
+expect_eq text(t), "a|b", "the cursor's row stays in view"
+expect_eq cursor(t), {0, 0}, "with the cursor"
+
+# A coloured bar stays as wide as the window; it does not wrap.
+t = term(10, 3, "\e[44mbar\e[K\e[m\r\nx")
+t.resize(6, 3)
+expect_eq text(t), "bar|x|", "narrower"
+t.resize(12, 3)
+expect_eq t.line(t.top_line)[11].bg, PALETTE | 4, "wider"
+
+# A program on the alternate screen: the shell's cursor waits in the right place.
+t = term(10, 5, "abcdefghij\r\n$ vi a.b\e[?1049h\e[4;4H\e7full")
+t.resize(5, 5)
+feed(t, "\e[?1049l")
+expect_eq text(t), "abcde|fghij|$ vi|a.b|", "the main screen is wrapped meanwhile"
+expect_eq cursor(t), {3, 3}, "its cursor was not the other screen's"
+
+# The view keeps its top line.
+t = term(10, 2, String.build { |io| 20.times { |i| io << "line " << i << "\r\n" } })
+t.scroll_view(7)
+top = line(t, t.top_line)
+t.resize(4, 2)
+expect_eq line(t, t.top_line), top[0, 4], "narrower"
+t.resize(10, 3)
+expect_eq line(t, t.top_line), top, "wide again"

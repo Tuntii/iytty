@@ -3,7 +3,7 @@
 module test/helper
 
 import std/slice::{Bytes}
-import poise/term::{Term}
+import poise/term::{Term, Place}
 import poise/cell::*
 
 pub def expect(ok : Bool, what : String) : Nil
@@ -46,4 +46,13 @@ end
 
 pub def cursor(t : Term) : Tuple(Int32, Int32)
   {t.cursor_col, t.cursor_row || -1}
+end
+
+# All the text there is, the scrollback's first: wrapped rows joined, no spaces at the
+# ends of lines and no empty lines at the end.
+pub def all(t : Term) : String
+  t.select(Place.new(t.scrollback.first, 0), Place.new(t.scrollback.next + t.rows - 1, t.cols - 1))
+  s = t.selected_text.split("\n").map { |l| l.rstrip }.join("\n").rstrip
+  t.deselect
+  s
 end

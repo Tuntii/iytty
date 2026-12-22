@@ -10,10 +10,12 @@ import std/static_array
 import std/text
 import std/unicode::{Unicode}
 import poise/cell::*
-import poise/screen::{Screen}
+import poise/screen::{Screen, Saved}
 import poise/scrollback::{Scrollback}
 import poise/width::{width}
 
+# Two, so that every character fits.
+MIN_COLS = 2
 pub MAX_COLS = 1000
 pub MAX_ROWS = 500
 MAX_PARAMS = 32
@@ -39,20 +41,6 @@ pub enum CursorShape
   Block
   Underline
   Bar
-end
-
-# What ESC 7 keeps.
-struct Saved
-  getter x : Int32
-  getter y : Int32
-  getter attr : UInt32
-  getter fg : UInt32
-  getter bg : UInt32
-  getter origin : Bool
-  getter graphics : Bool
-
-  def initialize(@x : Int32 = 0, @y : Int32 = 0, @attr : UInt32 = 0_u32, @fg : UInt32 = 0_u32, @bg : UInt32 = 0_u32, @origin : Bool = false, @graphics : Bool = false)
-  end
 end
 
 # A place in the text: a line's number (see `Term#top_line`) and a column.
@@ -82,7 +70,7 @@ pub class Term
   getter selection : Tuple(Place, Place)? = nil
 
   def initialize(cols : Int32, rows : Int32, scrollback : Int32 = 10_000)
-    cols = cols.clamp(1, MAX_COLS)
+    cols = cols.clamp(MIN_COLS, MAX_COLS)
     rows = rows.clamp(1, MAX_ROWS)
     @scrollback = Scrollback.new(scrollback)
     @main = Screen.new(cols, rows)
@@ -196,10 +184,8 @@ pub class Term
           goes_on = @scrollback.read(n, @scratch)
         end
         x0, x1 = selected(n) || {0, 0}
-        unless goes_on
-          while x1 > x0 && cells[x1 - 1].cp <= 32 && cells[x1 - 1].attr & TAIL == 0
-            x1 -= 1
-          end
+        while x1 > x0 && (goes_on ? cells[x1 - 1].attr & PAD != 0 : cells[x1 - 1].cp <= 32 && cells[x1 - 1].attr & TAIL == 0)
+          x1 -= 1
         end
         while x0 < x1
           c = cells[x0]
@@ -239,21 +225,19 @@ pub class Term
 
   # ---- Size ----
 
-  # shortcut: lines are cut, not wrapped anew; the console on Windows sends the visible
-  # ones again. Rewrap the scrollback when someone misses it.
+  # Lines are wrapped anew, the scrollback's too; the view keeps its top line.
   pub def resize(cols : Int32, rows : Int32) : Nil
-    cols = cols.clamp(1, MAX_COLS)
+    cols = cols.clamp(MIN_COLS, MAX_COLS)
     rows = rows.clamp(1, MAX_ROWS)
     return if cols == self.cols && rows == self.rows
-    # Rows above the cursor that no longer fit scroll away.
-    over = Math.max(0, @main.y - rows + 1)
-    over.times { |r| keep(r) }
-    @main = @main.resized(cols, rows, over)
+    top = top_line
+    @scrollback, top = @scrollback.rewrapped(self.cols, cols, top) if cols != self.cols
+    @main = @main.reflowed(cols, rows) { |cells, wrapped| @scrollback.push(cells, wrapped) }
     @alt = @alt.resized(cols, rows, Math.max(0, @alt.y - rows + 1))
     @s = @on_alt ? @alt : @main
     @tabs = default_tabs(cols)
     @scratch = Slice(Cell).new(cols, Cell.new)
-    @view = Math.min(@view, @scrollback.size)
+    @view = (@scrollback.next - top).clamp(0_i64, @scrollback.size.to_i64).to_i if @view > 0
     @selection = nil
   end
 
@@ -408,11 +392,11 @@ pub class Term
     w = cp < 0x300 ? 1 : width(cp)
     return combine(cp) if w == 0
     @last = cp
-    w = 1 if @s.cols < 2
     next_row if @s.wrap_next
     if @s.x + w > @s.cols
       # A two-cell character does not fit in the last column.
       if @autowrap
+        @s.pad
         next_row
       else
         @s.x = @s.cols - w
@@ -558,11 +542,11 @@ pub class Term
   end
 
   def save : Nil
-    @saved = Saved.new(@s.x, @s.y, @attr, @fg, @bg, @origin, @graphics)
+    @s.saved = Saved.new(@s.x, @s.y, @attr, @fg, @bg, @origin, @graphics)
   end
 
   def restore : Nil
-    s = @saved
+    s = @s.saved
     @attr = s.attr
     @fg = s.fg
     @bg = s.bg
@@ -579,7 +563,7 @@ pub class Term
     @selection = nil
     @tabs = default_tabs
     @title = ""
-    @saved = Saved.new
+    @main.saved = @alt.saved = Saved.new
     move(0, 0)
     rows.times { |r| @s.erase(r, 0, cols, 0_u32) }
     touch_all
@@ -780,8 +764,6 @@ pub class Term
     end
   end
 
-  # shortcut: one saved cursor for both screens; xterm keeps one each. Split it if a
-  # program that saves on the alternate screen comes back to a wrong place.
   def alternate(on : Bool) : Nil
     return if on == alternate?
     x = @s.x
@@ -874,7 +856,6 @@ pub class Term
   # The one in use.
   @s : Screen
   @on_alt : Bool = false
-  @saved : Saved = Saved.new
   @tabs : Slice(Bool)
   @scratch : Slice(Cell)
   @reply : String = ""

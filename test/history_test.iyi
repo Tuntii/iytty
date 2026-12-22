@@ -31,7 +31,7 @@ want[7] = Cell.new(32_u32)
 expect !s.read(5_i64, back), "a line that is not there"
 narrow = Slice(Cell).new(2, Cell.new)
 s.read(0_i64, narrow)
-expect_eq narrow[1], Cell.new, "half a two-cell character is not shown"
+expect_eq narrow[1].cp, 0_u32, "half a two-cell character is not shown"
 
 # Old lines go a chunk at a time, and the numbers go on.
 s = Scrollback.new(1000)
@@ -76,15 +76,9 @@ expect_eq t.scrollback.size, 2, "the others scroll away"
 t.scroll_view(2)
 expect_eq text(t), "one|two", "and can be seen"
 t.scroll_view(-2)
-t.resize(3, 3)
-expect_eq text(t), "thr|fou|", "narrower"
-expect_eq cursor(t), {2, 1}, "the cursor stays inside"
-t = term(4, 2, "a漢b")
-t.resize(2, 2)
-expect_eq text(t), "a|", "half a two-cell character goes"
 t = term(5, 5, "x\e[?1049hy")
 t.resize(8, 3)
 feed(t, "\e[?1049l")
 expect_eq text(t), "x||", "both screens are resized"
 t.resize(0, -5)
-expect_eq({t.cols, t.rows}, {1, 1}, "never smaller than a cell")
+expect_eq({t.cols, t.rows}, {2, 1}, "never too small for a character")

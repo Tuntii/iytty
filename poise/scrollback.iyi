@@ -6,8 +6,10 @@
 module poise/scrollback
 
 import std/deque::{Deque}
+import std/math::{Math}
 import std/slice::{Slice, Bytes}
 import poise/cell::*
+import poise/reflow::{Reflow}
 import poise/width::{width}
 
 CHUNK = 65_536
@@ -66,11 +68,12 @@ pub class Scrollback
     @chunks.size.to_i64 * CHUNK
   end
 
-  pub def push(cells : Slice(Cell), wrapped : Bool) : Nil
+  # drop: the oldest lines may go to make room.
+  pub def push(cells : Slice(Cell), wrapped : Bool, drop : Bool = true) : Nil
     return if @max == 0
     n = pack(cells, wrapped)
     if @chunks.empty? || @chunks[@chunks.size - 1].room < n + 2
-      c = recycle || Chunk.new
+      c = (drop ? recycle : nil) || Chunk.new
       c.first = self.next
       c.count = 0
       c.used = 0
@@ -93,6 +96,23 @@ pub class Scrollback
     @first = self.next
     @size = 0
     @chunks.clear
+  end
+
+  # The same text in lines of another width, numbered from 0, and the number that line n
+  # has there. Nothing is dropped, though it may be more lines than are kept otherwise: a
+  # window made narrow and wide again loses nothing.
+  pub def rewrapped(was : Int32, cols : Int32, n : Int64) : Tuple(Scrollback, Int64)
+    s = Scrollback.new(@max)
+    f = Reflow.new(cols)
+    cells = Slice(Cell).new(was, Cell.new)
+    at = @first
+    while at < self.next
+      f.mark(1, 0) if at == n
+      f.add(cells, read(at, cells)) { |row, on| s.push(row, on, false) }
+      at += 1
+    end
+    f.finish { |row, on| s.push(row, on, false) }
+    {s, Math.max(f.spot(1)[0], 0).to_i64}
   end
 
   # Unpacks line number n into cells, cut or padded to its size; true if the line goes
@@ -120,7 +140,11 @@ pub class Scrollback
   # Packs cells into @line and answers the length.
   def pack(cells : Slice(Cell), wrapped : Bool) : Int32
     size = cells.size
-    unless wrapped
+    if wrapped
+      while size > 0 && cells[size - 1].attr & PAD != 0
+        size -= 1
+      end
+    else
       while size > 0 && cells[size - 1].blank?
         size -= 1
       end
@@ -230,8 +254,9 @@ pub class Scrollback
         left -= 1
       end
     end
-    into.fill(Cell.new, x, into.size - x) if x < into.size
-    flags & WRAPPED != 0
+    wrapped = flags & WRAPPED != 0
+    into.fill(wrapped ? Cell.new(0_u32, PAD) : Cell.new, x, into.size - x) if x < into.size
+    wrapped
   end
 
   @chunks : Deque(Chunk)

@@ -1,0 +1,112 @@
+# Lays rows out for another width. Rows that wrapping joined are one line of text, and
+# that line is wrapped anew.
+
+module poise/reflow
+
+import std/slice::{Slice}
+import std/math::{Math}
+import std/static_array
+import poise/cell::*
+
+pub class Reflow
+  # Rows given out so far; the one being filled has this number.
+  getter rows : Int32 = 0
+
+  def initialize(@cols : Int32)
+    @row = Slice(Cell).new(@cols, Cell.new)
+    @marks = StaticArray(Int32, 2).new(-1)
+    @spots = StaticArray(Tuple(Int32, Int32), 2).new({-1, 0})
+  end
+
+  # Asks where column x of the row that is added next goes. Mark 0 is the cursor: its
+  # cell, and the blanks before it, are kept even after the text's end.
+  pub def mark(i : Int32, x : Int32) : Nil
+    @marks[i] = x
+  end
+
+  # The row and column that mark went to; the column is the width if the mark was past a
+  # full row, and the row -1 if it was never set.
+  pub def spot(i : Int32) : Tuple(Int32, Int32)
+    @spots[i]
+  end
+
+  # Adds a row and yields those it fills, each with whether its text goes on in the next.
+  # A yielded row is valid until the block ends.
+  pub def add(cells : Slice(Cell), goes_on : Bool, & : Slice(Cell), Bool -> Nil) : Nil
+    size = cells.size
+    rest = Cell.new
+    if goes_on
+      while size > 0 && cells[size - 1].attr & PAD != 0
+        size -= 1
+      end
+    else
+      # Blanks at the end are not text. What they look like fills the new row's end, so a
+      # coloured bar stays as wide as the window.
+      last = cells[size - 1]
+      if empty?(last)
+        rest = Cell.new(0_u32, last.attr & 0xFF, last.fg, last.bg)
+        least = Math.min(@marks[0] + 1, size)
+        while size > least && empty?(cells[size - 1]) && cells[size - 1].same_look?(last)
+          size -= 1
+        end
+      end
+    end
+    if @x == @cols
+      yield @row, true
+      turn
+    end
+    i = 0
+    while i < size
+      c = cells[i]
+      w = c.attr & WIDE != 0 ? 2 : 1
+      if @x + w > @cols
+        @row.fill(Cell.new(0_u32, PAD), @x, @cols - @x)
+        yield @row, true
+        turn
+      end
+      @row[@x] = c.attr & PAD != 0 ? Cell.new : c
+      @row[@x + 1] = cells[i + 1] if w == 2
+      note(i, w, @x)
+      @x += w
+      i += w
+    end
+    note(size, ALL, @x)
+    @marks.fill(-1)
+    return if goes_on
+    @row.fill(rest, @x, @cols - @x)
+    yield @row, false
+    turn
+  end
+
+  # Yields the row under way, if the last one added was to go on.
+  pub def finish(& : Slice(Cell), Bool -> Nil) : Nil
+    return if @x == 0
+    @row.fill(Cell.new(0_u32, PAD), @x, @cols - @x)
+    yield @row, true
+    turn
+  end
+
+  def turn : Nil
+    @x = 0
+    @rows += 1
+  end
+
+  def empty?(c : Cell) : Bool
+    c.cp <= 32 && c.attr & TAIL == 0
+  end
+
+  # Columns i to i + n of the row being added are at column x of the one being filled.
+  def note(i : Int32, n : Int32, x : Int32) : Nil
+    2.times do |k|
+      off = @marks[k] - i
+      @spots[k] = {@rows, Math.min(x + off, @cols)} if off >= 0 && off < n
+    end
+  end
+
+  ALL = 0x7FFFFFFF
+
+  @row : Slice(Cell)
+  @x : Int32 = 0
+  @marks : StaticArray(Int32, 2)
+  @spots : StaticArray(Tuple(Int32, Int32), 2)
+end

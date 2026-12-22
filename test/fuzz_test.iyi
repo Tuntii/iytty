@@ -58,7 +58,6 @@ def check(t : Term) : Nil
     expect_eq cells.size, t.cols, "a line's size"
     # Every left half has its right half, and the other way round.
     t.cols.times do |x|
-      next if t.cols == 1
       if cells[x].attr & WIDE != 0
         expect x + 1 < t.cols && cells[x + 1].attr & TAIL != 0, "a left half alone, line #{n} column #{x}"
       end
@@ -103,5 +102,47 @@ end
     whole.selected_text
     whole.scroll_view(-back - 200)
     cut.scroll_view(-200)
+  end
+end
+
+# The cursor's place in all there is, in cells.
+def place(t : Term) : Int64
+  (t.top_line + (t.cursor_row || 0)) * t.cols + t.cursor_col
+end
+
+# Resizing keeps the text and the cursor's place in it: writing where the cursor is and
+# then resizing gives the same text as resizing and then writing.
+600.times do |seed|
+  r = Random.new((seed + 1).to_u64 &* 0xD1342543DE82EF95_u64 | 1_u64)
+  cols = 2 + r.below(40)
+  rows = 1 + r.below(12)
+  # Two alike until the last step.
+  first = Term.new(cols, rows, 5000)
+  after = Term.new(cols, rows, 5000)
+  steps = 1 + r.below(6)
+  steps.times do |step|
+    data = noise(r, 300)
+    data = slice(data, 0, data.size)
+    # Back to plain writing, and off the end of a full row, where a wrap would be due.
+    [first, after].each { |t| t.feed(data); feed(t, "\u{18}\e\\\e[?1049l\e[!p\e(B\e[C") }
+    before = all(after)
+    cols = 2 + r.below(40)
+    rows = 1 + r.below(12)
+    what = "seed #{seed} step #{step} to #{cols}x#{rows}"
+    last = step == steps - 1
+    feed(first, "@") if last
+    first.resize(cols, rows)
+    after.resize(cols, rows)
+    check(after)
+    # Only rows below the cursor may be cut, and only once it is in the first.
+    expect before == all(after) || (before.starts_with?(all(after)) && after.cursor_row == 0), "#{what}: the text\n#{before.inspect}\n#{all(after).inspect}"
+    next unless last
+    feed(after, "@")
+    # The first's cursor is a cell further on, so a row more or less may be cut.
+    one, other = {all(after), all(first)}
+    expect one.starts_with?(other) || other.starts_with?(one), "#{what}: the cursor\n#{one.inspect}\n#{other.inspect}"
+    # It may be at the start of a row where the other waits at the end of the one above.
+    gap = place(first) - place(after)
+    expect gap == 0 || (gap == 1 && first.cursor_col == 0), "#{what}: the cursor is #{gap} cells off"
   end
 end

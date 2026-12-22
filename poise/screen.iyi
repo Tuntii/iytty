@@ -7,6 +7,25 @@ module poise/screen
 import std/slice::{Slice, Bytes}
 import std/math::{Math}
 import poise/cell::*
+import poise/reflow::{Reflow}
+
+# What ESC 7 keeps.
+pub struct Saved
+  getter x : Int32
+  getter y : Int32
+  getter attr : UInt32
+  getter fg : UInt32
+  getter bg : UInt32
+  getter origin : Bool
+  getter graphics : Bool
+
+  def initialize(@x : Int32 = 0, @y : Int32 = 0, @attr : UInt32 = 0_u32, @fg : UInt32 = 0_u32, @bg : UInt32 = 0_u32, @origin : Bool = false, @graphics : Bool = false)
+  end
+
+  def at(x : Int32, y : Int32) : Saved
+    Saved.new(x, y, @attr, @fg, @bg, @origin, @graphics)
+  end
+end
 
 pub class Screen
   getter cols : Int32
@@ -15,6 +34,8 @@ pub class Screen
   property y : Int32 = 0
   # The last column was written: the next character goes to the next row.
   property wrap_next : Bool = false
+  # Each screen has its own.
+  property saved : Saved = Saved.new
   # The scroll region, both ends included.
   property top : Int32 = 0
   property bottom : Int32
@@ -81,6 +102,12 @@ pub class Screen
     @dirty[@y] = true
   end
 
+  # The last cell stays unused: a two-cell character that came there wraps.
+  pub def pad : Nil
+    erase(@y, @cols - 1, @cols, 0_u32)
+    row(@y)[@cols - 1] = Cell.new(0_u32, PAD)
+  end
+
   # Clears the halves that writing [from, to) would leave of two-cell characters.
   def split(line : Slice(Cell), from : Int32, to : Int32) : Nil
     line[from - 1] = Cell.new if from > 0 && from < @cols && line[from].attr & TAIL != 0
@@ -145,6 +172,7 @@ pub class Screen
     line = row(@y)
     k = Math.min(n.abs, @cols - @x)
     return if k == 0
+    line[@cols - 1] = Cell.new if line[@cols - 1].attr & PAD != 0
     split(line, @x, @x)
     if n > 0
       split(line, @cols - k, @cols - k)
@@ -167,9 +195,47 @@ pub class Screen
     @dirty[@y] = true
   end
 
+  # This screen at another size with its lines wrapped anew. Rows above the cursor that
+  # no longer fit are yielded, with whether they are wrapped; rows below it are cut. No
+  # rows come back from the scrollback: the Windows console keeps a screen of its own,
+  # changes it this way, and the two have to stay the same.
+  pub def reflowed(cols : Int32, rows : Int32, & : Slice(Cell), Bool -> Nil) : Screen
+    last = @rows - 1
+    while last > @y && row(last).all? { |c| c.blank? }
+      last -= 1
+    end
+    f = Reflow.new(cols)
+    lines = [] of Tuple(Slice(Cell), Bool)
+    (last + 1).times do |r|
+      f.mark(0, @wrap_next ? @x + 1 : @x) if r == @y
+      f.mark(1, @saved.x) if r == @saved.y
+      # Nothing follows the last one, whatever stood there once.
+      f.add(row(r), wrapped?(r) && r < last) { |cells, on| lines << {Slice(Cell).new(cols) { |i| cells[i] }, on} }
+    end
+    y, x = f.spot(0)
+    over = Math.min(Math.max(lines.size - rows, 0), y)
+    over.times { |r| yield lines[r][0], lines[r][1] }
+    s = Screen.new(cols, rows)
+    n = Math.min(lines.size - over, rows)
+    n.times do |r|
+      s.row(r).copy_from(lines[over + r][0])
+      s.wrap(r, lines[over + r][1] && r < rows - 1)
+    end
+    s.x = Math.min(x, cols - 1)
+    s.y = y - over
+    s.wrap_next = x == cols
+    y, x = f.spot(1)
+    # Saved below the text: as far from the text's end as before.
+    y, x = {@saved.y + lines.size - last - 1, @saved.x} if y < 0
+    s.saved = @saved.at(Math.min(x, cols - 1), (y - over).clamp(0, rows - 1))
+    s
+  end
+
   # This screen at another size: rows keep their text, cut or padded, from row `from` on.
+  # For the alternate screen, whose program draws it again.
   pub def resized(cols : Int32, rows : Int32, from : Int32) : Screen
     s = Screen.new(cols, rows)
+    s.saved = @saved
     n = Math.min(rows, @rows - from)
     w = Math.min(cols, @cols)
     n.times do |r|
