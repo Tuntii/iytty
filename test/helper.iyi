@@ -39,7 +39,7 @@ end
 
 pub def line(t : Term, n : Int64) : String
   s = String.build do |io|
-    t.line(n).each { |c| io << (c.cp == 0 ? ' ' : c.cp.to_i.chr) if c.attr & TAIL == 0 }
+    t.line(n).each { |c| io << (c.cp == 0 ? " " : t.clusters.text(c.cp)) if c.attr & TAIL == 0 }
   end
   s.rstrip
 end

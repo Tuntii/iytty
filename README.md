@@ -92,7 +92,8 @@ programs on a real console and does nothing outside Windows.
 ## Parts
 
 - `iytty/`: the core, which knows no operating system. `term.iyi` reads the escape
-  sequences, `screen.iyi` is the grid, `scrollback.iyi` the packed history, `reflow.iyi`
+  sequences, `screen.iyi` is the grid, `clusters.iyi` has the characters too long for one
+  cell, `scrollback.iyi` is the packed history, `reflow.iyi`
   wraps rows to another width, `width.iyi` has the width of each character, `keys.iyi` what
   keys send, `palette.iyi` the colours.
 - `iytty/win/`: `pty.iyi` runs the shell on a pseudo console (ConPTY), `renderer.iyi` draws
@@ -159,8 +160,8 @@ much, as above.
   redraws it.
 - Blanks at the end of a line, coloured ones too, are not wrapped but cut, as the console
   does it.
-- Marks that do not combine into one character are dropped, and so are emoji joined from
-  several.
+- Emoji joined from several are drawn one by one; copied, they are whole. A character takes
+  eight marks at most.
 - Programs get mouse events in the SGR form only (mode 1006 with 1000, 1002 or 1003), and
   none while the view is scrolled back.
 - Git Bash's prompt loses the first key typed after a resize about every other time. It does

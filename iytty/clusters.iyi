@@ -1,0 +1,44 @@
+# Characters of several code points: a letter with a mark that Unicode has no single
+# character for, an emoji with its joiner. A cell has room for one number, so they get
+# numbers of their own, past the last code point.
+
+module iytty/clusters
+
+FIRST = 0x110000_u32
+# Marks on one character; more are dropped.
+pub MAX_MARKS = 8
+# Different ones a terminal keeps, a few MB of them; more lose their marks.
+MAX = 65_536
+
+pub def cluster?(cp : UInt32) : Bool
+  cp >= FIRST
+end
+
+pub class Clusters
+  def initialize
+    @texts = [] of String
+    @numbers = {} of String => UInt32
+  end
+
+  # What a cell's number stands for.
+  pub def text(cp : UInt32) : String
+    cluster?(cp) ? @texts[(cp - FIRST).to_i] : cp.to_i.chr.to_s
+  end
+
+  # The number of that character with one more mark; its own if there is no room.
+  pub def join(cp : UInt32, mark : Int32) : UInt32
+    s = text(cp)
+    return cp if s.size > MAX_MARKS
+    s += mark.chr.to_s
+    known = @numbers[s]?
+    return known if known
+    return cp if @texts.size >= MAX
+    n = FIRST + @texts.size.to_u32
+    @texts << s
+    @numbers[s] = n
+    n
+  end
+
+  @texts : Array(String)
+  @numbers : Hash(String, UInt32)
+end

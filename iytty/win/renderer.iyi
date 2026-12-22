@@ -9,6 +9,7 @@ import std/math::{Math}
 import std/slice::{Slice}
 import github.com/tuntii/kilim/kilim/win32::{com, slot, release, null, guid, point, wide, D2DERR_RECREATE_TARGET}
 import iytty/cell::*
+import iytty/clusters::{cluster?}
 import iytty/palette::{colours, BACKGROUND, CURSOR, SELECTION}
 import iytty/term::{Term, CursorShape, MAX_COLS}
 
@@ -234,7 +235,7 @@ pub class Renderer
       bg = SELECTION if picked
       fg, bg = bg, CURSOR if here
       fill(@padding + start * @cell_w, y, (x - start) * @cell_w, @cell_h, bg) if bg != BACKGROUND
-      glyphs(cells, start, x, y, fg)
+      glyphs(t, cells, start, x, y, fg)
       line(start, x, y + @underline_y.to_i, fg) if c.attr & UNDERLINE != 0
       line(start, x, y + @strike_y.to_i, fg) if c.attr & STRIKE != 0
     end
@@ -265,14 +266,14 @@ pub class Renderer
   end
 
   # The characters of cells[from, to) on the row at y, all in one look.
-  def glyphs(cells : Slice(Cell), from : Int32, to : Int32, y : Int32, fg : UInt32) : Nil
+  def glyphs(t : Term, cells : Slice(Cell), from : Int32, to : Int32, y : Int32, fg : UInt32) : Nil
     n = to - from
     text = false
     n.times do |i|
       c = cells[from + i]
       text = true if c.cp > 32
-      # Two-cell characters are laid out one by one, below.
-      @codes[i] = c.cp <= 32 || c.attr & WIDE != 0 ? 32_u32 : c.cp
+      # Two-cell characters and clusters are laid out one by one, below.
+      @codes[i] = c.cp <= 32 || apart?(c) ? 32_u32 : c.cp
     end
     return unless text
     a = cells[from].attr
@@ -282,9 +283,9 @@ pub class Renderer
     blank = 0_u16
     n.times do |i|
       c = cells[from + i]
-      next if c.cp <= 32 || (c.attr & WIDE == 0 && @glyphs[i] != 0)
+      next if c.cp <= 32 || (!apart?(c) && @glyphs[i] != 0)
       # The font lacks it: a system font has it. Its place in the run stays empty.
-      other(c, @padding + (from + i) * @cell_w, y)
+      other(t, c, @padding + (from + i) * @cell_w, y)
       blank = glyph(face, 32_u32) if blank == 0
       @glyphs[i] = blank
     end
@@ -298,14 +299,18 @@ pub class Renderer
     com(Proc(Void*, UInt64, LibGlyphs::Run*, Void*, UInt32, Nil), slot(@target, 29)).call(@target, point((@padding + from * @cell_w).to_f32, y + @baseline), pointerof(run), @brush, 0_u32)
   end
 
+  def apart?(c : Cell) : Bool
+    c.attr & WIDE != 0 || cluster?(c.cp)
+  end
+
   def glyph(face : Void*, code : UInt32) : UInt16
     g = 0_u16
     com(Proc(Void*, UInt32*, UInt32, UInt16*, Int32), slot(face, 11)).call(face, pointerof(code), 1_u32, pointerof(g))
     g
   end
 
-  def other(c : Cell, x : Int32, y : Int32) : Nil
-    layout = @layouts[c.cp]? || lay_out(c)
+  def other(t : Term, c : Cell, x : Int32, y : Int32) : Nil
+    layout = @layouts[c.cp]? || lay_out(t, c)
     return if layout.address == 0
     # ID2D1RenderTarget::DrawTextLayout(origin, layout, brush, options). Only two-cell
     # emoji have their own colours (ENABLE_COLOR_FONT 4); a narrow symbol takes the text's.
@@ -313,9 +318,9 @@ pub class Renderer
   end
 
   # The layout is as high as a cell, its line centred, so tall fallback fonts fit.
-  def lay_out(c : Cell) : Void*
+  def lay_out(t : Term, c : Cell) : Void*
     drop_layouts if @layouts.size >= LAYOUTS_MAX
-    w = wide(c.cp.to_i.chr.to_s)
+    w = wide(t.clusters.text(c.cp))
     made = null
     width = (c.attr & WIDE != 0 ? 2 : 1) * @cell_w
     # IDWriteFactory::CreateTextLayout; IDWriteTextFormat::SetTextAlignment(CENTER), ::SetParagraphAlignment(CENTER)
