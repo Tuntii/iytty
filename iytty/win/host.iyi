@@ -110,11 +110,20 @@ pub class Host
   # Input has come: the reads that waited for it, Ctrl+C, and the programs that wait on
   # the input's handle.
   pub def settle : Nil
-    @console.serve { |id, r, body| @driver.finish(id, r.status, r.count, joined(body, r.data)) }
+    @console.serve do |id, r, body|
+      ready
+      @driver.finish(id, r.status, r.count, joined(body, r.data))
+    end
     until @console.events.empty?
       event, family = @console.events.shift
       @console.clients.each { |c| signal(c.pid, event) if family == 0 || c.family == family }
     end
+    ready
+  end
+
+  # Before every answer that may have taken the last of the input: Cygwin's programs read for
+  # as long as the handle is signalled, and one read too many waits with the keys in hand.
+  def ready : Nil
     @driver.input_ready(@console.input.records.size > 0)
   end
 
@@ -190,6 +199,7 @@ pub class Host
     when RAW_READ
       id = d.id
       r = d.object == INPUT ? @console.read_file(id, d.process, d.output_size) : Reply.new(BAD_HANDLE)
+      ready
       r ? d.reply(r.status, r.count, r.data) : d.keep
     when CONNECT    then connect
     when DISCONNECT
@@ -204,6 +214,7 @@ pub class Host
       d.reply(0)
     when RAW_FLUSH
       @console.input.records.clear if d.object == INPUT
+      ready
       d.reply(0)
     else
       d.reply(BAD_ANSWER)
@@ -279,6 +290,7 @@ pub class Host
     data = sent(8 + size, left.to_i)
     return d.reply(BAD_ANSWER) unless data
     r = @console.call(d.id, d.process, d.object, number, body, data, Math.min(room, MOST.to_i64).to_i)
+    ready
     r ? d.reply(r.status, r.count, joined(body, r.data)) : d.keep
   end
 

@@ -180,6 +180,24 @@ module test/host_test
       see(h, "|ad: Tuğçe", "a line for Python")
       close(h, "Python")
     end
+
+    # Once a program has read all there is, the input's handle must not look ready: Cygwin's
+    # programs read until it does not, and would wait in a read with the keys in hand.
+    code = "import ctypes as c; k=c.windll.kernel32; k.GetStdHandle.restype=c.c_void_p; h=c.c_void_p(k.GetStdHandle(-10)); b=c.create_string_buffer(1280); n=c.c_uint(); print('hazir', flush=True); print('erken', sum([k.WaitForSingleObject(h,-1) or not k.ReadConsoleInputW(h,b,64,c.byref(n)) or k.WaitForSingleObject(h,0)==0, k.SetConsoleTitleW(str(i))][0] for i in range(400)), 'son')"
+    h = Host.start("python.exe -c \"#{code}\"", 60, 20)
+    if h.is_a?(Host)
+      see(h, "hazir|", "Python reads keys")
+      400.times do |i|
+        type(h, "a")
+        t0 = Time.monotonic
+        until h.console.term.title == i.to_s || h.ended || (Time.monotonic - t0).total_seconds > 10
+          h.wait(20)
+          h.work(20_i64)
+        end
+      end
+      see(h, "|erken 0 son", "the input is not ready once it is read")
+      close(h, "Python")
+    end
   end
 
   bash = "C:/Program Files/Git/bin/bash.exe"
