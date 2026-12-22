@@ -158,10 +158,7 @@ pub class Window
 
   # Programs call for many things that change nothing on the screen.
   def stale? : Bool
-    return true if @changed || look != @seen
-    s = term.screen
-    s.rows.times { |r| return true if s.dirty?(r) }
-    false
+    @changed || look != @seen || term.changed?
   end
 
   def look : Tuple(Int32, Int32, CursorShape)

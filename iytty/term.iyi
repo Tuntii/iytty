@@ -147,6 +147,11 @@ pub class Term
     @view > 0 || @s.dirty?(r)
   end
 
+  # Whether any row of the screen is.
+  pub def changed? : Bool
+    @s.changed?
+  end
+
   pub def clean : Nil
     @s.clean
   end
@@ -370,7 +375,7 @@ pub class Term
 
   # Main screen row r goes to the scrollback.
   def keep(r : Int32) : Nil
-    @scrollback.push(@main.row(r), @main.wrapped?(r))
+    @scrollback.push(@main.text(r), @main.wrapped?(r))
     @view = Math.min(@view + 1, @scrollback.size) if @view > 0
   end
 
@@ -544,7 +549,7 @@ pub class Term
   def combine(mark : Int32) : Nil
     x = @s.wrap_next ? @s.x : @s.x - 1
     return if x < 0
-    line = @s.row(@s.y)
+    line = @s.edit(@s.y)
     x -= 1 if x > 0 && line[x].attr & TAIL != 0
     c = line[x]
     return if c.cp <= 32
@@ -555,7 +560,6 @@ pub class Term
     end
     cp = @clusters.join(cp, mark) if cp == c.cp
     line[x] = Cell.new(cp, c.attr, c.fg, c.bg)
-    @s.touch(@s.y)
   end
 
   def next_row : Nil
@@ -717,7 +721,7 @@ pub class Term
   # ESC # 8: the screen filled with E.
   def alignment : Nil
     rows.times do |r|
-      @s.row(r).fill(Cell.new(0x45_u32))
+      @s.edit(r).fill(Cell.new(0x45_u32))
       @s.wrap(r, false)
     end
     move(0, 0)

@@ -1,5 +1,5 @@
 # The visible cells, their cursor and which rows changed. Rows are reached through an
-# index, so scrolling moves row numbers, not cells.
+# index that is a ring, so scrolling the whole screen moves one number.
 
 @[Unsafe("rows are written through a raw pointer once their bounds are checked: the parser's inner loop")]
 module iytty/screen
@@ -44,74 +44,105 @@ pub class Screen
     @bottom = @rows - 1
     @cells = Slice(Cell).new(@cols * @rows, Cell.new)
     @index = Slice(Int32).new(@rows) { |i| i }
+    @used = Slice(Int32).new(@rows, 0)
     @wrapped = Slice(Bool).new(@rows, false)
     @dirty = Slice(Bool).new(@rows, true)
   end
 
+  # Where row r is in @cells, in rows.
+  def at(r : Int32) : Int32
+    raise "row #{r} of #{@rows}" if r < 0 || r >= @rows
+    i = @first &+ r
+    @index[i >= @rows ? i &- @rows : i]
+  end
+
+  # The cells of row r, to read.
   pub def row(r : Int32) : Slice(Cell)
-    @cells[@index[r] * @cols, @cols]
+    Slice(Cell).new(@cells.to_unsafe + at(r) &* @cols, @cols, read_only: true)
+  end
+
+  # The cells of row r, to write.
+  pub def edit(r : Int32) : Slice(Cell)
+    i = at(r)
+    @used[i] = @cols
+    @dirty[r] = true
+    @cells[i * @cols, @cols]
+  end
+
+  # The cells of row r without the blank ones that nothing follows.
+  pub def text(r : Int32) : Slice(Cell)
+    i = at(r)
+    Slice(Cell).new(@cells.to_unsafe + i &* @cols, @wrapped[i] ? @cols : @used[i], read_only: true)
   end
 
   # Whether row r's text goes on in the next row.
   pub def wrapped?(r : Int32) : Bool
-    @wrapped[@index[r]]
+    @wrapped[at(r)]
   end
 
   pub def wrap(r : Int32, on : Bool) : Nil
-    @wrapped[@index[r]] = on
+    @wrapped[at(r)] = on
   end
 
   pub def dirty?(r : Int32) : Bool
-    @dirty[r]
+    @all || @dirty[r]
   end
 
-  pub def touch(r : Int32) : Nil
-    @dirty[r] = true
+  pub def changed? : Bool
+    @all || @dirty.any? { |d| d }
   end
 
   pub def touch_all : Nil
-    @dirty.fill(true)
+    @all = true
   end
 
   pub def clean : Nil
+    @all = false
     @dirty.fill(false)
   end
 
   # Writes ASCII bytes at the cursor's row from column x; they must fit.
   pub def ascii(x : Int32, text : Bytes, attr : UInt32, fg : UInt32, bg : UInt32) : Nil
-    line = row(@y)
-    split(line, x, x + text.size)
     n = text.size
-    # line[x, n] checks that they fit.
-    into = line[x, n].to_unsafe
+    raise "#{n} cells from column #{x} of #{@cols}" if x < 0 || x + n > @cols
+    r = at(@y)
+    line = @cells.to_unsafe + r &* @cols
+    split(line, x)
+    split(line, x + n)
+    into = line + x
     from = text.to_unsafe
     i = 0
     while i < n
       into[i] = Cell.new(from[i].to_u32, attr, fg, bg)
       i &+= 1
     end
+    @used[r] = x + n if x + n > @used[r]
     @dirty[@y] = true
   end
 
   # Writes one character of one or two cells at the cursor's row; it must fit.
   pub def put(x : Int32, cp : UInt32, wide : Bool, attr : UInt32, fg : UInt32, bg : UInt32) : Nil
-    line = row(@y)
-    split(line, x, x + (wide ? 2 : 1))
+    to = x + (wide ? 2 : 1)
+    raise "column #{x} of #{@cols}" if x < 0 || to > @cols
+    r = at(@y)
+    line = @cells.to_unsafe + r &* @cols
+    split(line, x)
+    split(line, to)
     line[x] = Cell.new(cp, wide ? attr | WIDE : attr, fg, bg)
     line[x + 1] = Cell.new(0_u32, attr | TAIL, fg, bg) if wide
+    @used[r] = to if to > @used[r]
     @dirty[@y] = true
   end
 
   # The last cell stays unused: a two-cell character that came there wraps.
   pub def pad : Nil
     erase(@y, @cols - 1, @cols, 0_u32)
-    row(@y)[@cols - 1] = Cell.new(0_u32, PAD)
+    edit(@y)[@cols - 1] = Cell.new(0_u32, PAD)
   end
 
-  # Clears the halves that writing [from, to) would leave of two-cell characters.
-  def split(line : Slice(Cell), from : Int32, to : Int32) : Nil
-    line[from - 1] = Cell.new if from > 0 && from < @cols && line[from].attr & TAIL != 0
-    line[to] = Cell.new if to > 0 && to < @cols && line[to].attr & TAIL != 0
+  # A two-cell character that column x would cut in two goes.
+  def split(line : Cell*, x : Int32) : Nil
+    line[x - 1] = line[x] = Cell.new if x > 0 && x < @cols && line[x].attr & TAIL != 0
   end
 
   # Clears [from, to) of row r to blank cells of background bg.
@@ -119,11 +150,30 @@ pub class Screen
     from = Math.max(from, 0)
     to = Math.min(to, @cols)
     return if from >= to
-    line = row(r)
-    split(line, from, to)
-    line.fill(Cell.new(0_u32, 0_u32, 0_u32, bg), from, to - from)
-    wrap(r, false) if to == @cols
+    i = at(r)
+    @wrapped[i] = false if to == @cols
+    used = @used[i]
+    if bg == 0
+      # The rest is blank already.
+      return if from >= used
+      @used[i] = from if to >= used
+      to = Math.min(to, used)
+    elsif to > used
+      @used[i] = to
+    end
+    line = @cells.to_unsafe + i &* @cols
+    split(line, from)
+    split(line, to)
+    blank(line, from, to, bg)
     @dirty[r] = true
+  end
+
+  def blank(line : Cell*, from : Int32, to : Int32, bg : UInt32) : Nil
+    c = Cell.new(0_u32, 0_u32, 0_u32, bg)
+    while from < to
+      line[from] = c
+      from &+= 1
+    end
   end
 
   # Moves rows top..bottom up by n; the rows that come in are blank.
@@ -137,45 +187,43 @@ pub class Screen
 
   def turn(top : Int32, bottom : Int32, n : Int32, bg : UInt32, up : Bool) : Nil
     return if n <= 0
+    whole = top == 0 && bottom == @rows - 1
     n.times do
-      if up
-        gone = @index[top]
-        r = top
-        while r < bottom
-          @index[r] = @index[r + 1]
-          r += 1
-        end
-        @index[bottom] = gone
+      gone = at(up ? top : bottom)
+      if whole
+        @first += up ? 1 : @rows - 1
+        @first -= @rows if @first >= @rows
       else
-        gone = @index[bottom]
-        r = bottom
-        while r > top
-          @index[r] = @index[r - 1]
-          r -= 1
+        r = up ? top : bottom
+        step = up ? 1 : -1
+        while r != (up ? bottom : top)
+          place(r, at(r + step))
+          r += step
         end
-        @index[top] = gone
+        place(r, gone)
       end
-      into = @cells[gone * @cols, @cols].to_unsafe
-      blank = Cell.new(0_u32, 0_u32, 0_u32, bg)
-      i = 0
-      while i < @cols
-        into[i] = blank
-        i &+= 1
-      end
+      blank(@cells.to_unsafe + gone &* @cols, 0, bg == 0 ? @used[gone] : @cols, bg)
+      @used[gone] = bg == 0 ? 0 : @cols
       @wrapped[gone] = false
     end
-    @dirty.fill(true, top, bottom - top + 1)
+    whole ? touch_all : @dirty.fill(true, top, bottom - top + 1)
+  end
+
+  # Row r's cells are in place i from now on.
+  def place(r : Int32, i : Int32) : Nil
+    k = @first + r
+    @index[k >= @rows ? k - @rows : k] = i
   end
 
   # Opens (n > 0) or closes (n < 0) |n| cells at the cursor.
   pub def shift(n : Int32, bg : UInt32) : Nil
-    line = row(@y)
     k = Math.min(n.abs, @cols - @x)
     return if k == 0
+    line = edit(@y)
     line[@cols - 1] = Cell.new if line[@cols - 1].attr & PAD != 0
-    split(line, @x, @x)
+    split(line.to_unsafe, @x)
     if n > 0
-      split(line, @cols - k, @cols - k)
+      split(line.to_unsafe, @cols - k)
       i = @cols - 1
       while i >= @x + k
         line[i] = line[i - k]
@@ -183,7 +231,7 @@ pub class Screen
       end
       line.fill(Cell.new(0_u32, 0_u32, 0_u32, bg), @x, k)
     else
-      split(line, @x + k, @x + k)
+      split(line.to_unsafe, @x + k)
       i = @x
       while i < @cols - k
         line[i] = line[i + k]
@@ -192,7 +240,6 @@ pub class Screen
       line.fill(Cell.new(0_u32, 0_u32, 0_u32, bg), @cols - k, k)
     end
     wrap(@y, false)
-    @dirty[@y] = true
   end
 
   # This screen at another size with its lines wrapped anew, and how many rows of
@@ -221,7 +268,7 @@ pub class Screen
     s = Screen.new(cols, rows)
     n = Math.min(lines.size - over, rows)
     n.times do |r|
-      s.row(r).copy_from(lines[over + r][0])
+      s.edit(r).copy_from(lines[over + r][0])
       s.wrap(r, lines[over + r][1] && r < rows - 1)
     end
     s.x = Math.min(x, cols - 1)
@@ -241,7 +288,7 @@ pub class Screen
     r = n
     while r > 0
       r -= 1
-      on = yield row(r)
+      on = yield edit(r)
       wrap(r, on)
     end
     @y += n
@@ -256,9 +303,10 @@ pub class Screen
     n = Math.min(rows, @rows - from)
     w = Math.min(cols, @cols)
     n.times do |r|
-      s.row(r).copy_from(row(from + r)[0, w])
+      line = s.edit(r)
+      line.copy_from(row(from + r)[0, w])
       # A two-cell character cut in half.
-      s.row(r)[w - 1] = Cell.new if s.row(r)[w - 1].attr & WIDE != 0
+      line[w - 1] = Cell.new if line[w - 1].attr & WIDE != 0
       s.wrap(r, wrapped?(from + r) && cols == @cols)
     end
     s.x = Math.min(@x, cols - 1)
@@ -267,8 +315,13 @@ pub class Screen
   end
 
   @cells : Slice(Cell)
-  # Row on screen => row in @cells.
+  # Row on screen, counted from @first and round => row in @cells.
   @index : Slice(Int32)
+  @first : Int32 = 0
+  # By row in @cells, as is @wrapped: its cells from here on are blank.
+  @used : Slice(Int32)
   @wrapped : Slice(Bool)
+  # By row on screen; @all is every one.
   @dirty : Slice(Bool)
+  @all : Bool = true
 end
