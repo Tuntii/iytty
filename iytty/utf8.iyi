@@ -3,6 +3,8 @@
 @[Unsafe("reads eight bytes at once through a raw pointer; callers check that they are there")]
 module iytty/utf8
 
+import iytty/width::{width}
+
 lib ::LibBits
   fun trailing = "llvm.cttz.i64"(x : UInt64, never_zero : Bool) : UInt64
 end
@@ -18,6 +20,105 @@ end
 # How many of eight bytes come before the first that is not printable ASCII.
 pub def plain(x : UInt64) : Int32
   first((x &- EACH &* 0x20) | (x &+ EACH) | x)
+end
+
+# Copies characters, as many as are whole, have cells of their own and fit into room cells.
+# Answers how many bytes that is and how many cells; up to seven more bytes are written.
+pub def copy(from : UInt8*, size : Int32, to : UInt8*, room : Int32) : Tuple(Int32, Int32)
+  i = x = 0
+  while true
+    while i <= size &- 8 && x <= room &- 8
+      v = word(from + i)
+      (to + i).as(UInt64*).value = v
+      k = plain(v)
+      if k < 8
+        i &+= k
+        x &+= k
+        break
+      end
+      i &+= 8
+      x &+= 8
+    end
+    break if i >= size || x >= room
+    b = from[i]
+    if b < 0x80
+      break if b < 0x20 || b == 0x7F
+      to[i] = b
+      i &+= 1
+      x &+= 1
+      next
+    end
+    was = i
+    if b < 0xE0
+      i, x = letters(from, size, to, room, i, x)
+    else
+      i, x = ideographs(from, size, to, room, i, x)
+    end
+    next if i > was
+    cp = character(from, i, size)
+    break if cp < 0
+    w = cp < 0x300 ? 1 : width(cp)
+    break if w == 0 || x &+ w > room
+    length(cp).times do
+      to[i] = from[i]
+      i &+= 1
+    end
+    x &+= w
+  end
+  {i, x}
+end
+
+# Copies the marks that come next, which have no cells, and answers how many bytes they are.
+pub def marks(from : UInt8*, size : Int32, to : UInt8*) : Int32
+  i = 0
+  while i < size && from[i] >= 0xCC
+    cp = character(from, i, size)
+    break if cp < 0x300 || width(cp) > 0
+    length(cp).times do
+      to[i] = from[i]
+      i &+= 1
+    end
+  end
+  i
+end
+
+# Letters of one cell: ASCII, and in two bytes up to U+047F, without the marks among them.
+def letters(from : UInt8*, size : Int32, to : UInt8*, room : Int32, i : Int32, x : Int32) : Tuple(Int32, Int32)
+  # Set if the last eight bytes ended in the first half of one.
+  half = 0_u64
+  while i <= size &- 8 && x <= room &- 8
+    v = word(from + i)
+    lead = v & (v << 1) & TOPS
+    rest = v & ~(v << 1) & TOPS
+    # The low six bits of the first bytes: 3 to 0x11, but 0x0C and 0x0D.
+    low = v & (lead >> 7) &* 0x3F
+    bad = rest ^ (lead << 8 | half)
+    bad |= ((v &- EACH &* 0x20) | (v &+ EACH)) & ~v
+    bad |= ~(low &+ EACH &* 0x7D) & lead
+    bad |= low &+ EACH &* 0x6E
+    bad |= ~((low ^ EACH &* 0x0C) &+ EACH &* 0x7E)
+    break if bad & TOPS != 0
+    (to + i).as(UInt64*).value = v
+    half = lead >> 56
+    i &+= 8
+    x &+= 8 &- ((rest >> 7) &* EACH >> 56).unsafe_to_i32
+  end
+  half == 0 ? {i, x} : {i &- 1, x &- 1}
+end
+
+# Characters of three bytes, as Chinese, Japanese and Korean are.
+def ideographs(from : UInt8*, size : Int32, to : UInt8*, room : Int32, i : Int32, x : Int32) : Tuple(Int32, Int32)
+  while i <= size &- 4 && x <= room &- 2
+    v = (from + i).as(UInt32*).value
+    cp = ((v & 0x0F) << 12 | (v >> 2) & 0xFC0 | (v >> 16) & 0x3F).unsafe_to_i32
+    break if v & 0xC0C0F0 != 0x8080E0 || cp < 0x800 || cp >> 11 == 0x1B
+    w = width(cp)
+    break if w == 0
+    (to + i).as(UInt32*).value = v
+    i &+= 3
+    x &+= w
+  end
+  {i, x}
 end
 
 # The first byte whose top bit is set. Carries only reach the bytes after it.

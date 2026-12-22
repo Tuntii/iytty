@@ -354,12 +354,12 @@ pub class Term
     rows = rows.clamp(1, MAX_ROWS)
     return if cols == self.cols && rows == self.rows
     top = top_line
-    above = [] of Slice(Cell)
-    while @view == 0 && @scrollback.goes_on?
-      above << Slice(Cell).new(self.cols, Cell.new)
-      @scrollback.pop(above[above.size - 1])
-    end
     @scrollback, top = @scrollback.rewrapped(self.cols, cols, top) if cols != self.cols
+    above = nil
+    if @view == 0 && @scrollback.goes_on?
+      above = Slice(Cell).new(cols, Cell.new)
+      @scrollback.pop(above)
+    end
     @main, room = @main.reflowed(cols, rows, above) { |cells, wrapped| @scrollback.push(cells, wrapped, false) }
     @main.lower(Math.min(room, @scrollback.size)) { |cells| @scrollback.pop(cells) } if @view == 0
     @alt = @alt.resized(cols, rows, Math.max(0, @alt.y - rows + 1))

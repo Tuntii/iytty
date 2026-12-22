@@ -290,10 +290,10 @@ pub class Screen
   end
 
   # This screen at another size with its lines wrapped anew, and how many rows of
-  # scrollback it has room for: none if there was room below the text before. above has the
-  # rows of its first line that are in the scrollback, the lowest first. Rows above the
-  # cursor that do not fit are yielded, with whether they are wrapped; rows below it are cut.
-  pub def reflowed(cols : Int32, rows : Int32, above : Array(Slice(Cell)), & : Slice(Cell), Bool -> Nil) : Tuple(Screen, Int32)
+  # scrollback it has room for: none if there was room below the text before. above is the
+  # row its first one goes on from, wrapped anew already. Rows above the cursor that do not
+  # fit are yielded, with whether they are wrapped; rows below it are cut.
+  pub def reflowed(cols : Int32, rows : Int32, above : Slice(Cell)?, & : Slice(Cell), Bool -> Nil) : Tuple(Screen, Int32)
     last = @rows - 1
     while last > @y && row(last).all? { |c| c.blank? }
       last -= 1
@@ -301,12 +301,12 @@ pub class Screen
     f = Reflow.new(cols)
     lines = [] of Tuple(Slice(Cell), Bool)
     first = 0
-    (-above.size..last).each do |r|
+    ((above ? -1 : 0)..last).each do |r|
       first = f.at if r == 0
       f.mark(0, @wrap_next ? @x + 1 : @x) if r == @y
       f.mark(1, @saved.x) if r == @saved.y
       # Nothing follows the last one, whatever stood there once.
-      f.add(r < 0 ? above[-r - 1] : row(r), r < 0 || (wrapped?(r) && r < last)) { |cells, on| lines << {Slice(Cell).new(cols) { |i| cells[i] }, on} }
+      f.add(above && r < 0 ? above : row(r), r < 0 || (wrapped?(r) && r < last)) { |cells, on| lines << {Slice(Cell).new(cols) { |i| cells[i] }, on} }
     end
     y, x = f.spot(0)
     over = Math.min(Math.max(lines.size - rows, 0), y)

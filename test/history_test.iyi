@@ -66,6 +66,16 @@ while kept > 0
 end
 expect_eq({s.size, s.goes_on?}, {0, false}, "none left")
 
+# Programs can put anything into a cell: a half of a character, a mark, a wide character
+# where there is one cell for it. In the scrollback each takes the cell it had.
+s = Scrollback.new(1000, Clusters.new)
+odd = Slice(Cell).new(8) { |i| Cell.new([65, 0xD83D, 0x301, 0x7F, 0x9B, 0x6F22, 0x200B, 66][i].to_u32) }
+s.push(odd, false)
+s.read(0_i64, back)
+expect_eq back.map { |c| c.cp.to_i }.to_a, [65, 0xFFFD, 32, 32, 32, 32, 32, 66], "odd cells"
+s, _ = s.rewrapped(8, 3, 0_i64)
+expect_eq s.size, 3, "and can be wrapped anew"
+
 # The view.
 t = term(10, 3, lines(10))
 expect_eq text(t), "line 7|line 8|line 9", "the newest lines"

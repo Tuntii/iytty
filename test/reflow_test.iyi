@@ -143,6 +143,16 @@ bar = String.build { |io| 8.times { |i| io << "\e[4" << i % 8 << "m " } } + "\e[
   5.times { |i| expect_eq t.line(t.top_line)[i].bg, PALETTE | i, "colour #{i} after #{steps.size} steps" }
 end
 
+# The same bars in the scrollback, with nothing among them that wraps.
+[[14], [6], [6, 14]].each do |steps|
+  t = term(8, 3, String.build { |io| 40.times { |i| io << "\e[4" << i % 8 << "mb" << i << "\e[K\e[m\r\n" } })
+  steps.each { |cols| t.resize(cols, 3) }
+  30.times do |i|
+    expect_eq line(t, i.to_i64), "b#{i}", "bar #{i} to #{steps}"
+    t.cols.times { |x| expect_eq t.line(i.to_i64)[x].bg, PALETTE | i % 8, "bar #{i} column #{x} to #{steps}" }
+  end
+end
+
 # A program on the alternate screen: the shell's cursor waits in the right place.
 t = term(10, 5, "abcdefghij\r\n$ vi a.b\e[?1049h\e[4;4H\e7full")
 t.resize(5, 5)
