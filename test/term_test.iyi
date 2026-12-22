@@ -110,10 +110,12 @@ expect_eq t.paste("a\tb"), "a\tb", "paste as it is"
 
 t = term(5, 1)
 expect !t.focus_events, "focus is not told unasked"
-feed(t, "\e[?1004h\e[!p\ec")
-expect t.focus_events, "a program's reset does not undo what the console asked"
+feed(t, "\e[?1004h")
+expect t.focus_events, "asked for"
 feed(t, "\e[?1004l")
 expect !t.focus_events, "off again"
+feed(t, "\e[?1004h\e[!p")
+expect !t.focus_events, "a reset ends it"
 
 # The mouse: what is sent for a press, a drag, a move and the wheel in each mode.
 def events(modes : String) : Array(String?)

@@ -1,0 +1,296 @@
+# Brings programs' calls from the driver to the console and the answers back, and tells
+# programs of Ctrl+C and of the console's end.
+
+@[Unsafe("calls user32's ConsoleControl through its address")]
+module iytty/win/host
+
+import std/math::{Math}
+import std/slice::{Slice, Bytes}
+import std/time::{Time}
+import github.com/tuntii/kilim/kilim/win32::{com, null}
+import iytty/console::{Console, Reply, INPUT}
+import iytty/win/driver::*
+
+lib ::LibHost
+  # CONSOLEENDTASK.
+  struct EndTask
+    process : UInt64
+    window : Void*
+    event : UInt32
+    flags : UInt32
+  end
+
+  # What the closing thread runs, and reads.
+  struct Ending
+    start : Void* -> Int32
+    control : Void*
+    tasks : EndTask*
+    count : Int32
+  end
+
+  fun CreateThread(attributes : Void*, stack : UInt64, start : Void*, argument : Void*, flags : Int32, id : Int32*) : Void*
+  fun GetCurrentProcessId : Int32
+  fun LoadLibraryA(name : UInt8*) : Void*
+  fun OpenProcess(access : UInt32, inherit : Int32, pid : UInt32) : Void*
+  fun TerminateProcess(process : Void*, code : Int32) : Int32
+end
+
+BAD_ANSWER  = -1073741823
+BAD_HANDLE  = -1073741816
+NO_MEMORY   = -1073741801
+# Text is taken in pieces of this size; nothing else a program sends may be larger than MOST.
+PIECE = 65_536
+MOST  = 16_777_216
+CTRL_CLOSE = 2
+# CONSOLE_CTRL_C_FLAG, _BREAK_FLAG and _CLOSE_FLAG, by event.
+FLAGS = [1_u32, 2_u32, 4_u32]
+# How long programs have to end when the window closes, in ms: as long as Windows gives.
+CLOSE_MS = 5000
+
+pub class Host
+  getter console : Console
+  # The program iytty was started for.
+  getter process : Void*
+
+  pub def self.start(command : String, cols : Int32, rows : Int32) : Host | ConsoleError
+    d = Driver.open
+    return d if d.is_a?(ConsoleError)
+    p = d.spawn(command)
+    if p.is_a?(ConsoleError)
+      d.close
+      return p
+    end
+    Host.new(d, p, Console.new(cols, rows))
+  end
+
+  def initialize(@driver : Driver, @process : Void*, @console : Console)
+    @data = Slice(UInt8).new(PIECE, 0_u8)
+    @answer = Slice(UInt8).new(256, 0_u8)
+    # Until there is a window: Cygwin's programs know consoles apart by this number.
+    @console.window = LibHost.GetCurrentProcessId.to_u64
+    # Not in user32's import library.
+    user = LibHost.LoadLibraryA("user32.dll".to_unsafe)
+    @control = LibDriver.GetProcAddress(user, "ConsoleControl".to_unsafe)
+  end
+
+  pub def event : Void*
+    @driver.event
+  end
+
+  # No program is left on the console.
+  pub def ended : Bool
+    @driver.ended
+  end
+
+  # Until a call comes, or for so many milliseconds.
+  pub def wait(ms : Int32) : Nil
+    LibDriver.WaitForSingleObject(@driver.event, ms)
+  end
+
+  # Answers the calls that have come, for about that long. False if there were none.
+  pub def work(ms : Int64) : Bool
+    return false unless @driver.message?
+    start = Time.monotonic
+    n = 0
+    while @driver.message?
+      handle
+      n += 1
+      break if n & 15 == 0 && (Time.monotonic - start).total_milliseconds >= ms
+    end
+    settle
+    true
+  end
+
+  # Input has come: the reads that waited for it, Ctrl+C, and the programs that wait on
+  # the input's handle.
+  pub def settle : Nil
+    @console.serve { |id, r, body| @driver.finish(id, r.status, r.count, joined(body, r.data)) }
+    until @console.events.empty?
+      event, family = @console.events.shift
+      @console.clients.each { |c| signal(c.pid, event) if family == 0 || c.family == family }
+    end
+    @driver.input_ready(@console.input.records.size > 0)
+  end
+
+  def signal(pid : UInt64, event : Int32) : Nil
+    return if @control.address == 0
+    e = task(pid, event)
+    # ConsoleEndTask
+    com(Proc(Int32, Void*, UInt32, Int32), @control).call(7, pointerof(e).as(Void*), sizeof(LibHost::EndTask).to_u32)
+  end
+
+  def task(pid : UInt64, event : Int32) : LibHost::EndTask
+    e = LibHost::EndTask.new
+    e.process = pid
+    e.event = event.to_u32
+    e.flags = FLAGS[event]
+    e
+  end
+
+  # The closing event keeps its caller until the program has ended, which it cannot while
+  # its calls get no answer: so a thread waits, one program after another, and this one
+  # goes on answering. The thread takes no memory, which the collector would not know of.
+  def signal_closing : Nil
+    n = @console.clients.size
+    return if n == 0 || @control.address == 0
+    tasks = Pointer(LibHost::EndTask).malloc(n.to_u64)
+    @console.clients.each_with_index { |c, i| tasks[i] = task(c.pid, CTRL_CLOSE) }
+    e = LibHost::Ending.new
+    e.control = @control
+    e.tasks = tasks
+    e.count = n
+    e.start = ->(p : Void*) do
+      list = p.as(LibHost::Ending*).value
+      i = 0
+      while i < list.count
+        com(Proc(Int32, Void*, UInt32, Int32), list.control).call(7, (list.tasks + i).as(Void*), 24_u32)
+        i &+= 1
+      end
+      0
+    end
+    @ending = Pointer(LibHost::Ending).malloc(1_u64)
+    @ending.value = e
+    LibDriver.CloseHandle(LibHost.CreateThread(null, 0_u64, @ending.as(Void**).value, @ending.as(Void*), 0, Pointer(Int32).new(0_u64)))
+  end
+
+  # Tells the programs the console is closing, and ends those that do not end by themselves.
+  pub def close : Nil
+    signal_closing
+    start = Time.monotonic
+    until @driver.ended || (Time.monotonic - start).total_milliseconds > CLOSE_MS
+      wait(50)
+      work(50_i64)
+    end
+    @console.clients.each do |c|
+      # PROCESS_TERMINATE. Still on this console, so the number is still that program's.
+      p = LibHost.OpenProcess(1_u32, 0, c.pid.to_u32)
+      next if p.address == 0
+      # STATUS_CONTROL_C_EXIT
+      LibHost.TerminateProcess(p, -1073741510)
+      LibDriver.CloseHandle(p)
+    end
+    @driver.close
+  end
+
+  # ---- One message ----
+
+  def handle : Nil
+    d = @driver
+    case d.function
+    when CALL       then call
+    when RAW_WRITE
+      ok = write(d.object, 0, d.input_size, false)
+      d.reply(ok ? 0 : BAD_HANDLE, ok ? d.input_size.to_u64 : 0_u64)
+    when RAW_READ
+      id = d.id
+      r = d.object == INPUT ? @console.read_file(id, d.process, d.output_size) : Reply.new(BAD_HANDLE)
+      r ? d.reply(r.status, r.count, r.data) : d.keep
+    when CONNECT    then connect
+    when DISCONNECT
+      @console.disconnect(d.process)
+      d.reply(0)
+    when CREATE_OBJECT
+      b = d.body
+      handle = @console.open(word(b, 0), word(b, 8))
+      handle ? d.reply(0, handle) : d.reply(BAD_ANSWER)
+    when CLOSE_OBJECT
+      @console.close(d.object)
+      d.reply(0)
+    when RAW_FLUSH
+      @console.input.records.clear if d.object == INPUT
+      d.reply(0)
+    else
+      d.reply(BAD_ANSWER)
+    end
+  end
+
+  def word(b : Bytes, at : Int32) : UInt32
+    (b.to_unsafe + at).as(UInt32*).value
+  end
+
+  # CONSOLE_SERVER_MSG: the process group is at 28, the title at 34 and the program's
+  # name at 558, both with their size in bytes before them.
+  def connect : Nil
+    d = @driver
+    b = Slice(UInt8).new(1500, 0_u8)
+    unless d.fetch(d.id, b[0, Math.min(d.input_size.clamp(0, 1500), 1500)], 0)
+      return d.reply(BAD_ANSWER)
+    end
+    first = @console.clients.empty?
+    @console.term.title = @console.text(b[36, half(b, 34).clamp(0, 520) & ~1]) if first
+    out_handle = @console.connect(d.process, word(b, 28), @console.text(b[560, half(b, 558).clamp(0, 256) & ~1]).downcase)
+    ids = Slice(UInt64).new(3, d.process)
+    ids[1] = INPUT
+    ids[2] = out_handle
+    d.reply(0, 24_u64, Slice(UInt8).new(ids.to_unsafe.as(UInt8*), 24))
+  end
+
+  def half(b : Bytes, at : Int32) : Int32
+    b[at].to_i | b[at + 1].to_i << 8
+  end
+
+  # The part of what the program sent from `at` on; nil if it cannot be had.
+  def sent(at : Int32, size : Int32) : Bytes?
+    d = @driver
+    # Small ones come with the message.
+    return d.body[at, size] if HEAD + at + size <= d.arrived
+    @data = Slice(UInt8).new(size, 0_u8) if @data.size < size
+    into = @data[0, size]
+    d.fetch(d.id, into, at) ? into : nil
+  end
+
+  def write(handle : UInt64, at : Int32, size : Int32, unicode : Bool) : Bool
+    ok = size >= 0
+    stop = at + size
+    while ok && at < stop
+      part = sent(at, Math.min(PIECE, stop - at))
+      ok = part ? @console.write(handle, part, unicode) : false
+      at += PIECE
+    end
+    ok
+  end
+
+  def call : Nil
+    d = @driver
+    b = d.body
+    number = word(b, 0)
+    size = word(b, 4)
+    left = d.input_size.to_i64 - 8 - size
+    room = d.output_size.to_i64 - size
+    # The call's own part is at most 92 bytes, and has to be here and to fit back.
+    if size > 200 || left < 0 || room < 0 || d.arrived < HEAD + 8 + size.to_i
+      return d.reply(BAD_ANSWER)
+    end
+    size = size.to_i
+    body = b[8, size]
+    if number == 0x1000006 && size >= 8
+      ok = write(d.object, 8 + size, left.to_i, body[4] != 0)
+      n = ok ? left.to_u32 : 0_u32
+      (body.to_unsafe.as(UInt32*)).value = n
+      return d.reply(ok ? 0 : BAD_HANDLE, n.to_u64, body)
+    end
+    return d.reply(NO_MEMORY) if left > MOST
+    data = sent(8 + size, left.to_i)
+    return d.reply(BAD_ANSWER) unless data
+    r = @console.call(d.id, d.process, d.object, number, body, data, Math.min(room, MOST.to_i64).to_i)
+    r ? d.reply(r.status, r.count, joined(body, r.data)) : d.keep
+  end
+
+  # The call's own bytes and what follows them, in one piece.
+  def joined(body : Bytes, data : Bytes) : Bytes
+    return body if data.size == 0
+    return data if body.size == 0
+    n = body.size + data.size
+    @answer = Slice(UInt8).new(n, 0_u8) if @answer.size < n
+    @answer[0, body.size].copy_from(body)
+    @answer[body.size, data.size].copy_from(data)
+    @answer[0, n]
+  end
+
+  @driver : Driver
+  # Here so that it lives as long as the thread that reads it.
+  @ending : LibHost::Ending* = Pointer(LibHost::Ending).new(0_u64)
+  @control : Void*
+  @data : Bytes
+  @answer : Bytes
+end
