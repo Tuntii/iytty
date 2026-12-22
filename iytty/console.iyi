@@ -86,7 +86,7 @@ end
 class Waiting
   getter id : UInt64
   getter process : UInt64
-  # The call: 4 for records, 5 for text.
+  # The call: 4 for records, 5 for text; 6 for a read of a file, which is no call.
   getter number : UInt32
   getter body : Bytes
   getter room : Int32
@@ -199,7 +199,7 @@ pub class Console
   # The reads of text that wait end with nothing, and the programs are to be told.
   pub def interrupt(event : Int32, family : UInt32 = 0_u32) : Nil
     @events << {event, family}
-    @interrupted = @waiting.select { |w| w.number == 5 }.map { |w| w.id }
+    @interrupted = @waiting.select { |w| w.number != 4 }.map { |w| w.id }
   end
 
   pub def paste(text : String) : Nil
@@ -290,7 +290,7 @@ pub class Console
   pub def read_file(id : UInt64, process : UInt64, room : Int32) : Reply?
     body = Slice(UInt8).new(20, 0_u8)
     body[1] = 1_u8
-    wait(Waiting.new(id, process, 5_u32, body, room, "", ""))
+    wait(Waiting.new(id, process, 6_u32, body, room, "", ""))
   end
 
   def first(id : UInt64, process : UInt64, handle : UInt64, n : UInt32, m : Bytes, data : Bytes, room : Int32) : Reply?
@@ -731,7 +731,8 @@ pub class Console
       r = attempt(w)
       if r
         @waiting[i, 1] = [] of Waiting
-        yield w.id, r, w.body
+        # A file's read has no numbers to bring back, only the text.
+        yield w.id, r, w.number == 6 ? w.body[0, 0] : w.body
       else
         i += 1
       end

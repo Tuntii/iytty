@@ -251,6 +251,9 @@ expect c.read_file(7_u64, ME, 100).nil?, "a file read waits"
 c.key(Record.key(true, 0, 0, 0x1A_u16, 0_u32))
 c.key(Record.key(true, 0, 0, 0x0D_u16, 0_u32))
 c.serve { |id, r, body| expect id == 7 && r.count == 0, "Ctrl+Z ends a file" }
+c.read_file(8_u64, ME, 100)
+"ab\r".each_char { |ch| c.key(Record.key(true, 0, 0, ch.ord.to_u16, 0_u32)) }
+c.serve { |id, r, body| expect_eq({String.new(r.data), r.count, body.size}, {"ab\r\n", 4_u64, 0}, "a file read gets the text and nothing before it") }
 
 # ---- Keys and the mouse as records ----
 
