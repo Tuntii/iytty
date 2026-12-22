@@ -1,5 +1,5 @@
-# The window: keys and mouse to the shell, the shell's output to the screen, all on one
-# thread that sleeps until one of them has something.
+# The window: keys and mouse to the console, the console's screen to the display, and
+# programs' calls in between, all on one thread that sleeps until one of them has something.
 
 @[Unsafe("drives a Win32 window, its message loop and the clipboard")]
 module iytty/win/window
@@ -9,9 +9,11 @@ import std/float
 import std/math::{Math}
 import std/time::{Time}
 import github.com/tuntii/kilim/kilim/win32::*
-import iytty/keys::{Key, key_sequence}
-import iytty/term::{Term, Place, MouseAct}
-import iytty/win/pty::{Pty, PtyError}
+import iytty/console::{Console}
+import iytty/input::*
+import iytty/term::{Term, Place, MouseAct, CursorShape}
+import iytty/win/driver::{ConsoleError}
+import iytty/win/host::{Host}
 import iytty/win/renderer::{Renderer, fail}
 
 # A program with a window and no console. The compiler's runtime (vcruntime140.dll) does not
@@ -35,34 +37,39 @@ COLS = 120
 ROWS = 30
 # Between frames while output keeps coming, in ms; a lone change is drawn at once.
 FRAME_MS = 16
-# Longest stretch of reading output before keys and the screen get their turn.
-READ_MS = 8
+# Longest stretch of answering programs before keys and the screen get their turn.
+READ_MS = 8_i64
 WHEEL_LINES = 3
 # How far the wheel turns for a notch; touchpads send parts of it.
 NOTCH = 120
 # In a mouse message's wparam.
 MK_LBUTTON = 0x01_u64
+MK_RBUTTON = 0x02_u64
 MK_SHIFT   = 0x04_u64
 MK_CONTROL = 0x08_u64
+MK_MBUTTON = 0x10_u64
 
 WM_SETFOCUS      = 0x0007_u32
 WM_KILLFOCUS     = 0x0008_u32
+WM_KEYUP         = 0x0101_u32
+WM_DEADCHAR      = 0x0103_u32
+WM_SYSKEYUP      = 0x0105_u32
 WM_SYSCHAR       = 0x0106_u32
+WM_SYSDEADCHAR   = 0x0107_u32
 WM_TIMER         = 0x0113_u32
 WM_ENTERSIZEMOVE = 0x0231_u32
 WM_EXITSIZEMOVE  = 0x0232_u32
 IDC_IBEAM        = 32513_u64
 
-KEYS = {
-  0x26_u64 => Key::Up, 0x28_u64 => Key::Down, 0x27_u64 => Key::Right, 0x25_u64 => Key::Left,
-  0x24_u64 => Key::Home, 0x23_u64 => Key::End, 0x2D_u64 => Key::Insert, 0x2E_u64 => Key::Delete,
-  0x21_u64 => Key::PageUp, 0x22_u64 => Key::PageDown,
-}
+# A key the input method took; its text comes as characters.
+VK_PROCESSKEY = 0xE5
+# Held keys as Windows' key records tell them, by the key's number. Locks count when on.
+HELD = {0xA5 => RIGHT_ALT, 0xA4 => LEFT_ALT, 0xA3 => RIGHT_CTRL, 0xA2 => LEFT_CTRL, 0x10 => SHIFT}
+LOCKS = {0x90 => 0x20_u32, 0x91 => 0x40_u32, 0x14 => 0x80_u32}
 
 pub class Window
   # Opens a window with the command running in it.
   def initialize(command : String)
-    @term = Term.new(COLS, ROWS)
     @cls = wide("iytty")
     LibWin.SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
     inst = LibWin.GetModuleHandleW(Pointer(UInt16).new(0_u64))
@@ -86,9 +93,11 @@ pub class Window
     fail("CreateWindowExW: error #{LibWin.GetLastError}") if @hwnd.address == 0
     dpi = LibWin.GetDpiForWindow(@hwnd)
     @renderer = Renderer.new(@hwnd, dpi)
-    p = Pty.start(command, COLS, ROWS)
-    fail(p.message) if p.is_a?(PtyError)
-    @pty = p.as(Pty)
+    h = Host.start(command, COLS, ROWS)
+    fail(h.message) if h.is_a?(ConsoleError)
+    @host = h.as(Host)
+    @console = @host.console
+    @console.window = @hwnd.address
     # CREATE_WAITABLE_TIMER_HIGH_RESOLUTION; TIMER_MODIFY_STATE | SYNCHRONIZE. A wait's own
     # timeout is rounded up to the system's tick, 15.6 ms: 16 ms took 28.
     @timer = LibClock.CreateWaitableTimerExW(null, Pointer(UInt16).new(0_u64), 2, 0x100002)
@@ -107,47 +116,58 @@ pub class Window
     LibWin.ShowWindow(@hwnd, SW_SHOWNORMAL)
   end
 
-  # Until the window is closed or the shell ends.
+  # The screen shown.
+  def term : Term
+    @console.term
+  end
+
+  # Until the window is closed or the program iytty was started for ends.
   pub def run : Nil
-    handles = StaticArray(Void*, 4).new(null)
+    handles = StaticArray(Void*, 3).new(null)
     until @quit
-      handles[0] = @pty.process
+      handles[0] = @host.process
       handles[1] = @timer
-      handles[2] = @pty.read_event
-      handles[3] = @pty.write_event
-      n = @pty.ended ? 2_u32 : @pty.writing ? 4_u32 : 3_u32
+      handles[2] = @host.event
       # The timer ends the wait for a frame; the timeout is there should it come too soon.
       wait = @changed ? Math.max(@next_frame - now, 0.0).to_u32 : INFINITE
-      woke = LibWin.MsgWaitForMultipleObjectsEx(n, handles.to_unsafe.as(Void*), wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
-      work
+      woke = LibWin.MsgWaitForMultipleObjectsEx(@host.ended ? 2_u32 : 3_u32, handles.to_unsafe.as(Void*), wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
       pump
-      # The shell has ended, and what it wrote last has been read.
+      work
+      # What the program wrote last is on the screen: its calls end before it does.
       @quit = true if woke == 0 && !@changed
     end
     LibWin.ShowWindow(@hwnd, SW_HIDE)
-    @pty.close
+    @host.close
   end
 
-  # Reads output, sends input and draws, as far as each is due.
+  # Hands on input, answers programs and draws, as far as each is due.
   def work : Nil
-    @pty.flush
-    start = now
-    while b = @pty.read
-      @term.feed(b)
-      @changed = true
-      break if now - start >= READ_MS
-    end
-    @pty.write(@term.take_reply)
-    if @term.title != @title
-      @title = @term.title
+    @host.settle
+    @host.work(READ_MS)
+    if term.title != @title
+      @title = term.title
       t = wide(@title)
       LibIytty.SetWindowTextW(@hwnd, t.to_unsafe)
     end
+    @changed = true if stale?
     draw if @changed && now >= @next_frame
   end
 
+  # Programs call for many things that change nothing on the screen.
+  def stale? : Bool
+    return true if @changed || look != @seen
+    s = term.screen
+    s.rows.times { |r| return true if s.dirty?(r) }
+    false
+  end
+
+  def look : Tuple(Int32, Int32, CursorShape)
+    {term.cursor_row || -1, term.cursor_col, term.cursor_shape}
+  end
+
   def draw : Nil
-    @changed = !@renderer.draw(@term, @focused)
+    @seen = look
+    @changed = !@renderer.draw(term, @focused)
     @next_frame = now + FRAME_MS
     # From now, in 100 ns.
     due = FRAME_MS.to_i64 * -10_000
@@ -162,8 +182,10 @@ pub class Window
   def pump : Nil
     msg = LibWin::Msg.new
     while LibWin.PeekMessageW(pointerof(msg), null, 0_u32, 0_u32, PM_REMOVE) != 0
-      # A key taken here makes no character.
-      next if (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) && key(msg.wparam)
+      case msg.message
+      when WM_KEYDOWN, WM_SYSKEYDOWN, WM_KEYUP, WM_SYSKEYUP
+        next if key(msg)
+      end
       LibWin.TranslateMessage(pointerof(msg))
       LibWin.DispatchMessageW(pointerof(msg))
     end
@@ -178,7 +200,7 @@ pub class Window
       return 1_i64
     when WM_PAINT
       LibWin.ValidateRect(@hwnd, Pointer(LibWin::RectI).new(0_u64))
-      @term.touch_all
+      term.touch_all
       draw
       return 0_i64
     when WM_SIZE
@@ -202,17 +224,13 @@ pub class Window
       return 0_i64
     when WM_SETFOCUS, WM_KILLFOCUS
       @focused = msg == WM_SETFOCUS
+      @console.focus(@focused)
       @changed = true
       return 0_i64
     when WM_CHAR
-      char(wp.unsafe_to_u16, false)
+      # Not from a key: an input method, or another program.
+      typed(Input.pressed(wp.unsafe_to_u16))
       return 0_i64
-    when WM_SYSCHAR
-      # Alt+Space is the window's menu.
-      unless wp == 0x20
-        char(wp.unsafe_to_u16, true)
-        return 0_i64
-      end
     when WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN
       press(msg == WM_LBUTTONDOWN ? 0 : msg == WM_MBUTTONDOWN ? 1 : 2, wp, lp)
       return 0_i64
@@ -234,17 +252,16 @@ pub class Window
     LibWin.GetClientRect(@hwnd, pointerof(r))
     @renderer.resize(r.right, r.bottom)
     p = 2 * @renderer.padding
-    @term.resize((r.right - p) // @renderer.cell_w, (r.bottom - p) // @renderer.cell_h)
-    size = {@term.cols, @term.rows}
+    size = {(r.right - p) // @renderer.cell_w, (r.bottom - p) // @renderer.cell_h}
     if size != @size
       @size = size
-      @pty.resize(size[0], size[1])
+      @console.resize(size[0], size[1])
     end
     draw
   end
 
   def scroll(lines : Int32) : Nil
-    @term.scroll_view(lines)
+    term.scroll_view(lines)
     @changed = true
   end
 
@@ -252,21 +269,31 @@ pub class Window
 
   # The column and row of the view at a point of the window.
   def cell(x : Int32, y : Int32) : Tuple(Int32, Int32)
-    {((x - @renderer.padding) // @renderer.cell_w).clamp(0, @term.cols - 1),
-     ((y - @renderer.padding) // @renderer.cell_h).clamp(0, @term.rows - 1)}
+    {((x - @renderer.padding) // @renderer.cell_w).clamp(0, term.cols - 1),
+     ((y - @renderer.padding) // @renderer.cell_h).clamp(0, term.rows - 1)}
   end
 
   def place(lp : Int64) : Place
     col, row = cell(lo16(lp), hi16(lp))
-    Place.new(@term.top_line + row, col)
+    Place.new(term.top_line + row, col)
   end
 
   # Tells the program; false if it does not want to know.
   def tell(act : MouseAct, button : Int32, wp : UInt64, x : Int32, y : Int32) : Bool
     col, row = cell(x, y)
-    s = @term.mouse(act, button, col, row, down?(VK_MENU), wp & MK_CONTROL != 0)
-    return false unless s
-    @pty.write(s)
+    if @console.mouse_sequences?
+      s = term.mouse(act, button, col, row, down?(VK_MENU), wp & MK_CONTROL != 0)
+      return false unless s
+      @console.input.write(s)
+    else
+      return false if !@console.mouse? || term.view > 0 || (act.move? && @mouse_at == {col, row})
+      @mouse_at = {col, row}
+      buttons = (wp & (MK_LBUTTON | MK_RBUTTON)).to_u32 | (wp & MK_MBUTTON != 0 ? 4_u32 : 0_u32)
+      buttons |= button == 64 ? 0x00780000_u32 : 0xFF880000_u32 if button >= 64
+      # shortcut: no double clicks, which a program can tell from the time between two;
+      # ask Windows for them (CS_DBLCLKS) when one that relies on them is met.
+      @console.input.push(Record.mouse(col, row, buttons, held, button >= 64 ? 4_u32 : act.move? ? 1_u32 : 0_u32), false)
+    end
     true
   end
 
@@ -276,10 +303,10 @@ pub class Window
     elsif button == 0
       @anchor = place(lp)
     else
-      (@term.selection ? copy : paste) if button == 2
+      (term.selection ? copy : paste) if button == 2
       return
     end
-    @term.deselect
+    term.deselect
     @changed = true
     LibWin.SetCapture(@hwnd)
   end
@@ -308,19 +335,21 @@ pub class Window
   # nothing to scroll back to, so a program there gets arrow keys, one a line.
   def wheel(wp : UInt64, lp : Int64) : Nil
     ours = wp & MK_SHIFT != 0
-    step = !ours && @term.mouse? ? NOTCH : NOTCH // WHEEL_LINES
+    told = !ours && (@console.mouse_sequences? || @console.mouse?)
+    step = told ? NOTCH : NOTCH // WHEEL_LINES
     @wheel += hi16(wp.unsafe_to_i64)
     n = @wheel // step
     @wheel = @wheel % step
-    if !ours && @term.mouse?
+    if told
       p = LibWin::Point.new
       p.x = lo16(lp)
       p.y = hi16(lp)
       # Only the wheel's place is on the display, not in the window.
       LibWin.ScreenToClient(@hwnd, pointerof(p))
       n.abs.times { tell(MouseAct::Press, n > 0 ? 64 : 65, wp, p.x, p.y) }
-    elsif !ours && @term.alternate?
-      n.abs.times { @pty.write(key_sequence(n > 0 ? Key::Up : Key::Down, false, false, false, @term.app_cursor)) }
+    elsif !ours && term.alternate?
+      vk = n > 0 ? 0x26 : 0x28
+      n.abs.times { {true, false}.each { |down| @console.key(Record.key(down, vk, n > 0 ? 0x48 : 0x50, 0_u16, ENHANCED)) } }
     else
       scroll(n)
     end
@@ -332,10 +361,10 @@ pub class Window
     # Past the edge, the view follows.
     y = hi16(lp)
     scroll(1) if y < 0
-    scroll(-1) if y > @term.rows * @renderer.cell_h + 2 * @renderer.padding
+    scroll(-1) if y > term.rows * @renderer.cell_h + 2 * @renderer.padding
     b = place(lp)
-    return if b == a && @term.selection.nil?
-    @term.select(a, b)
+    return if b == a && term.selection.nil?
+    term.select(a, b)
     @changed = true
   end
 
@@ -345,71 +374,73 @@ pub class Window
     LibWin.GetKeyState(vk) < 0
   end
 
-  # True if the key was one for the terminal or a sequence for the shell.
-  def key(vk : UInt64) : Bool
-    shift = down?(VK_SHIFT)
-    ctrl = down?(VK_CONTROL)
+  # A key's message. False if it is for Windows: it goes the usual way then.
+  def key(msg : LibWin::Msg) : Bool
+    vk = msg.wparam.to_i
+    down = msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN
     alt = down?(VK_MENU)
-    if ctrl && shift && !alt
-      if vk == 'C'.ord
-        copy
-        return true
-      elsif vk == 'V'.ord
-        paste
-        return true
-      end
+    # Alt+F4 closes the window, Alt+Space opens its menu.
+    return false if vk == VK_PROCESSKEY || (alt && !down?(VK_CONTROL) && (vk == 0x73 || vk == 0x20))
+    return true if down && own(vk, alt)
+    # The characters a key makes are in the queue once this returns.
+    LibWin.TranslateMessage(pointerof(msg))
+    unit = 0_u16
+    more = [] of UInt16
+    c = LibWin::Msg.new
+    while LibWin.PeekMessageW(pointerof(c), @hwnd, WM_CHAR, WM_DEADCHAR, PM_REMOVE) != 0 || LibWin.PeekMessageW(pointerof(c), @hwnd, WM_SYSCHAR, WM_SYSDEADCHAR, PM_REMOVE) != 0
+      next if c.message == WM_DEADCHAR || c.message == WM_SYSDEADCHAR
+      unit == 0 ? (unit = c.wparam.unsafe_to_u16) : more << c.wparam.unsafe_to_u16
     end
-    if shift && !ctrl && !alt && (vk == VK_PRIOR || vk == VK_NEXT)
-      scroll(vk == VK_PRIOR ? @term.rows - 1 : 1 - @term.rows)
-      return true
-    end
-    # Alt+F4 closes the window.
-    return false if alt && vk == 0x73
-    k = vk >= 0x70 && vk <= 0x7B ? Key.new(Key::F1.value + (vk - 0x70).to_i) : KEYS[vk]?
-    return false unless k
-    send(key_sequence(k, shift, alt, ctrl, @term.app_cursor))
+    scan = (msg.lparam >> 16 & 0xFF).to_i
+    extra = msg.lparam >> 24 & 1 != 0 ? ENHANCED : 0_u32
+    r = Record.key(down, vk, scan, unit, held | extra, Math.max((msg.lparam & 0xFFFF).to_i, 1))
+    # Shift, Ctrl and Alt alone leave the view where it is.
+    down && (vk < 0x10 || vk > 0x12) ? typed(r) : @console.key(r)
+    more.each { |u| typed(Record.key(true, 0, 0, u, 0_u32)) }
     true
   end
 
-  # One UTF-16 unit of typed text; a character past U+FFFF comes as two.
-  def char(u : UInt16, alt : Bool) : Nil
-    if u >= 0xD800 && u < 0xDC00
-      @high = u
-      return
-    end
-    text = ""
-    if u >= 0xDC00 && u < 0xE000
-      return if @high == 0
-      text = (0x10000 + ((@high.to_i - 0xD800) << 10) + (u.to_i - 0xDC00)).chr.to_s
+  # The keys that are iytty's own.
+  def own(vk : Int32, alt : Bool) : Bool
+    return false if alt || !down?(VK_SHIFT)
+    ctrl = down?(VK_CONTROL)
+    if ctrl && vk == 0x43
+      copy
+    elsif ctrl && vk == 0x56
+      paste
+    elsif !ctrl && (vk == VK_PRIOR || vk == VK_NEXT)
+      scroll(vk == VK_PRIOR ? term.rows - 1 : 1 - term.rows)
     else
-      text = case u
-             # Backspace is DEL to a shell, and Ctrl+Backspace is BS.
-             when 0x08 then "\u{7f}"
-             when 0x7F then "\b"
-             when 0x09 then down?(VK_SHIFT) ? "\e[Z" : "\t"
-             when 0x20 then down?(VK_CONTROL) && !down?(VK_MENU) ? "\0" : " "
-             else           u.to_i.chr.to_s
-             end
+      return false
     end
-    @high = 0_u16
-    send(alt ? "\e#{text}" : text)
+    true
+  end
+
+  def held : UInt32
+    all = 0_u32
+    HELD.each { |vk, bit| all |= bit if down?(vk) }
+    LOCKS.each { |vk, bit| all |= bit if LibWin.GetKeyState(vk) & 1 != 0 }
+    all
+  end
+
+  def typed(r : Record) : Nil
+    newest
+    @console.key(r)
   end
 
   # Typing shows the newest line.
-  def send(text : String) : Nil
-    if @term.view > 0
-      @term.scroll_view(-@term.view)
-      @changed = true
-    end
-    @pty.write(text)
+  def newest : Nil
+    return if term.view == 0
+    term.scroll_view(-term.view)
+    @changed = true
   end
 
   # ---- Clipboard ----
 
   def copy : Nil
-    text = @term.selected_text
+    text = term.selected_text
     return if text.empty?
-    @term.deselect
+    term.deselect
     @changed = true
     w = wide(text.gsub("\n", "\r\n"))
     return if LibWin.OpenClipboard(@hwnd) == 0
@@ -435,16 +466,18 @@ pub class Window
       LibWin.GlobalUnlock(mem)
     end
     LibWin.CloseClipboard
-    send(@term.paste(text)) unless text.empty?
+    return if text.empty?
+    newest
+    @console.paste(text)
   end
 
-  @term : Term
   @hwnd : Void*
   @cls : Array(UInt16)
   # This window, boxed for GWLP_USERDATA, which the collector does not see.
   @self : Void*
   @renderer : Renderer
-  @pty : Pty
+  @host : Host
+  @console : Console
   @quit : Bool = false
   # Something on screen is not drawn yet.
   @changed : Bool = true
@@ -458,6 +491,9 @@ pub class Window
   @anchor : Place? = nil
   # The buttons whose press went to the program, a bit each.
   @held : Int32 = 0
-  @high : UInt16 = 0_u16
+  # The cell of the last mouse event: a move within it is none.
+  @mouse_at : Tuple(Int32, Int32) = {-1, -1}
+  # The cursor as last drawn.
+  @seen : Tuple(Int32, Int32, CursorShape) = {-1, -1, CursorShape::Block}
   @wheel : Int32 = 0
 end
