@@ -119,11 +119,11 @@ The core, on a Linux server limited to 3 CPUs, 120x30, best of five (`bench/core
 
 | output | MB/s | scrollback, KB per 1000 lines |
 |---|---:|---:|
-| log, plain ASCII | 227 | 78 |
-| log, 256 colours | 102 | 344 |
-| a 24-bit colour per character | 126 | 772 |
-| Turkish | 91 | 98 |
-| Chinese, Japanese, Korean | 75 | |
+| log, plain ASCII | 231 | 78 |
+| log, 256 colours | 106 | 344 |
+| a 24-bit colour per character | 127 | 772 |
+| Turkish | 93 | 98 |
+| Chinese, Japanese, Korean | 78 | |
 | a full-screen program | 147 | |
 
 Resizing with 10,000 lines of scrollback, between 120 and 80 columns, on the same server,
@@ -131,10 +131,10 @@ best of ten:
 
 | scrollback | time |
 |---|---:|
-| log, plain ASCII | 7.0 ms |
-| log, 256 colours | 15.1 ms |
-| a 24-bit colour per character | 24.7 ms |
-| Turkish | 7.9 ms |
+| log, plain ASCII | 7.2 ms |
+| log, 256 colours | 14.7 ms |
+| a 24-bit colour per character | 24.5 ms |
+| Turkish | 8.5 ms |
 
 The rest on a Windows 10 PC (19045), below normal priority.
 
@@ -155,6 +155,9 @@ A frame (`bench/render.iyi`, `bench/kilim_grid.iyi`), dense text in many colours
 |---|---:|---:|---:|
 | 120x30 | 1.3 ms | 0.35 ms | 6.2 ms |
 | 210x55 | 7.8 ms | 0.39 ms | 24.4 ms |
+
+While output keeps coming, a frame follows the last one after 17 ms (the median of 240, a
+line printed every 2 ms).
 
 Idle, iytty used no measurable CPU in three seconds. It holds 95 MB of private memory and has
 35 MB in RAM; Direct2D without the graphics card would need 52 MB, but a full frame then takes
