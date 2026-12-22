@@ -11,6 +11,7 @@ import std/time::{Time}
 import github.com/tuntii/kilim/kilim/win32::*
 import iytty/console::{Console}
 import iytty/input::*
+import iytty/keys::{font_step}
 import iytty/term::{Term, Place, MouseAct, CursorShape}
 import iytty/win/driver::{ConsoleError}
 import iytty/win/host::{Host}
@@ -25,6 +26,7 @@ lib ::LibIytty
   fun SetWindowTextW(hwnd : Void*, text : UInt16*) : Int32
   fun SetTimer(hwnd : Void*, id : UInt64, ms : UInt32, callback : Void*) : UInt64
   fun KillTimer(hwnd : Void*, id : UInt64) : Int32
+  fun VkKeyScanW(unit : UInt16) : Int16
 end
 
 @[Link("kernel32")]
@@ -304,6 +306,7 @@ pub class Window
   def press(button : Int32, wp : UInt64, lp : Int64, twice : Bool) : Nil
     if wp & MK_SHIFT == 0 && tell(MouseAct::Press, button, wp, lo16(lp), hi16(lp), twice)
       @held |= 1 << button
+      term.deselect
     elsif button == 0
       @anchor = a = place(lp)
       @by_word = twice
@@ -312,7 +315,6 @@ pub class Window
       (term.selection ? copy : paste) if button == 2
       return
     end
-    term.deselect
     @changed = true
     LibWin.SetCapture(@hwnd)
   end
@@ -408,8 +410,17 @@ pub class Window
 
   # The keys that are iytty's own.
   def own(vk : Int32, alt : Bool) : Bool
-    return false if alt || !down?(VK_SHIFT)
+    return false if alt
+    shift = down?(VK_SHIFT)
     ctrl = down?(VK_CONTROL)
+    # By the keyboard's layout: + is Shift+4 on a Turkish one.
+    step = ctrl ? font_step(vk, shift, LibIytty.VkKeyScanW(0x2B_u16).to_i, LibIytty.VkKeyScanW(0x2D_u16).to_i) : nil
+    if step
+      @renderer.zoom(step)
+      resize
+      return true
+    end
+    return false unless shift
     if ctrl && vk == 0x43
       copy
     elsif ctrl && vk == 0x56
