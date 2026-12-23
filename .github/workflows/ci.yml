@@ -92,6 +92,10 @@ jobs:
         if: runner.arch != 'ARM64'
         shell: powershell
         run: ./tools/taskbar.ps1 -Exe "$PWD\iytty.exe"
+      - name: Try it at other scales
+        if: runner.arch != 'ARM64'
+        shell: powershell
+        run: ./tools/scale.ps1 -Exe "$PWD\iytty.exe"
       # As the release job does it, with a version nobody could take for a real one.
       - name: Give it a version
         shell: pwsh
@@ -126,6 +130,16 @@ jobs:
           name: iytty
       - shell: powershell
         run: ./tools/long.ps1 -Exe "$PWD\iytty.exe"
+
+  # The pages of iyitty.tuntii.com are made from the README and docs/. It fails if a link in them
+  # leads nowhere or the home page says a number that is not in the README.
+  site:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: pip install markdown==3.11.4
+      - run: python3 site/build.py
 
   release:
     needs: build

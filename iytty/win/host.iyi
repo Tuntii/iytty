@@ -199,7 +199,9 @@ pub class Host
   # What is wrong with the console itself if its programs cannot go on, or nil: that they end is
   # their own doing.
   pub def trouble : String?
-    return unknown("The driver hands on no more calls: status 0x#{@driver.status.to_s(16)}") if @driver.ended && !@closed && !@console.clients.empty?
+    if @driver.ended && !@driver.deserted? && !@closed && !@console.clients.empty?
+      return unknown("The driver hands on no more calls: status 0x#{@driver.status.to_s(16)}, error #{@driver.error}")
+    end
     return nil if @met || @closed
     code = 0
     # STATUS_DLL_INIT_FAILED: how a program ends that does not get its console.
@@ -308,6 +310,8 @@ pub class Host
     return true if @closed
     return false unless @driver.ended || Time.monotonic.total_milliseconds > @close_by
     @closed = true
+    # Another program may have the number of one that is gone.
+    @console.clients.clear if @driver.deserted?
     @console.clients.each do |c|
       # PROCESS_TERMINATE. Still on this console, so the number is still that program's.
       p = LibHost.OpenProcess(1_u32, 0, c.pid.to_u32)
