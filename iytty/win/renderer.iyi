@@ -10,6 +10,7 @@ import std/slice::{Slice}
 import iytty/bar::{Bar}
 import iytty/cell::*
 import iytty/clusters::{Clusters}
+import iytty/links::{authority}
 import iytty/panes::{Rect}
 import iytty/palette::{colours, BACK, POINTER, POINTER_TEXT, SELECTION, SELECTED_TEXT, NONE}
 import iytty/question::{Question}
@@ -32,6 +33,12 @@ BAR    = 2_u32 << 27
 FLOOR  = 3_u32 << 27
 # Above a colour's red. Windows heeds it once a window was not opaque, and from then on.
 OPAQUE = 0xFF000000_u32
+# Where a link leads: from its box to the window's edge, the most it is wide, the room at its
+# sides and the height of a line, at 100%.
+TOLD_EDGE =   8.0
+TOLD_MOST = 900.0
+TOLD_PAD  =  12.0
+TOLD_LINE =  20.0
 
 @[Link("gdi32")]
 lib ::LibGdi
@@ -188,6 +195,40 @@ pub class Renderer
     @all = true
   end
 
+  # Tells at the window's lower edge where a link leads, or at the upper one; nil: no more.
+  pub def tell(address : String?, above : Bool = false) : Nil
+    return if address == @address && above == @above
+    @address = address
+    @above = above
+    @told = address ? told(address) : [] of String
+    @all = true
+  end
+
+  # An address in as many lines as it takes to see whose it is, or two.
+  def told(address : String) : Array(String)
+    room = (Math.min(@sheet.w - 2 * TOLD_EDGE * k, TOLD_MOST * k) - 2 * TOLD_PAD * k).to_i
+    must = address.index(authority(address)) || 0
+    must += authority(address).bytesize
+    lines = [] of String
+    at = 0
+    while at < address.bytesize && (lines.size < 2 || at < must)
+      # As much as fits, but one letter at least.
+      n = address.bytesize - at
+      if @names.width(address[at, n]) > room
+        low = 1
+        while low + 1 < n
+          middle = (low + n) // 2
+          @names.width(address[at, middle]) > room ? (n = middle) : (low = middle)
+        end
+        n = low
+      end
+      lines << address[at, n]
+      at += n
+    end
+    lines[-1] = lines[-1][0, Math.max(lines[-1].bytesize - 3, 1)] + "…" if at < address.bytesize
+    lines
+  end
+
   # Everything is drawn anew: another terminal is shown.
   pub def anew : Nil
     @all = true
@@ -230,7 +271,7 @@ pub class Renderer
   # cursor is not to be seen now.
   pub def draw(all : Array(Tuple(View, Term)), front : Int32, focused : Bool, blink : Bool) : Nil
     # What changes may be under it.
-    @all = true if @question
+    @all = true if @question || @address
     whole = @all
     if whole
       @clear = @s.opacity < 1
@@ -240,6 +281,7 @@ pub class Renderer
     all.each_with_index { |p, i| draw_view(p[0], p[1], i == front, focused, blink, whole) }
     return unless @all
     paint_bar
+    paint_told
     paint_question
     show
     @all = false
@@ -280,10 +322,27 @@ pub class Renderer
   # The bar alone, after a change there.
   pub def show_bar : Nil
     b = @bar
-    return if b.top == 0 || @all || @question
+    return if b.top == 0 || @all || @question || @address
     paint_bar
     copy(0, 0, @sheet.w, b.top)
     copy(0, @sheet.h - b.low, @sheet.w, b.low) if b.low > 0
+  end
+
+  def paint_told : Nil
+    return if @told.empty?
+    p = @s.bar
+    wide = 0
+    @told.each { |l| wide = Math.max(wide, @names.width(l)) }
+    w = wide + 2 * TOLD_PAD * k
+    h = (@told.size * TOLD_LINE + TOLD_PAD) * k
+    x = TOLD_EDGE * k
+    y = @above ? @bar.top + x : @sheet.h - @bar.low - x - h
+    line = Math.max(k.round, 1.0)
+    r = Math.min(@s.tab_radius * k, TOLD_LINE * k / 2)
+    c = canvas
+    c.round(x, y, w, h, r, p.edge)
+    c.round(x + line, y + line, w - 2 * line, h - 2 * line, Math.max(r - line, 0.0), p.tab)
+    @told.each_with_index { |l, i| @names.draw(c, l, x + TOLD_PAD * k, y + (TOLD_PAD / 2 + (i + 0.5) * TOLD_LINE) * k, wide.to_f64, p.tab_text) }
   end
 
   def paint_question : Nil
@@ -394,10 +453,11 @@ pub class Renderer
     cells = t.line(n)
     shown = v.shown + r * v.cols
     from, to = t.selected(n) || {0, 0}
+    lit, unlit = t.lit(n) || {0, 0}
     at = cursor ? t.cursor_col : -2
     if front && r >= v.rows - note(v.cols).size
       cells = note(v.cols)[r - v.rows]
-      from = to = 0
+      from = to = lit = unlit = 0
       at = -2
     end
     pointer = v.mark
@@ -420,6 +480,7 @@ pub class Renderer
       end
       tail = c.attr & TAIL != 0
       what = tail ? what | TAIL << SHIFT : c.cp | (c.attr & STYLE) << SHIFT
+      what |= UNDERLINE << SHIFT if x >= lit && x < unlit
       over = fg
       under = bg
       if x >= from && x < to
@@ -553,4 +614,8 @@ pub class Renderer
   @edge_was : UInt32* = Pointer(UInt32).new(0_u64)
   # Of a terminal that has the window for itself.
   @only : View = View.new
+  # Where a link leads, its lines, and whether they are at the upper edge.
+  @address : String? = nil
+  @told : Array(String) = [] of String
+  @above : Bool = false
 end

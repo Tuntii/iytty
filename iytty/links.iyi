@@ -1,0 +1,152 @@
+# Addresses on the web: those a program gave some text with OSC 8, and those that stand in
+# the text themselves. Only http and https are any.
+
+module iytty/links
+
+import iytty/cell::{LINK, LINK_AT}
+
+# The longest that browsers and Windows take, in bytes.
+pub LONGEST = 2083
+# Different ones a terminal keeps; the text of more is only text. As many as the history has
+# bits for.
+MOST = 32_767
+# And the bytes they may take together.
+ROOM = 4_194_304
+# Where it is not known what a cell holds, as in the right half of a character: it goes on.
+pub ON = 1_u32
+
+# What a program calls a link, by the numbers its cells have.
+pub class Links
+  def initialize
+    @addresses = [] of String
+    @numbers = {} of String => UInt32
+  end
+
+  # The attribute for the text of a link there; 0 if it is none.
+  pub def attribute(raw : String) : UInt32
+    a = address(raw)
+    # Who it is for looks as if it were where it leads: https://bank.example@elsewhere.example
+    return 0_u32 if a.nil? || authority(a).includes?("@")
+    n = @numbers[a]?
+    unless n
+      return 0_u32 if @addresses.size == MOST || @size + a.bytesize > ROOM
+      @size += a.bytesize
+      @addresses << a
+      n = @addresses.size.to_u32
+      @numbers[a] = n
+    end
+    n << LINK_AT
+  end
+
+  # Where the text with that attribute leads.
+  pub def of(attr : UInt32) : String?
+    n = (attr & LINK) >> LINK_AT
+    n == 0 ? nil : @addresses[n.to_i - 1]?
+  end
+
+  # In bytes.
+  @size : Int32 = 0
+  @addresses : Array(String)
+  @numbers : Hash(String, UInt32)
+end
+
+# The address as it is given to the browser, or nil if it is not one of the web. What no
+# address may have, blanks and quotes too, is written as %XX, so it is one word whatever the
+# browser's command line is.
+pub def address(raw : String) : String?
+  return nil if raw.bytesize > LONGEST
+  start = raw.downcase.starts_with?("https://") ? 8 : raw.downcase.starts_with?("http://") ? 7 : 0
+  return nil if start == 0 || start == raw.bytesize || !host?(raw.byte_at(start).to_u32)
+  s = String.build do |io|
+    io << (start == 8 ? "https://" : "http://")
+    (start...raw.bytesize).each do |i|
+      b = raw.byte_at(i)
+      if own?(b)
+        io << b.to_i.chr
+      else
+        io << '%' << "0123456789ABCDEF"[(b >> 4).to_i, 1] << "0123456789ABCDEF"[(b & 15).to_i, 1]
+      end
+    end
+  end
+  s.bytesize > LONGEST ? nil : s
+end
+
+# The part that says whose it is, between // and the next /.
+pub def authority(address : String) : String
+  address.partition("//")[2].split("/")[0].split("?")[0].split("#")[0]
+end
+
+# Whether an address may have that byte as it is (RFC 3986).
+def own?(b : UInt8) : Bool
+  letter?(b.to_u32) || one_of?("-._~:/?#[]@!$&'()*+,;=%", b.to_u32)
+end
+
+def one_of?(ascii : String, cp : UInt32) : Bool
+  ascii.bytesize.times { |i| return true if ascii.byte_at(i) == cp }
+  false
+end
+
+def letter?(cp : UInt32) : Bool
+  (cp | 32) >= 97 && (cp | 32) <= 122 || cp >= 48 && cp <= 57
+end
+
+# What a host may begin with: a letter of any script, a digit or the [ of an IPv6 address.
+def host?(cp : UInt32) : Bool
+  letter?(cp) || cp == 0x5B || cp >= 0x80
+end
+
+# Whether text may go on with that character within an address: people write letters of any
+# script in them, but no quotes, brackets < > { }, blanks or lines of a table.
+def within?(cp : UInt32) : Bool
+  return cp == ON || (cp > 32 && !one_of?("\"<>\\^`{|}\u007f", cp)) if cp < 0x80
+  cp > 0xA0 && !(cp >= 0x2000 && cp < 0x2070) && !(cp >= 0x2500 && cp < 0x25A0) && !(cp >= 0x3000 && cp < 0x3020)
+end
+
+# The address in a line of text that has a character at `at`: its first character and the one
+# behind it, or nil. What ends a sentence is not part of it, nor is a bracket it did not open.
+pub def find(line : Array(UInt32), at : Int32) : Tuple(Int32, Int32)?
+  from = at
+  while from >= 0 && within?(line[from])
+    from -= 1
+  end
+  from += 1
+  while from <= at && !(scheme(line, from) > 0 && (from == 0 || !letter?(line[from - 1])))
+    from += 1
+  end
+  return nil if from > at
+  to = from + scheme(line, from)
+  return nil if to >= line.size || !host?(line[to])
+  round = square = 0
+  # Where it ends if nothing but punctuation follows.
+  stop = to
+  while to < line.size && within?(line[to])
+    c = line[to]
+    round += 1 if c == 0x28
+    square += 1 if c == 0x5B
+    round -= 1 if c == 0x29
+    square -= 1 if c == 0x5D
+    break if round < 0 || square < 0
+    to += 1
+    stop = to unless c == ON || c < 0x80 && one_of?(".,;:!?'*_~([", c)
+  end
+  # The other half of the last character is part of it.
+  while stop < line.size && line[stop] == ON
+    stop += 1
+  end
+  at < stop ? {from, stop} : nil
+end
+
+# How long "http://" or "https://" is there; 0 if there is neither.
+def scheme(line : Array(UInt32), at : Int32) : Int32
+  {"https://", "http://"}.each do |s|
+    n = s.bytesize
+    next if at + n > line.size
+    i = 0
+    # The letters large or small.
+    while i < n && (line[at + i] | (i < n - 3 ? 32_u32 : 0_u32)) == s.byte_at(i)
+      i += 1
+    end
+    return n if i == n
+  end
+  0
+end

@@ -15,6 +15,9 @@ pub TAIL = 0x200_u32
 # A cell at a row's end that holds nothing, not even a space: a two-cell character did
 # not fit there, and the text goes on in the next row.
 pub PAD = 0x400_u32
+# From this bit on the number of the link that the text is, or 0; 15 bits of it.
+pub LINK_AT = 16
+pub LINK    = 0x7FFF0000_u32
 
 # A colour is 0 (the default), PALETTE | index or RGB | 0xRRGGBB.
 pub PALETTE = 0x01000000_u32

@@ -18,8 +18,9 @@ import iytty/palette::{light?, BACK}
 import iytty/question::{Question, still, lines, first_lines}
 import iytty/settings::{Settings, FILE}
 import iytty/clusters::{Clusters}
+import iytty/links::{address}
 import iytty/shortcuts::{Action, WITH_CTRL, WITH_ALT, WITH_SHIFT}
-import iytty/term::{Term, Place, MouseAct, CursorShape}
+import iytty/term::{Term, Place, Weblink, MouseAct, CursorShape}
 import iytty/win/driver::{ConsoleError}
 import iytty/win/host::{Host}
 import iytty/win/font::{fail, Font}
@@ -62,6 +63,7 @@ lib ::LibIytty
   fun SetWindowRgn(hwnd : Void*, region : Void*, draw : Int32) : Int32
   # In ms, or INFINITE: the user wants no cursor to blink.
   fun GetCaretBlinkTime : UInt32
+  fun GetDoubleClickTime : UInt32
 end
 
 @[Link("dwmapi")]
@@ -202,6 +204,7 @@ IDC_ARROW        = 32512_u64
 IDC_IBEAM        = 32513_u64
 IDC_SIZEWE       = 32644_u64
 IDC_SIZENS       = 32645_u64
+IDC_HAND         = 32649_u64
 VK_RMENU         = 0xA5
 WM_SETICON       = 0x0080_u32
 IMAGE_ICON       = 1_u32
@@ -231,6 +234,13 @@ end
 # As the actions for panes are ordered.
 @[SafeReach("filled before the first call, then only read")]
 SIDES = [Side::Left, Side::Right, Side::Up, Side::Down]
+
+# What a selection is made of.
+enum By
+  Cell
+  Word
+  Line
+end
 
 pub class Window
   # Opens a window with the command running in it, or the user's shell if that is empty.
@@ -526,6 +536,9 @@ pub class Window
     end
     @seen = look
     start = now
+    # What is under the mouse may be another text by now.
+    find_link if @link || (@mouse && down?(VK_CONTROL))
+    @link_shown = @link
     panes = @tabs.tab.panes
     front = 0
     panes.each_with_index { |p, i| front = i if p.number == @tabs.tab.tree.front }
@@ -616,6 +629,7 @@ pub class Window
       return 0_i64
     when WM_SETFOCUS, WM_KILLFOCUS
       @focused = msg == WM_SETFOCUS
+      find_link
       @blink_from = now
       console.focus(@focused)
       @changed = true
@@ -637,6 +651,8 @@ pub class Window
     when WM_MOUSEMOVE
       hover(@anchor || @held != 0 ? nil : @renderer.bar.at(lo16(lp), hi16(lp)), 0x2_u32)
       @renderer.question ? point(lo16(lp), hi16(lp)) : moved(wp, lp)
+      @mouse = {lo16(lp), hi16(lp)}
+      find_link
       return 0_i64
     when WM_MOUSEWHEEL
       wheel(wp, lp) unless @renderer.question
@@ -741,14 +757,16 @@ pub class Window
     when WM_SETCURSOR
       return nil unless lp & 0xFFFF == HTCLIENT
       cut = @over_cut
-      return nil unless @over_bar || cut
-      LibWin.SetCursor(LibWin.LoadCursorW(null, @over_bar || !cut ? IDC_ARROW : cut.level ? IDC_SIZEWE : IDC_SIZENS))
+      return nil unless @over_bar || cut || @link
+      LibWin.SetCursor(LibWin.LoadCursorW(null, @link ? IDC_HAND : @over_bar || !cut ? IDC_ARROW : cut.level ? IDC_SIZEWE : IDC_SIZENS))
       1_i64
     when WM_MOUSELEAVE, WM_NCMOUSELEAVE
       # That it left one of the two may come after it moved in the other.
       if (@tracked & 0x10 != 0) == (msg == WM_NCMOUSELEAVE)
         @tracked = 0_u32
         hover(nil)
+        @mouse = nil
+        find_link
       end
       0_i64
     when WM_NCMOUSEMOVE
@@ -1008,6 +1026,43 @@ pub class Window
 
   # ---- Mouse: the program's if it wants it, or else, and with Shift, for selecting ----
 
+  # With Ctrl held, the link under the mouse is underlined and the mouse a hand; where the
+  # program has the mouse, with Shift too.
+  def find_link : Nil
+    at = @mouse
+    found = where = nil
+    # Ctrl and Alt are AltGr, which types.
+    if at && @focused && down?(VK_CONTROL) && !down?(VK_MENU) && @renderer.question.nil? && !@over_bar && @over_cut.nil? && @anchor.nil? && @held == 0
+      n = @tabs.tab.tree.at(at[0], at[1])
+      @tabs.tab.panes.each do |p|
+        next unless p.number == n
+        where = p.host
+        v = p.view
+        c = p.host.console
+        x = (at[0] - v.x) // @renderer.cell_w
+        y = (at[1] - v.y) // @renderer.cell_h
+        its = c.mouse_sequences? || (c.mouse? && c.term.view == 0)
+        found = c.term.link(Place.new(c.term.top_line + y, x)) if x >= 0 && y >= 0 && x < c.term.cols && y < c.term.rows && (!its || down?(VK_SHIFT))
+      end
+    end
+    return if found.nil? && @link.nil?
+    @tabs.all.each { |h| h.console.term.light(h == where ? found : nil) }
+    # What the text does not say is told, where the mouse is not.
+    @renderer.tell(found && found.other ? found.to : nil, at ? at[1] > @renderer.sheet.h * 2 // 3 : false)
+    @changed = true if found != @link
+    LibWin.SetCursor(LibWin.LoadCursorW(null, found ? IDC_HAND : IDC_IBEAM)) if found.nil? != @link.nil? && at && !@over_bar && @over_cut.nil?
+    @link = found
+  end
+
+  # Opens it in the browser. That is asked by its address alone, and only if it is one of the
+  # web, whatever came this far.
+  def follow(link : Weblink) : Nil
+    to = address(link.to)
+    return if to && @store.start(to)
+    @renderer.note = ["No program opens #{link.to}"]
+    @changed = true
+  end
+
   # The column and row of the view at a point of the window.
   def cell(x : Int32, y : Int32) : Tuple(Int32, Int32)
     v = @tabs.tab.front.view
@@ -1053,13 +1108,23 @@ pub class Window
       return
     end
     enter(@tabs.tab.tree.at(lo16(lp), hi16(lp)))
+    link = @link
+    # Seen before it was pressed, so the user knows where it leads.
+    if link && button == 0
+      follow(link) unless twice || link != @link_shown
+      return
+    end
     if wp & MK_SHIFT == 0 && tell(MouseAct::Press, button, wp, lo16(lp), hi16(lp), twice)
       @held |= 1 << button
       term.deselect
     elsif button == 0
       @anchor = a = place(lp)
-      @by_word = twice
-      twice ? term.select_words(a, a) : term.deselect
+      # A third press comes as another first one.
+      thrice = !twice && a == @twice_at && now - @twice < LibIytty.GetDoubleClickTime.to_f64
+      @twice = twice ? now : -Float64::INFINITY
+      @twice_at = a
+      @by = twice ? By::Word : thrice ? By::Line : By::Cell
+      @by.cell? ? term.deselect : take(a, a)
     else
       (term.selection ? copy : paste) if button == 2
       return
@@ -1152,8 +1217,16 @@ pub class Window
     scroll(-1) if y >= r.y + r.h
     e = place(lp)
     return if e == a && term.selection.nil?
-    @by_word ? term.select_words(a, e) : term.select(a, e)
+    take(a, e)
     @changed = true
+  end
+
+  def take(a : Place, b : Place) : Nil
+    case @by
+    when By::Word then term.select_words(a, b)
+    when By::Line then term.select_lines(a, b)
+    else               term.select(a, b)
+    end
   end
 
   # ---- Keys ----
@@ -1167,6 +1240,7 @@ pub class Window
     vk = msg.wparam.to_i
     down = msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN
     alt = down?(VK_MENU)
+    find_link if vk >= 0x10 && vk <= 0x12
     # Alt+F4 closes the window, Alt+Space opens its menu.
     return false if vk == VK_PROCESSKEY || (alt && !down?(VK_CONTROL) && (vk == 0x73 || vk == 0x20))
     if down && @renderer.note? && (vk < 0x10 || vk > 0x12)
@@ -1362,8 +1436,16 @@ pub class Window
   @blink : Bool = false
   # Where a selection under way began.
   @anchor : Place? = nil
-  # It began with a double click: whole words are selected.
-  @by_word : Bool = false
+  # What is selected as a whole, by how many clicks it began with.
+  @by : By = By::Cell
+  # When and where the last double click was.
+  @twice : Float64 = -Float64::INFINITY
+  @twice_at : Place = Place.new(0_i64, 0)
+  # Where the mouse is, if it is over the window, and the link that is lit there.
+  @mouse : Tuple(Int32, Int32)? = nil
+  @link : Weblink? = nil
+  # The one that was in the last frame.
+  @link_shown : Weblink? = nil
   # The buttons whose press went to the program, a bit each.
   @held : Int32 = 0
   # The cell of the last mouse event: a move within it is none.

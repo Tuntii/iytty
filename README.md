@@ -73,7 +73,8 @@ and `iytty --version` says which iytty it is.
 | Go to a pane | Alt and the arrow keys, or click it |
 | Size a pane | Alt+Shift and the arrow keys, or drag its edge |
 | Close a pane | Ctrl+Shift+W, or end its shell |
-| Select | drag; double click for a word, and drag on for more of them |
+| Select | drag; double click for a word, three times for a line, and drag on for more of them |
+| Open a link | Ctrl and click |
 | Copy | Ctrl+Shift+C, or right click with a selection |
 | Paste | Ctrl+Shift+V, or right click without one. Several lines are shown first, as a shell runs each: Enter pastes, Esc does not |
 | Scroll | wheel, Shift+PageUp, Shift+PageDown |
@@ -83,13 +84,18 @@ and `iytty --version` says which iytty it is.
 All of these keys can be [changed](docs/settings.md#keys).
 
 A word ends at blanks, quotes, brackets and `` ` , ; | ``, so a path, an address or `file.c:12`
-is one.
+is one. A line is all of it, however many rows it takes.
+
+With Ctrl held, a link under the mouse is underlined: an `http` or `https` address in the text,
+over the ends of rows too, or what a program made a link (OSC 8). If that says something else
+than where it leads, iytty shows the address. It opens in your browser; anything but the web,
+such as a file, is no link.
 
 Every other key goes to the program, Ctrl+C and Ctrl+V too; with only one tab or pane, those
 for another one as well. Shift+Enter is not Enter to a program that reads keys, as PowerShell does, or that asks for whole keys (mode 9001).
 
 A program that asks for the mouse gets its clicks, drags and wheel; with Shift held they
-stay iytty's, as in the table. On the alternate screen of a program that does not ask, the
+stay iytty's, as in the table: a link opens with Ctrl, Shift and click there. On the alternate screen of a program that does not ask, the
 wheel sends arrow keys, three a notch.
 
 At `cmd`'s prompt, F7 lists the lines typed before: the arrow keys choose one, Enter runs it,
@@ -157,7 +163,7 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
   `screen.iyi` is the grid, `clusters.iyi` has the characters too long for one cell,
   `scrollback.iyi` is the packed history, `reflow.iyi` wraps rows to another width,
   `width.iyi` has the width of each character, `keys.iyi` what keys send, `palette.iyi` the
-  colours, `themes.iyi` those of the themes, `ink.iyi` puts letters on them, `settings.iyi`
+  colours, `links.iyi` finds addresses, `themes.iyi` those of the themes, `ink.iyi` puts letters on them, `settings.iyi`
   reads the settings file, `shortcuts.iyi` its keys, `command.iyi` finds what to run and what to call it. `bar.iyi` is
   the title bar, `panes.iyi` how a tab is divided, `question.iyi` the box in which iytty asks, `shapes.iyi` draws round things, the heart too, and `mood.iyi` knows its face.
 - `iytty/win/`: `driver.iyi` exchanges messages with the console driver, `host.iyi` starts the
@@ -268,14 +274,16 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
   and one that asks for more columns gets a wider window. A window that fills the display keeps
   its size.
 - Escape sequences work for programs that did not ask for them too, where Windows prints them.
-- Blinking and overlined text, links, rectangles, margins at the sides and images are not
+- Blinking and overlined text, rectangles, margins at the sides and images are not
   there.
 - A program that sets the console's font is told it worked, and nothing changes.
 - Git Bash drops the first key typed after a resize, 17 times in 20 here. iytty hands it the
   key; it does the same with no terminal involved.
 - Git for Windows' `cat` (its runtime 3.6.5) leaves out a character every 32 KB, in Windows'
   own console too.
-- There is no selection of a line by triple click and no scroll bar.
+- An address that a program wrapped itself, as in a pane of `tmux`, ends where its row does,
+  unless the program made it a link.
+- There is no scroll bar.
 - What Ctrl and + or - changed is gone when iytty is closed; `font-size` in the settings
   stays.
 - Behind a clear window, blur is Windows' own: on Windows 11 it may be a plain grey, when the

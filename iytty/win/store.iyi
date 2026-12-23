@@ -101,17 +101,22 @@ pub class Store
       LibC.CloseHandle(f)
     end
     return "#{path} cannot be written" if f.address == FAILED ? LibC.GetLastError != ERROR_FILE_EXISTS : ok == 0
+    start(path) ? nil : "no program opens #{path}"
+  end
+
+  # Opens a file or an address in the program the user has for it.
+  pub def start(what : String) : Bool
     # Loaded only here: they would make every start slower.
     shell = LibStore.LoadLibraryExA("shell32.dll".to_unsafe, null, SYSTEM)
     ole = LibStore.LoadLibraryExA("ole32.dll".to_unsafe, null, SYSTEM)
-    return "shell32.dll is missing" if shell.address == 0 || ole.address == 0
+    return false if shell.address == 0 || ole.address == 0
     # Some programs are started through COM: COINIT_APARTMENTTHREADED | DISABLE_OLE1DDE
     com(Proc(Void*, UInt32, Int32), LibStore.GetProcAddress(ole, "CoInitializeEx".to_unsafe)).call(null, 6_u32)
-    file = wide(path)
+    it = wide(what)
     none = Pointer(UInt16).new(0_u64)
-    start = com(Proc(Void*, UInt16*, UInt16*, UInt16*, UInt16*, Int32, Void*), LibStore.GetProcAddress(shell, "ShellExecuteW".to_unsafe))
+    open = com(Proc(Void*, UInt16*, UInt16*, UInt16*, UInt16*, Int32, Void*), LibStore.GetProcAddress(shell, "ShellExecuteW".to_unsafe))
     # SW_SHOWNORMAL; up to 32 it is an error.
-    start.call(null, none, file.to_unsafe, none, none, 1).address > 32 ? nil : "no program opens #{path}"
+    open.call(null, none, it.to_unsafe, none, none, 1).address > 32
   end
 
   @folder : String

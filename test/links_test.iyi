@@ -1,0 +1,141 @@
+# Which text is a link, and where it leads.
+
+module test/links_test
+
+import iytty/links::{address, authority, find, Links, ON}
+import iytty/term::{Term, Place, Weblink}
+import test/helper::*
+
+# What of a line is an address, if the mouse is over the letter behind the |.
+def found(marked : String) : String?
+  chars = marked.chars
+  at = 0
+  line = [] of UInt32
+  chars.each { |c| c == '|' ? (at = line.size) : line << c.ord.to_u32 }
+  f = find(line, at)
+  f ? line[f[0], f[1] - f[0]].map { |c| c.to_i.chr.to_s }.join : nil
+end
+
+{
+  "see |https://iyilang.org/docs."                => "https://iyilang.org/docs",
+  "see https://iyilang.org/do|cs, or"             => "https://iyilang.org/docs",
+  "|see https://iyilang.org"                      => nil,
+  "https://iyilang.org| and"                      => nil,
+  "https://iyilang.org|."                         => nil,
+  "(https://en.wikipedia.org/wiki/C_|(lang))"     => "https://en.wikipedia.org/wiki/C_(lang)",
+  "[a](http://a.b/|c)"                            => "http://a.b/c",
+  "\"https://a.b/|c?d=e&f=1;2#g\""                => "https://a.b/c?d=e&f=1;2#g",
+  "HTTPS://A.b/|c"                                => "HTTPS://A.b/c",
+  "url=http://localhost:3000/| "                 => nil,
+  "url=http://localhost:3000|/"                   => "http://localhost:3000/",
+  "http://[::1]:80/|x"                            => "http://[::1]:80/x",
+  "https://tr.wikipedia.org/wiki/Türk|çe"         => "https://tr.wikipedia.org/wiki/Türkçe",
+  "│https://a.b/|c│"                              => "https://a.b/c",
+  "https:|//"                                     => nil,
+  "https://|."                                    => nil,
+  "file:///C:/Windows/|x"                         => nil,
+  "javascript://|a"                               => nil,
+  "xhttp://a.b/|c"                                => nil,
+  "ftp://a.b/|c"                                  => nil,
+  "https://web.archive.org/web/https://a.b/|c"    => "https://web.archive.org/web/https://a.b/c",
+}.each { |marked, want| expect_eq found(marked), want, marked }
+
+# What a program may call an address.
+{
+  "https://a.b/c d\"e"       => "https://a.b/c%20d%22e",
+  "HTTP://a.b/%20\\\n"       => "http://a.b/%20%5C%0A",
+  "https://a.b/ğ"            => "https://a.b/%C4%9F",
+  "https://a.b/?q='&x=$(y)"  => "https://a.b/?q='&x=$(y)",
+  "https://"                 => nil,
+  "https:///a"               => nil,
+  "https://-x"               => nil,
+  " https://a.b"             => nil,
+  "file:///C:/a.exe"         => nil,
+  "C:\\Windows\\a.exe"       => nil,
+  "\\\\host\\share"          => nil,
+  "calc.exe"                 => nil,
+  "ms-settings:"             => nil,
+  "mailto:a@b.c"             => nil,
+  "https://a.b/" + "x" * 2071 => "https://a.b/" + "x" * 2071,
+  "https://a.b/" + "x" * 2072 => nil,
+}.each do |raw, want|
+  expect_eq address(raw), want, raw
+  expect_eq address(want), want, "again: #{want}" if want
+end
+expect_eq authority("https://a.b:80/c//d"), "a.b:80", "whose it is"
+expect_eq authority("https://a.b?c/d"), "a.b", "whose it is, without a path"
+
+def link(a : String, text : String) : String
+  "\e]8;;#{a}\e\\#{text}\e]8;;\e\\"
+end
+
+def at(t : Term, row : Int32, col : Int32) : Weblink?
+  t.link(Place.new(t.top_line + row, col))
+end
+
+def leads(l : Weblink?) : Tuple(String, Bool)?
+  l ? {l.to, l.other} : nil
+end
+
+# OSC 8: colours within it do not end it, nor does a reset of them.
+t = term(30, 5, "a #{link("https://x.y/z", "\e[31mhe\e[0mre")} b")
+expect_eq leads(at(t, 0, 2)), {"https://x.y/z", true}, "its first letter"
+expect_eq leads(at(t, 0, 5)), {"https://x.y/z", true}, "its last"
+expect at(t, 0, 1).nil? && at(t, 0, 6).nil?, "not what is around it"
+l = at(t, 0, 4)
+expect (l ? l.a.col == 2 && l.b.col == 5 : false), "from its first to its last letter"
+expect_eq all(t), "a here b", "it is no text"
+t.light(l)
+expect_eq t.lit(t.top_line), {2, 6}, "underlined"
+expect_eq t.lit(t.top_line + 1), nil, "that row only"
+
+expect_eq leads(at(term(30, 5, link("https://x.y/z", "https://x.y/z")), 0, 0)), {"https://x.y/z", false}, "its text says it"
+expect_eq leads(at(term(30, 5, link("https://bad.example", "https://x.y/z")), 0, 0)), {"https://bad.example", true}, "its text says another"
+expect_eq at(term(30, 5, link("file:///c:/a.exe", "here")), 0, 0), nil, "a file"
+expect_eq at(term(30, 5, link("https://x.y@bad.example/", "here")), 0, 0), nil, "who it is for looks like where it leads"
+expect_eq leads(at(term(30, 5, "\e]8;id=1;https://x.y/a;b\ahere"), 0, 0)), {"https://x.y/a;b", true}, "parameters, and a ; of its own"
+expect_eq leads(at(term(30, 5, link("https://x.y/z", "here") + "\r\n\e[0;1mhttp://a.b"), 1, 3)), {"http://a.b", false}, "after its end"
+
+# Over the ends of rows, a wide character at one of them, and out of the scrollback.
+long = "see https://a.b/01234567890漢字0123456789 there"
+t = term(15, 3, long + "\r\n" * 20 + link("https://x.y/z", "a link that is longer than a row") + "\r\n" * 5)
+t.scroll_view(1000)
+want = {"https://a.b/01234567890%E6%BC%A2%E5%AD%970123456789", false}
+(0..2).each { |r| expect_eq leads(at(t, r, 6)), want, "row #{r} of a long address" }
+expect_eq at(t, 0, 2), nil, "before it"
+t.scroll_view(-1000)
+t.scroll_view(5)
+3.times { |r| expect_eq leads(at(t, r, 1)), {"https://x.y/z", true}, "row #{r} of a long link: #{text(t)}" }
+t.resize(20, 3)
+t.scroll_view(1000)
+expect_eq leads(at(t, 1, 3)), want, "wrapped anew: #{text(t)}"
+
+# More links than the history has nine bits for, and more than there are numbers.
+t = Term.new(12, 3, 2000)
+1500.times { |i| feed(t, "\e[3#{i % 8}m#{link("https://x.y/#{i}", "n#{i}")}\r\n") }
+{0, 511, 512, 1023, 1024, 1490}.each do |i|
+  expect_eq leads(t.link(Place.new(i.to_i64, 1))), {"https://x.y/#{i}", true}, "link #{i}"
+end
+many = Links.new
+32_767.times { |i| many.attribute("https://x.y/#{i}") }
+expect_eq many.of(many.attribute("https://x.y/32766")), "https://x.y/32766", "the last there is room for"
+expect_eq many.attribute("https://x.y/more"), 0_u32, "one more"
+expect_eq many.of(many.attribute("https://x.y/7")), "https://x.y/7", "one there is"
+
+roomy = Links.new
+2016.times { |i| expect roomy.attribute("https://x.y/#{i + 1000}" + "x" * 2064) != 0, "long address #{i}" }
+expect_eq roomy.attribute("https://x.y/" + "x" * 2068), 0_u32, "no more bytes than 4 MB"
+
+# A link that a program never ended is not looked at in full.
+t = Term.new(100, 3, 5000)
+feed(t, "\e]8;;https://x.y/z\e\\" + "all that follows\r\n" * 3000)
+l = at(t, 0, 3)
+expect (l ? l.to == "https://x.y/z" && l.b.line - l.a.line < 50 : false), "a link without an end"
+
+# A click three times: whole lines, over all rows they take.
+t = term(10, 6, "one\r\n0123456789abc def\r\nlast")
+t.select_lines(Place.new(2_i64, 1), Place.new(2_i64, 1))
+expect_eq t.selected_text, "0123456789abc def", "a wrapped line, from its second row"
+t.select_lines(Place.new(3_i64, 0), Place.new(1_i64, 9))
+expect_eq t.selected_text, "0123456789abc def\nlast", "two of them, upwards"
+puts "links: ok"

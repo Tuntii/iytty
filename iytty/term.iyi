@@ -11,6 +11,7 @@ import std/text
 import std/unicode::{Unicode}
 import iytty/cell::*
 import iytty/clusters::{Clusters, cluster?}
+import iytty/links::{Links, LONGEST, ON, address, find}
 import iytty/palette::{COLOURS, TEXT, BACK, light?}
 import iytty/screen::{Screen, Saved, ASCII}
 import iytty/scrollback::{Scrollback}
@@ -72,6 +73,18 @@ pub struct Place
   end
 end
 
+# A link in the text: its first and last cell, where it leads, and whether its text says
+# something else.
+pub struct Weblink
+  getter a : Place
+  getter b : Place
+  getter to : String
+  getter other : Bool
+
+  def initialize(@a : Place, @b : Place, @to : String, @other : Bool)
+  end
+end
+
 pub class Term
   getter scrollback : Scrollback
   # What the cells' numbers past the last code point stand for.
@@ -106,6 +119,7 @@ pub class Term
     cols = cols.clamp(MIN_COLS, MAX_COLS)
     rows = rows.clamp(1, MAX_ROWS)
     @scrollback = Scrollback.new(scrollback, @clusters)
+    @links = Links.new
     @main = Screen.new(cols, rows)
     @alt = Screen.new(cols, rows)
     @s = @main
@@ -204,6 +218,30 @@ pub class Term
     self.select(one ? one[0] : a, two ? two[1] : b)
   end
 
+  # Selects the lines of both places and all between, each over all rows it takes.
+  pub def select_lines(a : Place, b : Place) : Nil
+    a, b = b, a if b.before?(a)
+    from = a.line
+    while from > oldest && row_at(from - 1)[1]
+      from -= 1
+    end
+    to = b.line
+    while to < newest && row_at(to)[1]
+      to += 1
+    end
+    self.select(Place.new(from, 0), Place.new(to, cols - 1))
+  end
+
+  # The first and the last line there is. The alternate screen's first row does not go on
+  # from the scrollback.
+  def oldest : Int64
+    alternate? ? @scrollback.next : @scrollback.first
+  end
+
+  def newest : Int64
+    @scrollback.next + rows - 1
+  end
+
   # The first and the last cell of the word at a place, over the ends of wrapped rows; nil
   # for a blank. What ends a word is one by itself.
   def word(p : Place) : Tuple(Place, Place)?
@@ -216,18 +254,16 @@ pub class Term
     n = p.line
     x = p.col
     cells, goes_on = row_at(n)
-    # The alternate screen's first row does not go on from the scrollback.
-    first = alternate? ? @scrollback.next : @scrollback.first
     loop do
       x += step
       if x < 0
-        break if n == first
+        break if n == oldest
         n -= 1
         cells, goes_on = row_at(n)
         break unless goes_on
         x = cols - 1
       elsif x == cols
-        break if !goes_on || n == @scrollback.next + rows - 1
+        break if !goes_on || n == newest
         n += 1
         cells, goes_on = row_at(n)
         x = 0
@@ -260,8 +296,16 @@ pub class Term
   # The selected columns of line n, end excluded; nil if there are none.
   pub def selected(n : Int64) : Tuple(Int32, Int32)?
     s = @selection
-    return nil unless s
-    a, b = s
+    s ? columns(s[0], s[1], n) : nil
+  end
+
+  # Those of the link that is lit.
+  pub def lit(n : Int64) : Tuple(Int32, Int32)?
+    l = @lit
+    l ? columns(l.a, l.b, n) : nil
+  end
+
+  def columns(a : Place, b : Place, n : Int64) : Tuple(Int32, Int32)?
     return nil if n < a.line || n > b.line
     {n == a.line ? a.col : 0, n == b.line ? Math.min(b.col + 1, cols) : cols}
   end
@@ -304,6 +348,71 @@ pub class Term
         n += 1
       end
     end
+  end
+
+  # ---- Links ----
+
+  # The one that is underlined, as the mouse is over it.
+  pub def light(link : Weblink?) : Nil
+    return if link == @lit
+    @lit = link
+    touch_all
+  end
+
+  # The link at a place, or nil: what a program made one, or an address that stands there.
+  pub def link(p : Place) : Weblink?
+    c = row_at(p.line)[0][p.col]
+    to = @links.of(c.attr)
+    return written(p) unless to
+    a = link_end(p, -1, c.attr & LINK)
+    b = link_end(p, 1, c.attr & LINK)
+    Weblink.new(a, b, to, address(text(a, b).gsub("\n", "")) != to)
+  end
+
+  # Programs that wrap lines themselves do so within links too. One that never ends its link
+  # makes all that follows a part of it: no more than an address may take is looked at.
+  def link_end(p : Place, step : Int32, link : UInt32) : Place
+    n = p.line
+    x = p.col
+    last = step < 0 ? Math.max(oldest, n - LONGEST // cols) : Math.min(newest, n + LONGEST // cols)
+    cells = row_at(n)[0]
+    loop do
+      x += step
+      if x < 0 || x == cols
+        break if n == last
+        n += step
+        cells = row_at(n)[0]
+        x = step < 0 ? cols - 1 : 0
+      end
+      next if cells[x].attr & PAD != 0
+      break unless cells[x].attr & LINK == link
+      p = Place.new(n, x)
+    end
+    p
+  end
+
+  # An address in the text, over the ends of wrapped rows.
+  def written(p : Place) : Weblink?
+    # No address is longer, so of a very long line no more is looked at.
+    most = LONGEST // cols + 1
+    from = p.line
+    while from > oldest && p.line - from < most && row_at(from - 1)[1]
+      from -= 1
+    end
+    line = [] of UInt32
+    n = from
+    loop do
+      cells, goes_on = row_at(n)
+      cells.each { |c| line << (c.attr & (TAIL | PAD) != 0 ? ON : @clusters.letter(c.cp)) }
+      break if !goes_on || n == newest || n - p.line == most
+      n += 1
+    end
+    found = find(line, (p.line - from).to_i * cols + p.col)
+    return nil unless found
+    a = Place.new(from + found[0] // cols, found[0] % cols)
+    b = Place.new(from + (found[1] - 1) // cols, (found[1] - 1) % cols)
+    to = address(text(a, b))
+    to ? Weblink.new(a, b, to, false) : nil
   end
 
   # ---- For the console's calls ----
@@ -436,6 +545,7 @@ pub class Term
     @lot = cols * rows
     @view = (@scrollback.next - top).clamp(0_i64, @scrollback.size.to_i64).to_i if @view > 0
     @selection = nil
+    @lit = nil
   end
 
   def default_tabs(cols : Int32 = self.cols) : Slice(Bool)
@@ -921,7 +1031,7 @@ pub class Term
 
   def restore : Nil
     s = @s.saved
-    @attr = s.attr
+    @attr = @attr & LINK | s.attr & ~LINK
     @fg = s.fg
     @bg = s.bg
     @origin = s.origin
@@ -944,6 +1054,7 @@ pub class Term
     @on_alt = false
     @view = 0
     @selection = nil
+    @lit = nil
     @tabs = default_tabs
     @title = ""
     @titles.clear
@@ -983,6 +1094,7 @@ pub class Term
     return named if @text.size > 1 && @text[1] == 0x3B && (@text[0] == 0x30 || @text[0] == 0x32)
     # What was cut off is no text for the clipboard.
     return if @text.size == MAX_TEXT
+    return linked if @text.size > 1 && @text[1] == 0x3B && @text[0] == 0x38
     words = String.build { |io| @text.each { |b| io << b.to_i.chr } }.split(";")
     case words[0]
     when "4"
@@ -1018,6 +1130,16 @@ pub class Term
       @code = words.size > 2 ? words[2].to_i? : nil if words.size > 1 && words[1] == "D"
     when "52" then copied(words[2]) if words.size == 3
     end
+  end
+
+  # OSC 8 ; parameters ; address: the text to come leads there, or with no address nowhere.
+  def linked : Nil
+    at = 2
+    while at < @text.size && @text[at] != 0x3B
+      at += 1
+    end
+    raw = String.build { |io| (at + 1...@text.size).each { |i| io.write_byte(@text[i]) } }
+    @attr = @attr & ~LINK | @links.attribute(raw)
   end
 
   def named : Nil
@@ -1360,6 +1482,7 @@ pub class Term
       @scrollback.clear
       @view = 0
       @selection = nil
+      @lit = nil
       touch_all
     end
   end
@@ -1421,19 +1544,26 @@ pub class Term
     move(x, y)
     @view = 0
     @selection = nil
+    @lit = nil
     touch_all
+  end
+
+  # No colours and nothing else; only OSC 8 ends a link.
+  def plain : Nil
+    @attr &= LINK
+    @fg = @bg = 0_u32
   end
 
   def sgr : Nil
     if @count == 0
-      @attr = @fg = @bg = 0_u32
+      plain
       return
     end
     i = 0
     while i < @count
       p = @params[i]
       case p
-      when 0  then @attr = @fg = @bg = 0_u32
+      when 0  then plain
       when 1  then @attr |= BOLD
       when 2  then @attr |= DIM
       when 3  then @attr |= ITALIC
@@ -1505,6 +1635,8 @@ pub class Term
   @on_alt : Bool = false
   @tabs : Slice(Bool)
   @scratch : Slice(Cell)
+  @links : Links
+  @lit : Weblink? = nil
   @reply : String = ""
   # The mouse mode in use: 1000 clicks, 1002 drags too, 1003 every move; or 0.
   @tracking : Int32 = 0

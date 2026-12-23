@@ -19,8 +19,11 @@ CHUNK = 65_536
 STYLED  = 0x4000
 WRAPPED = 0x8000
 CELLS   = 0x3FFF
-# A run is cells (2 bytes), attributes (2), foreground (4) and background (4).
+# A run is cells (2 bytes), attributes (2), foreground (4) and background (4). A link's
+# number is where these leave room: nine bits over the attributes and six over the foreground.
 RUN = 12
+STYLES  = 0x7F_u32
+COLOUR  = 0x03FFFFFF_u32
 # Text is copied eight bytes at a time, so up to seven more than there are.
 SPARE = 8
 
@@ -173,8 +176,9 @@ pub class Scrollback
         r = @looks + k &* 4
         stop = k &+ 1 < @count ? r[4].unsafe_to_i32 : x
         put16(@into, size, stop &- r[0].unsafe_to_i32)
-        put16(@into, size &+ 2, r[1].unsafe_to_i32)
-        put32(@into, size &+ 4, r[2])
+        link = r[1] >> LINK_AT
+        put16(@into, size &+ 2, (r[1] & STYLES | (link & 0x1FF) << 7).unsafe_to_i32)
+        put32(@into, size &+ 4, r[2] | (link >> 9) << 26)
         put32(@into, size &+ 8, r[3])
         size &+= RUN
         k &+= 1
@@ -234,7 +238,7 @@ pub class Scrollback
         w = 1
       end
       # A character looks as its left half does.
-      look(i, c.attr & 0xFF, c.fg, c.bg)
+      look(i, c.attr & (STYLES | LINK), c.fg, c.bg)
       at = put_char(text, at, cp)
       at = put_marks(text, at, c.cp) if cluster?(c.cp) && cp != 32
       i &+= w
@@ -448,7 +452,9 @@ pub class Scrollback
 
   # The run at `at`: its cells and how they look.
   def run(d : UInt8*, at : Int32) : Tuple(Int32, UInt32, UInt32, UInt32)
-    {get16(d, at), get16(d, at + 2).to_u32, get32(d, at + 4), get32(d, at + 8)}
+    attr = get16(d, at + 2).to_u32
+    fg = get32(d, at + 4)
+    {get16(d, at), attr & STYLES | (attr >> 7 | (fg >> 26) << 9) << LINK_AT, fg & COLOUR, get32(d, at + 8)}
   end
 
   # Takes a chunk whose lines stay as they are.
