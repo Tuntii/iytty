@@ -28,7 +28,7 @@ import iytty/win/host::{Host}
 import iytty/win/font::{fail, Font}
 import iytty/win/renderer::{Renderer}
 import iytty/win/shadow::{Shadow}
-import iytty/win/store::{Store}
+import iytty/win/store::{Store, SYSTEM}
 import iytty/win/tabs::{Tabs, Pane, CLOSING_MS}
 import iytty/win/view::{View}
 
@@ -144,7 +144,18 @@ lib ::LibDisplay
     rest : UInt32[8]
   end
 
+  # APPBARDATA
+  struct AppBar
+    size : UInt32
+    hwnd : Void*
+    message : UInt32
+    side : UInt32
+    area : LibWin::RectI
+    more : Int64
+  end
+
   fun MonitorFromWindow(hwnd : Void*, flags : UInt32) : Void*
+  fun MonitorFromRect(area : LibWin::RectI*, flags : UInt32) : Void*
   fun GetMonitorInfoW(monitor : Void*, info : Monitor*) : Int32
   fun EnumDisplaySettingsW(device : UInt16*, number : Int32, mode : Mode*) : Int32
 end
@@ -173,6 +184,8 @@ SEEK_ROWS = 4000
 # The smallest window, likewise.
 LEAST_W = 280
 LEAST_H = 120
+# What a taskbar that hides needs of a side to come back, in pixels.
+BAR_GAP = 2
 # The least a pane keeps when it is cut or an edge moves, how near to an edge the mouse takes it,
 # and how far the keys move it, likewise.
 LEAST_PANE = 64
@@ -773,6 +786,36 @@ pub class Window
     s.show(r.left, r.top, r.right - r.left, r.bottom - r.top, @s.radius * @renderer.k, @renderer.k)
   end
 
+  # A window that fills the display, less a gap where a taskbar hides: Windows 10 takes one that has
+  # all of the display inside for a film, and lets no taskbar over it.
+  def spare(inner : LibWin::RectI) : LibWin::RectI
+    m = LibDisplay::Monitor.new
+    m.size = sizeof(LibDisplay::Monitor).to_u32
+    # MONITOR_DEFAULTTONEAREST
+    LibDisplay.GetMonitorInfoW(LibDisplay.MonitorFromRect(pointerof(inner), 2_u32), pointerof(m))
+    a = m.areas
+    # The display and what windows get of it: a taskbar that stays takes its part.
+    return inner unless {a[0], a[1], a[2], a[3]} == {a[4], a[5], a[6], a[7]}
+    # Loaded only here: it would make every start slower.
+    ask = com(Proc(UInt32, Void*, UInt64), LibStore.GetProcAddress(LibStore.LoadLibraryExA("shell32.dll".to_unsafe, null, SYSTEM), "SHAppBarMessage".to_unsafe))
+    hides = StaticArray(Int32, 4).new do |side|
+      bar = LibDisplay::AppBar.new
+      bar.size = sizeof(LibDisplay::AppBar).to_u32
+      bar.side = side.to_u32
+      bar.area.left = a[0]
+      bar.area.top = a[1]
+      bar.area.right = a[2]
+      bar.area.bottom = a[3]
+      # ABM_GETAUTOHIDEBAREX
+      ask.call(11_u32, pointerof(bar).as(Void*)) == 0 ? 0 : BAR_GAP
+    end
+    inner.left += hides[0]
+    inner.top += hides[1]
+    inner.right -= hides[2]
+    inner.bottom -= hides[3]
+    inner
+  end
+
   # What Windows asks about the frame, which it would draw itself otherwise. Nil: not that.
   def frame_message(msg : UInt32, wp : UInt64, lp : Int64) : Int64?
     case msg
@@ -791,7 +834,7 @@ pub class Window
         inner.right -= x
         inner.top += y
         inner.bottom -= y
-        r.value = inner
+        r.value = spare(inner)
       end
       0_i64
     when WM_NCPAINT, WM_NCUAHDRAWCAPTION, WM_NCUAHDRAWFRAME then 0_i64
