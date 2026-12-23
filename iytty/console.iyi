@@ -42,6 +42,8 @@ BYTE = 0x10000_u32
 
 # A window with fewer columns is none a program wants to be seen.
 LEAST_COLS = 8
+# So many events may wait for a program before the terminal's own answers do not join them.
+MOST_UNREAD = 65_536
 
 # Events for programs, as Windows numbers them.
 pub CTRL_C     = 0
@@ -326,7 +328,9 @@ pub class Console
       data = into[0, n]
     end
     t.feed(b.mode & (PROCESSED_OUTPUT | VT_OUTPUT) == PROCESSED_OUTPUT | VT_OUTPUT ? data : pictured(data, b.mode & PROCESSED_OUTPUT == 0))
-    @input.write(t.take_reply)
+    said = t.take_reply
+    # A program that asks and never reads would fill the memory.
+    @input.write(said) if @input.records.size < MOST_UNREAD
     size = t.take_wanted
     window_size(size[0], size[1]) if size
     true
