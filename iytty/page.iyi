@@ -1,0 +1,870 @@
+# The settings screen. It knows the text of the settings' file and what that makes of iytty, where
+# its controls are, and what keys and the mouse do with them. What is to be done then is its `wish`:
+# the window writes the file.
+
+@[Unsafe("draws into a part of the frame")]
+module iytty/page
+
+import std/enumerable
+import std/float
+import std/math::{Math}
+import std/text
+import iytty/edit::{changed}
+import iytty/field::{Field}
+import iytty/options::{Kind, Row, pages, DOES}
+import iytty/palette::{light?, BACK, TEXT, SELECTION, NONE}
+import iytty/question::{Area}
+import iytty/settings::{Settings, BarColours, KEYS}
+import iytty/shapes::*
+import iytty/shortcuts::{Chord, ACTIONS, WITH_CTRL, WITH_ALT, WITH_SHIFT}
+import iytty/themes::{THEMES}
+
+pub enum Wish
+  Nothing
+  # The changes count at once; to write is to put them into the file, too.
+  Try
+  Write
+  Undo
+  OpenFile
+  Close
+end
+
+# What answers the mouse.
+pub enum Hit
+  Page
+  Row
+  # What is chosen by a press, and what is typed in.
+  Part
+  Chip
+  Slider
+  Reset
+  Undo
+  File
+end
+
+pub struct Spot
+  getter hit : Hit
+  getter row : Int32
+  getter part : Int32
+  getter at : Area
+
+  def initialize(@hit : Hit, @row : Int32, @part : Int32, @at : Area)
+  end
+end
+
+# How wide a text is, in the font of the terminal or that of the title bar; and to draw one, the
+# middle of its height at y.
+pub alias Width = Proc(String, Bool, Int32)
+pub alias Write = Proc(Canvas, String, Float64, Float64, Float64, UInt32, Bool, Nil)
+
+# In pixels at 100%: the list of pages and one in it, what is left and right of the settings, one of
+# them, from there to its control, and what is below them.
+SIDE    = 172.0
+LIST    =  14.0
+PILL    =  30.0
+LEFT    = 195.0
+RIGHT   =  26.0
+ABOVE   =  16.0
+LINE    =  38.0
+CONTROL = 236.0
+FOOT    =  44.0
+# The controls.
+CHIP       =  26.0
+PAD        =  10.0
+SLIDER     = 190.0
+SWATCH     =  19.0
+CARD       =  58.0
+CARD_LEAST = 150.0
+GAP        =   8.0
+FACE       =  50.0
+FACES_HIGH =  72.0
+# What the wheel moves for a notch.
+NOTCH = 57.0
+
+FACES = ["At the prompt", "While a command runs", "A command failed"]
+@[SafeReach("only read")]
+CAPS = {"ctrl" => "Ctrl", "alt" => "Alt", "shift" => "Shift", "plus" => "+", "minus" => "\u{2212}", "comma" => ",", "period" => ".", "left" => "\u{2190}", "right" => "\u{2192}",
+        "up" => "\u{2191}", "down" => "\u{2193}", "pageup" => "Page Up", "pagedown" => "Page Down", "backspace" => "Backspace", "tab" => "Tab", "enter" => "Enter",
+        "esc" => "Esc", "space" => "Space", "home" => "Home", "end" => "End", "insert" => "Insert", "delete" => "Delete"}
+
+# As it is written in the file.
+def short(n : Float64) : String
+  h = (n * 100).round.to_i64
+  part = (h % 100).to_i
+  part == 0 ? (h // 100).to_s : "#{h // 100}.#{part // 10}#{part % 10 == 0 ? "" : part % 10}"
+end
+
+def hex(c : UInt32) : String
+  "##{((c & 0xFFFFFF) | 0x1000000).to_s(16)[1, 6]}"
+end
+
+# What the keys of a chord are called on a keyboard.
+def caps(chord : String) : Array(String)
+  chord = chord[0, chord.bytesize - 1] + "plus" if chord.ends_with?("++")
+  chord.split('+').map { |p| CAPS[p]? || p.upcase }
+end
+
+pub class Page
+  # What the file's text makes, with what is being tried.
+  getter s : Settings = Settings.new
+  property wish : Wish = Wish::Nothing
+  # A setting and its value; nil: as without the file.
+  getter changes : Array(Tuple(String, String?)) = [] of Tuple(String, String?)
+  # What went wrong, and what iytty says of the file.
+  property wrong : String = ""
+  property told : Array(String) = [] of String
+  # Whether a change can be taken back.
+  property undo : Bool = false
+  # The page, the row of it and what of that row keys go to, if they do not go to the list of pages.
+  getter at : Int32 = 0
+  getter row : Int32 = 0
+  getter part : Int32 = 0
+  getter inside : Bool = false
+  getter field : Field? = nil
+  # The next keys become those of the row.
+  getter listening : Bool = false
+  getter spots : Array(Spot) = [] of Spot
+  # What each setting is, and without the file for those that differ.
+  getter said : Hash(String, String) = {} of String => String
+  getter usual : Hash(String, String) = {} of String => String
+
+  # own: what the files of the user's own themes have, by their names.
+  def initialize(text : String, own : Hash(String, String))
+    KEYS.each { |key| @usually[key[0]] = key[1] }
+    @pages.each { |p| p[1].each { |r| @numbers << r.keys[0] if r.kind.number? } }
+    read(text, own)
+  end
+
+  # The file has this now.
+  pub def read(@text : String, @own : Hash(String, String)) : Nil
+    names = THEMES.keys + @own.keys.reject { |n| THEMES.has_key?(n) }.sorted
+    @cards = names.map { |n| {n, made("theme = #{n}").colours} }
+    refresh(@text)
+  end
+
+  def made(text : String) : Settings
+    Settings.read(text) { |n| @own[n.downcase]? }
+  end
+
+  def refresh(text : String) : Nil
+    @s = made(text)
+    @usual.clear
+    KEYS.each do |key|
+      now = @said[key[0]] = say(@s, key[0])
+      next unless @s.values.has_key?(key[0])
+      was = say(made(changed(text, key[0], nil)), key[0])
+      @usual[key[0]] = was unless was == now
+    end
+  end
+
+  # A setting as the file would have it.
+  def say(s : Settings, key : String) : String
+    c = s.colour_of(key)
+    return c == NONE ? "none" : hex(c) if c
+    v = s.values[key]?
+    # Cards are told apart by their line.
+    return s.cards ? "1" : "0.75" if v.nil? && key == "pane-unfocused-opacity"
+    v = v || @usually[key]
+    n = @numbers.includes?(key) ? v.to_f? : nil
+    return short(n) if n
+    return v.downcase.gsub(" ", "") if key.starts_with?("key-")
+    key == "bell" || key == "font" ? v.split(',').map { |p| p.strip }.join(", ") : v
+  end
+
+  def rows : Array(Row)
+    @pages[@at][1]
+  end
+
+  # The setting that keys go to.
+  def key_at : String
+    keys = rows[@row].keys
+    keys[Math.min(@part, keys.size - 1)]
+  end
+
+  # ---- What is done ----
+
+  # Whether it can do without the last changes in the file: they are in there soon.
+  pub def settle : Nil
+    return unless @owed
+    @owed = false
+    @wish = Wish::Write
+  end
+
+  def set(key : String, v : String, hold : Bool = false) : Nil
+    return if v == @said[key]
+    @changes = [{key, v.as(String?)}]
+    @owed = hold
+    @wish = hold ? Wish::Try : Wish::Write
+    refresh(changed(@text, key, v)) if hold
+  end
+
+  def turn(i : Int32) : Nil
+    @at = i.clamp(0, @pages.size - 1)
+    @scroll = 0.0
+    @listening = false
+    focus(0)
+  end
+
+  def focus(i : Int32) : Nil
+    @listening = false
+    @row = i.clamp(0, rows.size - 1)
+    r = rows[@row]
+    is = @said[r.keys[0]]
+    @part = r.kind.themes? ? @cards.index { |c| c[0] == is } || 0 : r.kind.choice? ? r.choices.index(is) || 0 : 0
+    @seek = @keyed
+  end
+
+  def on?(r : Row) : Bool
+    @said[r.keys[0]] != r.choices[0]
+  end
+
+  # What Enter does to it, or a press.
+  def choose : Nil
+    r = rows[@row]
+    case r.kind
+    when Kind::Themes then set("theme", @cards[@part][0])
+    when Kind::Switch then set(r.keys[0], r.choices[on?(r) ? 0 : 1])
+    when Kind::Choice then set(r.keys[0], r.choices[@part])
+    when Kind::Keys   then @listening = true
+    else                   @field = Field.new(@said[key_at])
+    end
+  end
+
+  # Back to what it is without the file.
+  def reset(i : Int32) : Nil
+    keys = rows[i].keys
+    keys = [key_at] if i == @row && @inside && @usual.has_key?(key_at)
+    all = keys.select { |key| @usual.has_key?(key) }
+    return if all.empty?
+    @changes = all.map { |key| {key, nil.as(String?)} }
+    @wish = Wish::Write
+  end
+
+  # What was typed counts, if it is good. False if not.
+  def accept : Bool
+    f = @field
+    return true unless f
+    key = key_at
+    kind = rows[@row].kind
+    v = f.text.strip
+    v = v.gsub(",", ".") if kind.number?
+    if kind.colour? || kind.sixteen?
+      v = v.downcase
+      v = "##{v}" if (v.size == 3 || v.size == 6) && v.to_i?(16)
+    end
+    if v.empty?
+      @changes = [{key, nil.as(String?)}]
+      @wish = Wish::Write if @usual.has_key?(key)
+    else
+      why = Settings.new.set(key, v)
+      if why
+        @wrong = why
+        return false
+      end
+      set(key, v)
+    end
+    @field = nil
+    true
+  end
+
+  # The mouse goes elsewhere, or the window is left: what was typed counts, or else is gone.
+  pub def done(x : Int32 = -1, y : Int32 = -1) : Nil
+    settle
+    @listening = false
+    s = over(x, y)
+    return if @field.nil? || (s && s.hit.chip? && s.row == @row && s.part == @part)
+    @wrong = ""
+    @field = nil unless accept
+  end
+
+  # ---- Keys ----
+
+  # One without Ctrl and Alt; held: it is held down. False if it may type something.
+  pub def key(vk : Int32, shift : Bool, held : Bool = false) : Bool
+    @keyed = true
+    @wrong = @note = ""
+    f = @field
+    return field_key(f, vk, shift) if f
+    case vk
+    when 0x21, 0x22 then turn(@at + (vk == 0x21 ? -1 : 1))
+    when 0x09       then @inside ? focus(@row + (shift ? -1 : 1)) : enter
+    when 0x26, 0x28 then @inside ? along(vk == 0x26 ? -1 : 1) : turn(@at + (vk == 0x26 ? -1 : 1))
+    when 0x24, 0x23 then @inside ? focus(vk == 0x24 ? 0 : rows.size - 1) : turn(vk == 0x24 ? 0 : @pages.size - 1)
+    when 0x25, 0x27 then @inside ? nudge(vk == 0x25 ? -1 : 1, held) : vk == 0x27 ? enter : nil
+    when 0x0D, 0x20 then @inside ? (held ? nil : choose) : enter
+    when 0x08, 0x2E then reset(@row) if @inside
+    when 0x1B
+      @wish = Wish::Close unless @inside
+      @inside = false
+    end
+    true
+  end
+
+  def enter : Nil
+    @inside = true
+    focus(@row)
+  end
+
+  def field_key(f : Field, vk : Int32, shift : Bool) : Bool
+    case vk
+    when 0x0D then accept
+    when 0x1B then @field = nil
+    when 0x09
+      focus(@row + (shift ? -1 : 1)) if accept
+    else return f.key(vk)
+    end
+    true
+  end
+
+  # Up or down, through the lines of a row that has several.
+  def along(way : Int32) : Nil
+    r = rows[@row]
+    n = r.kind.themes? ? @cards.size : r.kind.sixteen? ? 16 : 1
+    wide = r.kind.themes? ? @across : 8
+    if n > 1 && (way < 0 ? @part >= wide : @part // wide < (n - 1) // wide)
+      @part = Math.min(@part + way * wide, n - 1)
+      @seek = true
+      return
+    end
+    focus(@row + way) if @row + way >= 0 && @row + way < rows.size
+  end
+
+  # Left or right: less or more of it, or the next one in the row.
+  def nudge(way : Int32, held : Bool) : Nil
+    r = rows[@row]
+    key = r.keys[0]
+    case r.kind
+    when Kind::Number
+      n = (@said[key].to_f? || r.least) / r.step
+      n = way > 0 ? (n + 0.000001).floor + 1 : (n - 0.000001).ceil - 1
+      set(key, short((n * r.step).clamp(r.least, r.most)), held)
+    when Kind::Switch then set(key, r.choices[way > 0 ? 1 : 0]) if on?(r) != (way > 0)
+    when Kind::Choice
+      @part = ((r.choices.index(@said[key]) || 0) + way).clamp(0, r.choices.size - 1)
+      set(key, r.choices[@part])
+    when Kind::Themes, Kind::Sixteen, Kind::Faces
+      @part = (@part + way).clamp(0, (r.kind.themes? ? @cards.size : r.keys.size) - 1)
+      @seek = true
+    end
+  end
+
+  # Ctrl and a key. False if that is nothing here.
+  pub def with_ctrl(vk : Int32) : Bool
+    f = @field
+    case vk
+    when 0x41 then f.select_all if f
+    when 0x5A
+      @wrong = @note = ""
+      @wish = Wish::Undo if f.nil?
+    else return false
+    end
+    true
+  end
+
+  pub def type(unit : UInt16) : Nil
+    f = @field
+    return unless f
+    @wrong = ""
+    f.type(unit)
+  end
+
+  pub def paste(s : String) : Nil
+    f = @field
+    f.put(s) if f
+  end
+
+  # What Ctrl+C takes.
+  pub def copied : String
+    f = @field
+    f ? f.text : ""
+  end
+
+  # Keys were pressed for a row that waits for them. name: what is on the key; the block answers where
+  # the keyboard has a sign.
+  pub def heard(vk : Int32, held : Int32, name : String, & : Int32 -> Int32) : Nil
+    key = rows[@row].keys[0]
+    @wrong = @note = ""
+    if held == 0 && (vk == 0x1B || vk == 0x08)
+      @listening = false
+      set(key, "none") if vk == 0x08
+      return
+    end
+    text = "#{held & WITH_CTRL != 0 ? "ctrl+" : ""}#{held & WITH_ALT != 0 ? "alt+" : ""}#{held & WITH_SHIFT != 0 ? "shift+" : ""}#{name}"
+    c = Chord.read(text)
+    unless c && c.hit?(vk, held, c.sign == 0 ? 0 : yield c.sign)
+      @wrong = "#{caps(text).join("+")} types something: take Ctrl or Alt with it"
+      return
+    end
+    mine = ACTIONS.map { |a| a[0] }.index(key) || 0
+    was = @s.action(vk, held) { |sign| yield sign }
+    is = made(changed(@text, key, text)).action(vk, held) { |sign| yield sign }
+    if is && is.value != mine
+      @wrong = "#{caps(text).join("+")} is for \"#{DOES[is.value]}\": change that first"
+      return
+    end
+    @listening = false
+    @note = "#{caps(text).join("+")} was for \"#{DOES[was.value]}\"" if was && was.value != mine
+    set(key, text)
+  end
+
+  # ---- The mouse ----
+
+  # What is at that point of the screen.
+  pub def over(x : Int32, y : Int32) : Spot?
+    i = @spots.size
+    while i > 0
+      i -= 1
+      s = @spots[i]
+      return s if s.at.has?(x, y) && (s.row < 0 || y < @view)
+    end
+    nil
+  end
+
+  pub def press(x : Int32, y : Int32) : Nil
+    @keyed = false
+    s = over(x, y)
+    return if s.nil? || @field
+    @note = ""
+    @wrong = "" unless s.hit.row?
+    case s.hit
+    when Hit::Page
+      turn(s.part)
+      @inside = false
+    when Hit::Undo  then @wish = Wish::Undo
+    when Hit::File  then @wish = Wish::OpenFile
+    when Hit::Reset then reset(s.row)
+    else
+      @inside = true
+      focus(s.row)
+      @part = s.part if s.hit.part? || s.hit.chip?
+      choose if s.hit.part? || s.hit.chip?
+      return unless s.hit.slider?
+      @sliding = s.at
+      slide(x)
+    end
+  end
+
+  # True if something looks different then.
+  pub def moved(x : Int32, y : Int32) : Bool
+    return slide(x) if @sliding
+    s = over(x, y)
+    hot = s ? {s.hit, s.row, s.part} : nil
+    return false if hot == @hot
+    @hot = hot
+    true
+  end
+
+  pub def release : Nil
+    @sliding = nil
+    settle
+  end
+
+  def slide(x : Int32) : Bool
+    a = @sliding
+    return false unless a
+    r = rows[@row]
+    n = r.least + ((x - a.x) / a.w).clamp(0.0, 1.0) * (r.most - r.least)
+    set(r.keys[0], short(((n / r.step).round * r.step).clamp(r.least, r.most)), true)
+    true
+  end
+
+  # up: so many notches.
+  pub def wheel(up : Float64) : Nil
+    @scroll = (@scroll - up * NOTCH * @k).clamp(0.0, @most)
+  end
+
+  # ---- Where everything is ----
+
+  # k: pixels to one at 100%. In a room that wide and high.
+  pub def lay(@k : Float64, @w : Int32, @h : Int32, @width : Width) : Nil
+    place
+    return unless @seek
+    @seek = false
+    r = rows[@row]
+    top = @tops[@row] + (r.kind.themes? ? @part // @across * (CARD + GAP) * @k : 0.0)
+    low = r.kind.themes? ? top + (CARD + GAP) * @k : @tops[@row + 1]
+    by = top < ABOVE * @k ? top - ABOVE * @k : Math.max(low - @view, 0.0)
+    return if by == 0
+    @scroll += by
+    place
+  end
+
+  def wide(s : String, mono : Bool = false) : Float64
+    @width.call(s, mono).to_f64
+  end
+
+  def place : Nil
+    k = @k
+    @spots.clear
+    @tops.clear
+    @ends.clear
+    @pages.size.times { |i| @spots << Spot.new(Hit::Page, -1, i, Area.new(LIST * k, (LIST + (PILL + 2) * i) * k, SIDE * k - (LIST + 10) * k, PILL * k)) }
+    @left = LEFT * k
+    @right = Math.max(@w - RIGHT * k, @left + 1)
+    @control = @left + Math.min(CONTROL * k, (@right - @left) * 0.42)
+    @view = @h - FOOT * k
+    @across = ((@right - @left + GAP * k) / ((CARD_LEAST + GAP) * k)).to_i.clamp(1, 5)
+    y = ABOVE * k - @scroll
+    rows.each_with_index do |r, i|
+      @tops << y
+      h = high(r)
+      @spots << Spot.new(Hit::Row, i, 0, Area.new(@left - 16 * k, y, @right - @left + 24 * k, h))
+      @ends << seat(r, i, y, h)
+      # Of themes the cards take all of the width.
+      if !r.kind.themes? && r.keys.any? { |key| @usual.has_key?(key) }
+        w = wide("reset")
+        @spots << Spot.new(Hit::Reset, i, 0, Area.new(@right - w - 8 * k, y, w + 16 * k, h))
+      end
+      y += h
+    end
+    @tops << y
+    @most = Math.max(y + @scroll + PAD * k - @view, 0.0)
+    if @scroll > @most
+      @scroll = @most
+      return place
+    end
+    x = foot(Hit::File, "Open the file", caps(@said["key-settings"].split(',')[0]).join("+"), @right)
+    @free = @undo ? foot(Hit::Undo, "Undo", "Ctrl+Z", x - 22 * k) : x
+  end
+
+  # Something below that a press does, its right end at x; its left end.
+  def foot(hit : Hit, name : String, keys : String, x : Float64) : Float64
+    w = wide(name) + PAD * @k + wide(keys)
+    @spots << Spot.new(hit, -1, 0, Area.new(x - w - 8 * @k, @view, w + 16 * @k, FOOT * @k))
+    x - w
+  end
+
+  def high(r : Row) : Float64
+    k = @k
+    case r.kind
+    when Kind::Themes  then ((@cards.size + @across - 1) // @across * (CARD + GAP) + 4) * k
+    when Kind::Sixteen then (LINE + SWATCH + PAD) * k
+    when Kind::Faces   then FACES_HIGH * k
+    else                    LINE * k
+    end
+  end
+
+  # Puts a row's control there; its right end.
+  def seat(r : Row, i : Int32, y : Float64, h : Float64) : Float64
+    k = @k
+    x = @control
+    middle = y + (h - CHIP * k) / 2
+    case r.kind
+    when Kind::Themes
+      w = (@right - @left - (@across - 1) * GAP * k) / @across
+      @cards.size.times { |j| @spots << Spot.new(Hit::Part, i, j, Area.new(@left + j % @across * (w + GAP * k), y + (2 + j // @across * (CARD + GAP)) * k, w, CARD * k)) }
+      return @right
+    when Kind::Sixteen
+      step = (SWATCH + PAD) * k
+      16.times { |j| @spots << Spot.new(Hit::Part, i, j, Area.new(x + j % 8 * step, y + (LINE - SWATCH) / 2 * k + j // 8 * step, SWATCH * k, SWATCH * k)) }
+      x += 8 * step + 6 * k
+      return @inside && i == @row ? chip(r, i, @part, x, middle) : x
+    when Kind::Faces
+      x = @left
+      3.times do |j|
+        low = chip(r, i, j, x + (FACE + 14) * k, y + 34 * k)
+        x = Math.max(low, x + (FACE + 14) * k + wide(FACES[j])) + 26 * k
+      end
+      return x
+    when Kind::Number
+      if r.slides?
+        @spots << Spot.new(Hit::Slider, i, 0, Area.new(x, y, SLIDER * k, h))
+        x += (SLIDER + PAD) * k
+      end
+      return chip(r, i, 0, x, middle)
+    when Kind::Switch
+      @spots << Spot.new(Hit::Part, i, 0, Area.new(x, y + 6 * k, 34 * k, h - 12 * k))
+      return x + 34 * k
+    when Kind::Choice
+      r.choices.each_with_index do |s, j|
+        w = wide(s) + 24 * k
+        @spots << Spot.new(Hit::Part, i, j, Area.new(x, middle, w, CHIP * k))
+        x += w
+      end
+      return x
+    when Kind::Keys
+      w = @listening && i == @row ? wide("press the keys") + wide("Esc: leave it, Backspace: none") + 34 * k : keys_of(@said[r.keys[0]]).sum { |c| c[1] + c[2] }
+      @spots << Spot.new(Hit::Part, i, 0, Area.new(x, middle, Math.max(w, 30 * k), CHIP * k))
+      return x + w
+    end
+    chip(r, i, 0, x, middle)
+  end
+
+  # A value in a box of its own; its right end.
+  def chip(r : Row, i : Int32, part : Int32, x : Float64, y : Float64) : Float64
+    k = @k
+    f = i == @row && part == @part ? @field : nil
+    w = wide(f ? f.text : @said[r.keys[part]], true) + 2 * PAD * k + (coloured?(r) ? 21 * k : 0.0)
+    w = Math.max(w + 6 * k, (r.kind.words? ? 300 : coloured?(r) ? 110 : 64) * k) if f
+    w = Math.min(w, Math.max(@right - x - (f ? 0 : 130) * k, 60 * k))
+    @spots << Spot.new(Hit::Chip, i, part, Area.new(x, y, w, CHIP * k))
+    x + w
+  end
+
+  def coloured?(r : Row) : Bool
+    r.kind.colour? || r.kind.sixteen?
+  end
+
+  # Of each key what it says, what is left of it and how wide it is.
+  def keys_of(text : String) : Array(Tuple(String, Float64, Float64))
+    all = [] of Tuple(String, Float64, Float64)
+    return [{"none", 0.0, wide("none")}] if text == "none"
+    text.split(',').each_with_index do |chord, i|
+      caps(chord).each_with_index { |s, j| all << {s, (j > 0 ? 5 : i > 0 ? 20 : 0) * @k, Math.max(wide(s) + 14 * @k, 22 * @k)} }
+    end
+    all
+  end
+
+  # ---- How it looks ----
+
+  # On a canvas of the size it was laid for, that has its background.
+  pub def draw(c : Canvas, @write : Write) : Nil
+    k = @k
+    back = @s.colours[BACK]
+    fg = @s.colours[TEXT] | NONE
+    @p = p = BarColours.new(Array(UInt32?).new(10, nil), back, fg)
+    @soft = blend(p.ground, fg, 18_u32)
+    @hair = blend(p.ground, fg, 22_u32)
+    @grey = blend(p.ground, fg, 135_u32)
+    list(c)
+    c.fill((SIDE * k).round.to_i, 0, Math.max(k.round.to_i, 1), @h, @hair)
+    b = Canvas.new(c.pixels, c.stride, c.w, Math.min(Math.max(@view.to_i, 0), c.h))
+    rows.each_with_index { |r, i| draw_row(b, r, i) if @tops[i + 1] > 0 && @tops[i] < @view }
+    if @most > 0
+      all = @view + @most
+      b.round(@right + 15 * k, @scroll / all * @view, 4 * k, @view * @view / all, 2 * k, p.scroll)
+    end
+    draw_foot(c)
+  end
+
+  def put(c : Canvas, s : String, x : Float64, y : Float64, room : Float64, colour : UInt32, mono : Bool = false) : Nil
+    @write.call(c, s, x, y, room, colour, mono) if room >= 1 && !s.empty?
+  end
+
+  def line : Float64
+    Math.max(@k.round, 1.0)
+  end
+
+  def hot?(s : Spot) : Bool
+    @hot == {s.hit, s.row, s.part}
+  end
+
+  def list(c : Canvas) : Nil
+    k = @k
+    p = @p
+    @spots.each do |s|
+      next unless s.hit.page?
+      a = s.at
+      here = s.part == @at
+      c.round(a.x, a.y, a.w, a.h, Math.min(@s.tab_radius * k, a.h / 2), here ? p.tab : @soft) if here || hot?(s)
+      c.ring(a.x, a.y, a.w, a.h, Math.min(@s.tab_radius * k, a.h / 2), line, p.focus) if here && @keyed && !@inside
+      put(c, @pages[s.part][0], a.x + 14 * k, a.y + a.h / 2, a.w - 36 * k, here ? p.tab_text : @grey)
+      n = @pages[s.part][1].flat_map { |r| r.keys }.uniq.count { |key| @usual.has_key?(key) }
+      put(c, n.to_s, a.x + a.w - 14 * k - wide(n.to_s), a.y + a.h / 2, wide(n.to_s), @s.bar.heart) if n > 0
+    end
+  end
+
+  def draw_row(c : Canvas, r : Row, i : Int32) : Nil
+    k = @k
+    p = @p
+    y = @tops[i]
+    h = @tops[i + 1] - y
+    named = !r.kind.themes? && !r.kind.faces?
+    here = @inside && i == @row
+    middle = y + h / 2
+    c.fill(@left.round.to_i, (y + h - line).round.to_i, (@right - @left).round.to_i, line.to_i, @hair) unless r.kind.themes?
+    c.round(@left - 16 * k, y + 1, @right - @left + 24 * k, h - 2 - line, 8 * k, blend(p.ground, @s.colours[TEXT] | NONE, 12_u32)) if here && @keyed && named
+    different = r.keys.select { |key| @usual.has_key?(key) }
+    c.round(@left - 13 * k, middle - 3 * k, 6 * k, 6 * k, 3 * k, @s.bar.heart) if !different.empty? && named
+    put(c, r.name, @left, r.kind.sixteen? ? y + LINE / 2 * k : middle, @control - @left - GAP * k, blend(p.ground, @s.colours[TEXT] | NONE, 235_u32)) if named
+    @spots.each { |s| draw_control(c, r, s, here) if s.row == i }
+    keys(c, r, i, middle) if r.kind.keys?
+    x = @ends[i] + 12 * k
+    return if r.kind.themes?
+    return put(c, r.hint, x, middle, @right - x, @grey) if different.empty?
+    one = here && different.includes?(key_at) ? key_at : different.size == 1 ? different[0] : nil
+    said = one ? "default #{r.kind.keys? ? @usual[one].split(',').map { |s| caps(s).join("+") }.join(", ") : @usual[one]}" : "#{different.size} changed"
+    said = "default empty" if one && @usual[one].empty?
+    right = @right - wide("reset") - PAD * k
+    w = Math.min(wide(said), right - x)
+    put(c, said, right - w, middle, w, @grey) if w > 40 * k
+  end
+
+  def draw_control(c : Canvas, r : Row, s : Spot, here : Bool) : Nil
+    k = @k
+    p = @p
+    a = s.at
+    y = a.y + a.h / 2
+    case s.hit
+    when Hit::Chip then draw_chip(c, r, s, here)
+    when Hit::Reset
+      put(c, "reset", a.x + 8 * k, y, a.w - 16 * k, hot?(s) ? p.tab_text : blend(p.ground, p.tab_text, 190_u32))
+    when Hit::Slider
+      n = (((@said[r.keys[0]].to_f? || r.least) - r.least) / (r.most - r.least)).clamp(0.0, 1.0)
+      c.round(a.x, y - 2 * k, a.w, 4 * k, 2 * k, blend(p.ground, p.tab_text, 50_u32))
+      c.round(a.x, y - 2 * k, a.w * n, 4 * k, 2 * k, blend(p.ground, p.tab_text, 190_u32)) if n > 0
+      c.round(a.x + a.w * n - 7 * k, y - 7 * k, 14 * k, 14 * k, 7 * k, p.tab_text)
+    when Hit::Part
+      case r.kind
+      when Kind::Themes then draw_card(c, s, here)
+      when Kind::Sixteen
+        swatch(c, a, @said[r.keys[s.part]])
+        c.ring(a.x - 3 * k, a.y - 3 * k, a.w + 6 * k, a.h + 6 * k, 6 * k, line, p.focus) if here && s.part == @part
+        heart = @usual.has_key?(r.keys[s.part])
+        c.round(a.x + a.w - 3 * k, a.y - 2 * k, 5 * k, 5 * k, 2.5 * k, @s.bar.heart) if heart
+      when Kind::Switch
+        on = on?(r)
+        c.round(a.x, y - 9 * k, a.w, 18 * k, 9 * k, blend(p.ground, p.tab_text, on ? 215_u32 : 55_u32))
+        c.round(on ? a.x + a.w - 15 * k : a.x + 3 * k, y - 6 * k, 12 * k, 12 * k, 6 * k, on ? p.ground : blend(p.ground, p.tab_text, 140_u32))
+      when Kind::Choice
+        is = @said[r.keys[0]] == r.choices[s.part]
+        c.round(a.x, a.y, a.w, a.h, 7 * k, is ? blend(p.ground, p.tab_text, 55_u32) : @soft)
+        put(c, r.choices[s.part], a.x + 12 * k, y, a.w - 20 * k, is || hot?(s) ? p.tab_text : @grey)
+      end
+    end
+  end
+
+  def swatch(c : Canvas, a : Area, value : String) : Nil
+    n = value.starts_with?('#') ? value[1, value.bytesize - 1].to_i?(16) : nil
+    c.round(a.x, a.y, a.w, a.h, 4 * @k, n.to_u32 | NONE) if n
+    c.ring(a.x, a.y, a.w, a.h, 4 * @k, line, blend(@p.ground, @p.tab_text, 60_u32))
+  end
+
+  def draw_card(c : Canvas, s : Spot, here : Bool) : Nil
+    k = @k
+    a = s.at
+    name, all = @cards[s.part]
+    back = all[BACK] | NONE
+    c.round(a.x, a.y, a.w, a.h, 8 * k, back)
+    c.ring(a.x, a.y, a.w, a.h, 8 * k, line, blend(back, all[TEXT] | NONE, hot?(s) ? 120_u32 : 41_u32))
+    put(c, name, a.x + PAD * k, a.y + 15 * k, a.w - 2 * PAD * k, all[TEXT] | NONE, true)
+    6.times { |i| c.round(a.x + (PAD + 15 * i) * k, a.y + 32 * k, 11 * k, 11 * k, 5.5 * k, all[i + 1] | NONE) if (PAD + 15 * i + 11) * k < a.w }
+    c.ring(a.x - 3 * k, a.y - 3 * k, a.w + 6 * k, a.h + 6 * k, 11 * k, Math.max(1.3 * k, 1.0), @p.tab_text) if @said["theme"] == name
+    c.ring(a.x + 2 * k, a.y + 2 * k, a.w - 4 * k, a.h - 4 * k, 6 * k, line, all[TEXT] | NONE) if here && @keyed && s.part == @part
+  end
+
+  def draw_chip(c : Canvas, r : Row, s : Spot, here : Bool) : Nil
+    k = @k
+    p = @p
+    a = s.at
+    y = a.y + a.h / 2
+    mine = here && s.part == @part
+    f = mine ? @field : nil
+    value = @said[r.keys[s.part]]
+    if r.kind.faces?
+      face = value == "off" ? @said["heart-idle"] : value
+      face = f.text if f && Settings.new.set("heart-idle", f.text).nil?
+      x = a.x - (FACE + 14) * k
+      c.heart(x, a.y - 28 * k, FACE * k, face, @s.bar.heart, @s.bar.inside, @s.bar.eyes)
+      put(c, FACES[s.part], a.x, a.y - 14 * k, wide(FACES[s.part]), blend(p.ground, @s.colours[TEXT] | NONE, 235_u32))
+      c.round(a.x + a.w + 5 * k, a.y + a.h / 2 - 3 * k, 6 * k, 6 * k, 3 * k, @s.bar.heart) if @usual.has_key?(r.keys[s.part])
+    end
+    c.round(a.x, a.y, a.w, a.h, 7 * k, hot?(s) && !f ? blend(p.ground, p.tab_text, 34_u32) : @soft)
+    c.ring(a.x, a.y, a.w, a.h, 7 * k, line, p.focus) if f || (mine && @keyed && r.kind.faces?)
+    x = a.x + PAD * k
+    if coloured?(r)
+      typed = f ? f.text.strip : value
+      typed = "##{typed}" unless typed.starts_with?('#') || typed == "none"
+      swatch(c, Area.new(x, y - 7 * k, 14 * k, 14 * k), typed.size == 7 ? typed : value)
+      x += 21 * k
+    end
+    room = a.x + a.w - PAD * k - x
+    return put(c, value.empty? ? "\u{2013}" : value, x, y, room, p.tab_text, true) unless f
+    # The end of what is before the caret is seen.
+    from = 0
+    while from < f.at && wide(f.part(from, f.at - from), true) > room
+      from += 1
+    end
+    seen = f.part(from, f.size - from)
+    c.fill(x.round.to_i, (y - 9 * k).round.to_i, Math.min(wide(seen, true), room).round.to_i, (18 * k).round.to_i, @s.colours[SELECTION] | NONE) if f.all
+    put(c, seen, x, y, room, p.tab_text, true)
+    c.fill((x + wide(f.part(from, f.at - from), true)).round.to_i, (y - 8 * k).round.to_i, line.to_i, (16 * k).round.to_i, p.tab_text)
+  end
+
+  def keys(c : Canvas, r : Row, i : Int32, y : Float64) : Nil
+    k = @k
+    p = @p
+    x = @control
+    if @listening && i == @row
+      a = wide("press the keys")
+      b = wide("Esc: leave it, Backspace: none")
+      c.round(x, y - CHIP / 2 * k, a + b + 34 * k, CHIP * k, 7 * k, @soft)
+      c.ring(x, y - CHIP / 2 * k, a + b + 34 * k, CHIP * k, 7 * k, line, p.focus)
+      put(c, "press the keys", x + PAD * k, y, a, p.tab_text)
+      put(c, "Esc: leave it, Backspace: none", x + a + 24 * k, y, b, @grey)
+      return
+    end
+    return put(c, "none", x, y, wide("none"), @grey) if @said[r.keys[0]] == "none"
+    keys_of(@said[r.keys[0]]).each do |key|
+      x += key[1]
+      c.round(x, y - 11 * k, key[2], 22 * k, 5 * k, blend(p.ground, p.tab_text, @hot == {Hit::Part, i, 0} ? 40_u32 : 22_u32))
+      c.ring(x, y - 11 * k, key[2], 22 * k, 5 * k, line, blend(p.ground, p.tab_text, 50_u32))
+      put(c, key[0], x + (key[2] - wide(key[0])) / 2, y, wide(key[0]), p.tab_text)
+      x += key[2]
+    end
+  end
+
+  def draw_foot(c : Canvas) : Nil
+    k = @k
+    y = @view + FOOT * k / 2
+    room = @free - @left - 16 * k
+    if !@wrong.empty?
+      put(c, @wrong, @left, y, room, @s.bar.heart)
+    elsif !@note.empty?
+      put(c, @note, @left, y, room, @p.tab_text)
+    elsif !@told.empty?
+      put(c, @told[0], @left, y, room, @s.bar.heart)
+    else
+      put(c, @inside ? "#{key_at} = #{@said[key_at]}" : "%APPDATA%\\iytty\\settings.txt", @left, y, room, @grey, true)
+    end
+    @spots.each do |s|
+      next unless s.hit.undo? || s.hit.file?
+      name = s.hit.undo? ? "Undo" : "Open the file"
+      x = s.at.x + 8 * k
+      put(c, name, x, y, wide(name), hot?(s) ? @p.tab_text : blend(@p.ground, @p.tab_text, 190_u32))
+      put(c, s.hit.undo? ? "Ctrl+Z" : caps(@said["key-settings"].split(',')[0]).join("+"), x + wide(name) + PAD * k, y, s.at.w - wide(name) - (PAD + 16) * k + 1, @grey)
+    end
+  end
+
+  @text : String = ""
+  @own : Hash(String, String) = {} of String => String
+  @pages : Array(Tuple(String, Array(Row))) = pages
+  # The themes by their names, with all their colours.
+  @cards : Array(Tuple(String, Array(UInt32))) = [] of Tuple(String, Array(UInt32))
+  # Each setting without a file, and those that are numbers.
+  @usually : Hash(String, String) = {} of String => String
+  @numbers : Array(String) = [] of String
+  # What is tried is not in the file yet.
+  @owed : Bool = false
+  # What is said of a change, instead of the setting.
+  @note : String = ""
+  # The last thing done was done with a key: what keys go to is marked.
+  @keyed : Bool = false
+  # What keys go to is to be seen.
+  @seek : Bool = false
+  @hot : Tuple(Hit, Int32, Int32)? = nil
+  # The slider the mouse holds.
+  @sliding : Area? = nil
+  @scroll : Float64 = 0.0
+  # As far as that goes.
+  @most : Float64 = 0.0
+  @k : Float64 = 1.0
+  @w : Int32 = 1
+  @h : Int32 = 1
+  @width : Width = ->(s : String, mono : Bool) { 0 }
+  @write : Write = ->(c : Canvas, s : String, x : Float64, y : Float64, w : Float64, colour : UInt32, mono : Bool) { nil }
+  # Where the settings begin and end, their controls and what is below all; where each row begins, and
+  # its control ends; so many themes are beside each other; where the foot's right part begins.
+  @left : Float64 = 0.0
+  @right : Float64 = 0.0
+  @control : Float64 = 0.0
+  @view : Float64 = 0.0
+  @tops : Array(Float64) = [] of Float64
+  @ends : Array(Float64) = [] of Float64
+  @across : Int32 = 5
+  @free : Float64 = 0.0
+  @p : BarColours = BarColours.new(Array(UInt32?).new(10, nil), 0_u32, 0xFFFFFF_u32)
+  @soft : UInt32 = 0_u32
+  @hair : UInt32 = 0_u32
+  @grey : UInt32 = 0_u32
+end

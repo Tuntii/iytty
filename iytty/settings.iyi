@@ -165,6 +165,8 @@ pub class Settings
   getter told : Array({Int32, String}) = [] of {Int32, String}
   # The line a setting is from.
   getter lines : Hash(String, Int32) = {} of String => Int32
+  # What the file has for it.
+  getter values : Hash(String, String) = {} of String => String
 
   def initialize
     @keys = ACTIONS.map { |a| chords(a[1]) || [] of Chord }
@@ -201,6 +203,7 @@ pub class Settings
       else
         s.tell(FILE, named[0], "there is no theme \"#{name}\"")
       end
+      s.values["theme"] = name
     end
     all.each { |l| s.use(l, FILE, false) unless l[1] == "theme" }
     # From the top of the file to its end, a theme's where it is chosen.
@@ -250,7 +253,9 @@ pub class Settings
     return tell(file, n, "a theme has only colours, not \"#{key}\"", at) if only_colours && !place(key) && !BAR.index(key)
     why = set(key, value)
     return tell(file, n, why, at) if why
-    @lines[key] = n unless only_colours
+    return if only_colours
+    @lines[key] = n
+    @values[key] = value
   end
 
   def tell(file : String, line : Int32, what : String, at : Int32? = nil) : Nil
@@ -264,6 +269,16 @@ pub class Settings
     @colours = colours_of(twenty)
   end
 
+  # The colour that setting is now, `NONE` for none; nil: it is not a colour.
+  pub def colour_of(key : String) : UInt32?
+    at = place(key)
+    return @colours[at] if at
+    at = BAR.index(key)
+    return nil unless at
+    b = bar
+    [b.ground, b.text, b.tab, b.tab_text, b.edge, b.heart, b.line, b.focus, b.scroll, found][at] & 0xFFFFFF
+  end
+
   # Where in all colours that one is, if it is one.
   def place(key : String) : Int32?
     known = PLACES[key]?
@@ -273,7 +288,7 @@ pub class Settings
   end
 
   # Why the value is no good for that key, or nil: it is, and is used.
-  def set(key : String, v : String) : String?
+  pub def set(key : String, v : String) : String?
     at = place(key)
     return paint(key, at, v) if at
     at = BAR.index(key)

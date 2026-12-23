@@ -1,0 +1,85 @@
+# The pages of the settings screen: what each setting is called there, and what it is set with.
+
+module iytty/options
+
+import iytty/shortcuts::{ACTIONS}
+
+pub enum Kind
+  Themes
+  Colour
+  Sixteen
+  Number
+  Switch
+  Choice
+  Words
+  Keys
+  Faces
+end
+
+pub struct Row
+  getter kind : Kind
+  getter name : String
+  # The settings: more than one for the sixteen colours and the faces.
+  getter keys : Array(String)
+  getter hint : String
+  # What there is to choose from; of a switch what off and on are.
+  getter choices : Array(String)
+  # Of a number: the least, the most, and from one to the next.
+  getter least : Float64
+  getter most : Float64
+  getter step : Float64
+
+  def initialize(@kind : Kind, @name : String, @keys : Array(String), @hint : String = "", @choices : Array(String) = [] of String, @least : Float64 = 0.0, @most : Float64 = 0.0, @step : Float64 = 1.0)
+  end
+
+  # Whether there is a slider for it: of too many steps the mouse would not find one.
+  pub def slides? : Bool
+    @kind.number? && (@most - @least) / @step <= 200
+  end
+end
+
+def colour(name : String, key : String, hint : String = "") : Row
+  Row.new(Kind::Colour, name, [key], hint)
+end
+
+def number(name : String, key : String, least : Float64, most : Float64, step : Float64 = 1.0, hint : String = "") : Row
+  Row.new(Kind::Number, name, [key], hint, least: least, most: most, step: step)
+end
+
+def switch(name : String, key : String, hint : String = "", choices : Array(String) = ["off", "on"]) : Row
+  Row.new(Kind::Switch, name, [key], hint, choices)
+end
+
+def choice(name : String, key : String, choices : Array(String), hint : String = "") : Row
+  Row.new(Kind::Choice, name, [key], hint, choices)
+end
+
+def words(name : String, key : String, hint : String = "") : Row
+  Row.new(Kind::Words, name, [key], hint)
+end
+
+# What the keys do, in the order of `ACTIONS`.
+@[SafeReach("only read")]
+pub DOES = ["Copy", "Paste", "New tab", "Close the pane", "Next tab", "Previous tab", "Tab 1", "Tab 2", "Tab 3", "Tab 4", "Tab 5", "Tab 6", "Tab 7", "Tab 8", "Last tab",
+            "Another pane", "Pane to the right", "Pane below", "Go to the left", "Go to the right", "Go up", "Go down",
+            "Move an edge left", "Move an edge right", "Move an edge up", "Move an edge down", "A page up", "A page down", "Find text",
+            "Larger text", "Smaller text", "Text as in the settings", "Settings"]
+
+# Made when the screen is opened, so that a start does not have to.
+pub def pages : Array(Tuple(String, Array(Row)))
+  [
+    {"Colours", [
+      Row.new(Kind::Themes, "Theme", ["theme"]),
+      colour("Background", "background"),
+      colour("Text", "foreground"),
+      colour("Cursor", "cursor-color"),
+      colour("Text under the cursor", "cursor-text-color", "none: in its background's colour"),
+      colour("Selection", "selection-background"),
+      colour("Selected text", "selection-foreground", "none: it keeps its colour"),
+      colour("Found text", "find-background"),
+      Row.new(Kind::Sixteen, "Sixteen colours", (0..15).map { |i| "color#{i}" }.to_a),
+      number("Opacity", "background-opacity", 0.0, 1.0, 0.05),
+      switch("Blur what is behind", "background-blur", "needs an opacity below 1"),
+    ]},
+  ]
+end
