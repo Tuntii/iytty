@@ -6,6 +6,8 @@ module iytty/things
 import std/enumerable
 import iytty/bar::{Bar, Label, Part}
 import iytty/find::{Find}
+import iytty/options::{Row}
+import iytty/page::{Page, Hit, FACES, caps}
 import iytty/question::{Area, Question}
 
 pub enum Kind
@@ -19,6 +21,14 @@ pub enum Kind
   # Something that has to be answered first, and what it says.
   Box
   Words
+  # On the settings' screen: something to choose from, what is on or off, a number, and what
+  # belongs together.
+  List
+  Item
+  Switch
+  Number
+  Group
+  Choice
 end
 
 pub class Thing
@@ -39,6 +49,11 @@ pub class Thing
 
   def initialize(@id : UInt64, @up : UInt64, @kind : Kind, @name : String, @at : Area)
   end
+
+  # Whether keys can go to it.
+  pub def keyed? : Bool
+    @kind.text? || @kind.field? || @kind.item? || @kind.switch? || @kind.number? || @kind.choice? || @up == BOX
+  end
 end
 
 # What there is once at most. The tabs and panes have the address of what they are, a tab's × the
@@ -58,6 +73,16 @@ pub BOX      = 16_u64
 # Those of a question, as `Question#buttons`, and its lines.
 pub ANSWER   = 17_u64
 LINES        = 32_u64
+# On the settings' screen: the list of pages, what is below, and with this bit what is on a page.
+PAGES        = 64_u64
+pub OPEN     = 65_u64
+pub UNDO     = 66_u64
+NOTE         = 67_u64
+SET          = 1_u64 << 60
+# The part that takes a row back.
+pub CLEAR    = 0xFFFFE
+# What programs call the first eight; the others are the bright ones.
+COLOURS = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
 
 NOWHERE = Area.new(0.0, 0.0, 0.0, 0.0)
 
@@ -108,4 +133,103 @@ pub def in_question(q : Question) : Array(Thing)
   q.said.each_with_index { |s, i| all << Thing.new(LINES + i.to_u64, BOX, Kind::Words, s, q.box) }
   q.names.each_with_index { |s, i| all << Thing.new(ANSWER + i.to_u64, BOX, Kind::Button, s, q.buttons[i]? || NOWHERE) }
   all
+end
+
+# A page (row -1), a row (part -1), or a part of one.
+def set(at : Int32, row : Int32, part : Int32) : UInt64
+  SET | at.to_u64 << 40 | (row + 1).to_u64 << 20 | (part + 1).to_u64
+end
+
+# Which page, row and part a thing is, or nil: something else.
+pub def on_page(id : UInt64) : Tuple(Int32, Int32, Int32)?
+  return nil if id & SET == 0
+  {(id >> 40 & 0xFFFFF).to_i, (id >> 20 & 0xFFFFF).to_i - 1, (id & 0xFFFFF).to_i - 1}
+end
+
+# Where the keys go there.
+pub def focus_in(p : Page) : UInt64
+  return set(p.at, -1, -1) unless p.inside
+  set(p.at, p.row, parts(p, p.rows[p.row]).empty? ? -1 : p.part)
+end
+
+# What a row has several of, by their names.
+def parts(p : Page, r : Row) : Array(String)
+  return p.themes if r.kind.themes?
+  return r.choices if r.kind.choice?
+  return FACES if r.kind.faces?
+  r.kind.sixteen? ? Array(String).new(16) { |i| "#{i > 7 ? "bright " : ""}#{COLOURS[i % 8]}" } : [] of String
+end
+
+# The settings' screen. top: how much of the window is above it.
+pub def in_page(p : Page, top : Int32) : Array(Thing)
+  names = p.names
+  all = [Thing.new(PAGES, WINDOW, Kind::List, "Settings", seen(p, top, Hit::Page, -1, 0))]
+  names.each_with_index do |s, i|
+    t = Thing.new(set(i, -1, -1), PAGES, Kind::Item, s, seen(p, top, Hit::Page, -1, i))
+    t.on = i == p.at
+    t.place = {i + 1, names.size}
+    all << t
+  end
+  p.rows.each_with_index do |r, i|
+    t = Thing.new(set(p.at, i, -1), WINDOW, kind(r), r.name, seen(p, top, Hit::Row, i, 0))
+    t.about = about(p, r, r.keys.any? { |k| p.usual.has_key?(k) })
+    all << t
+    few = parts(p, r)
+    if few.empty?
+      t.on = p.on?(r) if r.kind.switch?
+      t.value = held(p, r, i, 0) unless r.kind.switch?
+    end
+    few.each_with_index do |s, j|
+      one = r.kind.themes? ? Kind::Item : r.kind.choice? ? Kind::Choice : Kind::Field
+      o = Thing.new(set(p.at, i, j), t.id, one, s, seen(p, top, r.kind.faces? ? Hit::Chip : Hit::Part, i, j))
+      o.place = {j + 1, few.size}
+      if one.field?
+        o.value = held(p, r, i, j)
+        o.about = "changed" if p.usual.has_key?(r.keys[j])
+      else
+        o.on = p.said[r.keys[0]] == s
+      end
+      all << o
+    end
+    all << Thing.new(set(p.at, i, CLEAR), WINDOW, Kind::Button, "Reset #{r.name}", seen(p, top, Hit::Reset, i, 0)) if r.keys.any? { |k| p.usual.has_key?(k) }
+  end
+  note = p.said_below
+  all << Thing.new(NOTE, WINDOW, Kind::Words, note, NOWHERE) if note
+  all << Thing.new(UNDO, WINDOW, Kind::Button, "Undo", seen(p, top, Hit::Undo, -1, 0)) if p.undo
+  all << Thing.new(OPEN, WINDOW, Kind::Button, "Open the file", seen(p, top, Hit::File, -1, 0))
+  all
+end
+
+def kind(r : Row) : Kind
+  return Kind::List if r.kind.themes?
+  return Kind::Group if r.kind.choice? || r.kind.sixteen? || r.kind.faces?
+  r.kind.switch? ? Kind::Switch : r.kind.number? ? Kind::Number : Kind::Field
+end
+
+def about(p : Page, r : Row, changed : Bool) : String
+  all = [r.hint, changed ? "changed" : "", r.kind.keys? ? "Enter, then the keys" : ""]
+  all.reject { |s| s.empty? }.join(", ")
+end
+
+# What a setting is, or what is being typed for it.
+def held(p : Page, r : Row, i : Int32, j : Int32) : String
+  f = p.field
+  return f.text if f && p.inside && p.row == i && (p.part == j || r.keys.size == 1)
+  v = p.said[r.keys[j]]
+  r.kind.keys? && v != "none" ? v.split(',').map { |c| caps(c).join("+") }.join(", ") : v
+end
+
+# Where it was drawn last, or nowhere if it is not seen.
+def seen(p : Page, top : Int32, hit : Hit, row : Int32, part : Int32) : Area
+  s = p.spots.find { |o| o.hit == hit && o.row == row && o.part == part }
+  return NOWHERE if s.nil? || (row >= 0 && (s.at.y + s.at.h <= 0 || s.at.y >= p.view))
+  Area.new(s.at.x, s.at.y + top, s.at.w, s.at.h)
+end
+
+# What is under the keys now, as far as it changes there: its value, on or off, or what it waits for.
+pub def state(p : Page, t : Thing) : String
+  return "press the keys; Escape leaves it, Backspace takes them away" if p.listening
+  return "editing" if p.field
+  v = t.value
+  v ? v : t.on.nil? ? "" : t.kind.switch? ? (t.on ? "on" : "off") : t.on ? "chosen" : ""
 end

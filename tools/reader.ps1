@@ -141,6 +141,25 @@ Check 'it asks' (Focused) 'Close, Button'
 $q = Named 'Close the window?'; $said = @(); $k = $walk.GetFirstChild($q); while ($k) { $said += $k.Current.Name; $k = $walk.GetNextSibling($k) }
 Check 'all of the question' ($said -join ' | ') 'ping is still running. | Close | Cancel'
 Does 'Cancel'; Check 'nothing was closed' "$($p.HasExited)$((Focused) -replace '^.*(?=, pane)')" 'False, pane 2 of 2, Document'
+# The settings.
+$file = "$at\iytty\settings.txt"
+function Saved([string]$key) { (Get-Content $file -Encoding utf8 | Where-Object { $_ -match "^\s*$key\s*=" }) -join '; ' }
+[Reader]::Press(0x11, 0xBC); Start-Sleep 1
+Check 'the settings' (Focused) 'Colours, ListItem'
+Check 'their pages' (@((Named 'Settings').FindAll('Children', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' ') 'Colours Text Cursor Window Title bar Heart Panes Shell Keys'
+(Chosen (Named 'Text')).Select(); Start-Sleep -Milliseconds 700; Check 'another page' "$((Chosen (Named 'Text')).Current.IsSelected), $(Focused)" 'True, Text, ListItem'
+$v = (Named 'Size').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern); [void][Reader]::Take()
+$v.SetValue('14'); Start-Sleep -Milliseconds 700; Check 'a number' "$($v.Current.Value), $(Focused), $(Saved 'font-size')" '14, Size, Spinner, font-size = 14'
+$v.SetValue('900'); Start-Sleep -Milliseconds 700; $heard = [Reader]::Take()
+Hears 'what is wrong with one' ($v.Current.Value -eq '14' -and $heard -match 'said .*(72|between|from)') $heard
+[Reader]::Press(0x27); Start-Sleep -Milliseconds 700; $heard = [Reader]::Take(); Hears 'the arrow keys change it' ($heard -match 'said 14\.5') $heard
+Does 'Reset Size'; Check 'and back' "$(Saved 'font-size')" ''
+(Chosen (Named 'Cursor')).Select(); Start-Sleep -Milliseconds 700
+$s = (Named 'Blinks').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern); $was = $s.Current.ToggleState; $s.Toggle(); Start-Sleep -Milliseconds 700
+Check 'a switch' "$($s.Current.ToggleState -ne $was), $(Saved 'cursor-blink')" "True, cursor-blink = $(if ($was -eq 'On') { 'off' } else { 'on' })"
+(Chosen (Named 'underline')).Select(); Start-Sleep -Milliseconds 700
+Check 'a choice' "$((Chosen (Named 'underline')).Current.IsSelected), $(Focused), $(Saved 'cursor-shape')" 'True, underline, RadioButton, cursor-shape = underline'
+[Reader]::Press(0x1B); [Reader]::Press(0x1B); [Reader]::Press(0x1B); Start-Sleep -Milliseconds 700; Check 'back in the text' ((Focused) -replace '^.*(?=, pane)') ', pane 2 of 2, Document'
 [Windows.Automation.Automation]::RemoveAllEventHandlers()
 if ($p.HasExited) { "FAIL iytty is gone: $($p.ExitCode)"; $script:bad++ } else { Stop-Process -Id $p.Id -Force }
 "$script:bad failed"; exit $script:bad

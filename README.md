@@ -50,8 +50,8 @@ Windows. There are no plugins or ligatures.
   and inverse; two-cell characters and colour emoji.
 - **Yours.** Colours, 13 themes and your own, a clear or blurred background, the font, the
   cursor, the keys: on a settings screen or in one text file, and iytty changes at once.
-- **It can be heard.** A screen reader gets the text, the cursor, what is selected and what
-  programs write, and says no letter of a password. Tried with NVDA.
+- **It can be heard.** A screen reader gets the text, what programs write, the tabs, questions
+  and the settings, and says no letter of a password. Tried with NVDA.
 - **One language.** There is no C here: iyi calls the console driver, Direct2D and
   DirectWrite itself.
   The core knows no operating system, so its tests run on Linux as well.
@@ -326,8 +326,7 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
   unless the program made it a link.
 - What Ctrl and + or - changed is gone when iytty is closed; `font-size` in the settings
   stays.
-- A screen reader is not told of the settings yet, nor of colours. Narrator and JAWS were not
-  tried.
+- A screen reader is not told of colours. Narrator and JAWS were not tried.
 - To screen readers the text is a `TermControl`, as that of Windows Terminal: by that name NVDA
   knows that letters which do not show are a password. A star is said with what comes after it.
 - Behind a clear window, blur is Windows' own: on Windows 11 it may be a plain grey, when the

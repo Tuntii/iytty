@@ -13,6 +13,7 @@ import std/slice::{Slice}
 import github.com/tuntii/kilim/kilim/win32::{com, from_wide, null, wide}
 import iytty/find::{Find}
 import iytty/panes::{Rect}
+import iytty/page::{Page}
 import iytty/question::{Area}
 import iytty/reader::{Reader, Span, Unit}
 import iytty/term::{Term, Place}
@@ -29,7 +30,7 @@ end
 
 # What the objects answer to, two words each: IRawElementProviderSimple, -Fragment and
 # -FragmentRoot, ITextProvider, ITextRangeProvider, IInvokeProvider, IValueProvider,
-# ISelectionItemProvider.
+# ISelectionItemProvider, IToggleProvider.
 SIMPLE   = 0
 FRAGMENT = 1
 ROOT     = 2
@@ -38,14 +39,15 @@ RANGE    = 4
 PRESS    = 5
 VALUE    = 6
 PICK     = 7
+TURN     = 8
 @[SafeReach("only read")]
 IIDS = [{0x4332_86FD_D6DD_68D1_u64, 0x4CD2_A2DE_BE9A_6686_u64}, {0x439C_8359_F706_3DA8_u64, 0x877D_9A29_C5BB_9792_u64},
         {0x40A9_AB8F_620C_E2A5_u64, 0x589B_5975_3CDE_CB86_u64}, {0x4367_63F3_3589_C92C_u64, 0xF27C_B753_A6AD_BB99_u64},
         {0x46F8_C355_5347_AD7B_u64, 0x632F_5833_9090_F5AF_u64}, {0x47A2_E18E_54FC_B24B_u64, 0xA299_75E7_CBEC_D3B4_u64},
-        {0x4201_6FB3_C793_5180_u64, 0x4AF6_DB3A_F77D_74B1_u64}, {0x452D_B2D4_2ACA_D808_u64, 0xB267_D11A_FF91_07A4_u64}]
+        {0x4201_6FB3_C793_5180_u64, 0x4AF6_DB3A_F77D_74B1_u64}, {0x452D_B2D4_2ACA_D808_u64, 0xB267_D11A_FF91_07A4_u64}, {0x433C_C4F4_56D0_0BD0_u64, 0x9208_7EA5_521A_36A8_u64}]
 # The interface for a pattern that is asked for (UIA_..PatternId).
 @[SafeReach("only read")]
-PATTERNS = {10000 => PRESS, 10002 => VALUE, 10010 => PICK, 10014 => TEXT}
+PATTERNS = {10000 => PRESS, 10002 => VALUE, 10010 => PICK, 10014 => TEXT, 10015 => TURN}
 IUNKNOWN = {0_u64, 0x4600_0000_0000_00C0_u64}
 
 # UIA_E_ELEMENTNOTAVAILABLE, UIA_E_INVALIDOPERATION, E_NOINTERFACE, E_NOTIMPL, E_INVALIDARG
@@ -250,7 +252,7 @@ class Element < Held
     # It is enabled, and is in the views without decoration.
     when 30010, 30016, 30017 then bool(to, true)
     # It takes keys.
-    when 30009 then bool(to, t.kind.text? || t.kind.field? || t.up == BOX)
+    when 30009 then bool(to, t.keyed?)
     # What is not seen, a pane's place among others, and what there is to say besides.
     when 30022 then bool(to, t.at.w <= 0)
     when 30152, 30153
@@ -311,10 +313,10 @@ class Piece < Held
 end
 
 # UIA_..ControlTypeId of each kind: a document, a list of tabs, one of them, a button, a field, a
-# pane and text.
-TYPES = [50030, 50018, 50019, 50000, 50004, 50033, 50020]
+# pane, text; a list, one of it, a check box, a spinner, a group and a radio button.
+TYPES = [50030, 50018, 50019, 50000, 50004, 50033, 50020, 50008, 50007, 50002, 50016, 50026, 50013]
 # What each answers to besides, or -1.
-DOES = [TEXT, -1, PICK, PRESS, VALUE, -1, -1]
+DOES = [TEXT, -1, PICK, PRESS, VALUE, -1, -1, -1, PICK, TURN, VALUE, -1, PICK]
 
 def held(me : Face) : Held
   Box(Held).unbox(Pointer(Void).new(me[1]))
@@ -659,6 +661,20 @@ def value : Void**
   ])
 end
 
+# IToggleProvider
+def turn : Void**
+  methods([
+    code(->(me : Face) { want(me) }),
+    # get_ToggleState
+    code(->(me : Face, to : Int32*) do
+      e = element(me)
+      t = e.access.thing(e.id)
+      to.value = t && t.on ? 1 : 0
+      0
+    end),
+  ])
+end
+
 # ISelectionItemProvider
 def pick : Void**
   methods([
@@ -700,7 +716,7 @@ pub class Access
   def initialize(@window : Void*, @tabs : Tabs, @renderer : Renderer)
     @kept = [] of Held
     @loose = Atomic(Int32).new(0)
-    @methods = [simple, fragment, root, words, range, press, value, pick]
+    @methods = [simple, fragment, root, words, range, press, value, pick, turn]
     @calls.start if @calls.there?
   end
 
@@ -747,6 +763,8 @@ pub class Access
       name = "#{name}, pane #{i + 1} of #{seen.size}" if seen.size > 1
       all << Thing.new(p.host.object_id, WINDOW, Kind::Text, name, Area.new(r.x.to_f64, r.y.to_f64, r.w.to_f64, r.h.to_f64))
     end
+    o = @renderer.page
+    all.concat(in_page(o, @renderer.bar.top)) if o
     f = @renderer.find
     all.concat(in_search(f)) if f
     q = @renderer.question
@@ -774,7 +792,8 @@ pub class Access
   def focus : UInt64
     q = @renderer.question
     return ANSWER + q.at.to_u64 if q
-    return WINDOW if @hidden
+    o = @renderer.page
+    return focus_in(o) if o
     return FIND if @renderer.find
     h = @typing
     h ? h.object_id : WINDOW
@@ -856,11 +875,17 @@ pub class Access
       @next = now
       @sum = nil
       @found = ""
+      o = @renderer.page
+      t = thing(focus)
+      @state = o && t ? state(o, t) : ""
+      @note = ""
     end
     return unless @front && @drawn && now >= @next
     @drawn = false
     f = @renderer.find
     found(f) if f && focus == FIND
+    o = @renderer.page
+    changed(o) if o && @renderer.question.nil?
     return unless h
     # A reader keeps what is typed to itself until there is another text. So as long as a password
     # is read there is none.
@@ -903,6 +928,20 @@ pub class Access
     e.let_go
   end
 
+  # What the keys did to the setting they go to, and what is said below.
+  def changed(p : Page) : Nil
+    t = thing(focus)
+    is = t ? state(p, t) : ""
+    note = p.said_below || ""
+    [{is, @state}, {note, @note}].each do |s|
+      next if s[0] == s[1] || s[0].empty?
+      w = wide(s[0])
+      say(focus, Slice(UInt16).new(w.to_unsafe, w.size - 1), true)
+    end
+    @state = is
+    @note = note
+  end
+
   # The line that was found, or that there is none.
   def found(f : Find) : Nil
     return if f.busy?
@@ -933,6 +972,9 @@ pub class Access
   @told : Tuple(Bool, UInt64) = {false, WINDOW}
   # What was said last of what was looked for.
   @found : String = ""
+  # What was known last of the setting the keys go to, and of what is said below.
+  @state : String = ""
+  @note : String = ""
   @sum : UInt64? = nil
   @chosen : Span? = nil
   # Where the cursor was then; nil: in a program that has the whole screen.
