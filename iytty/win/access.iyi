@@ -1,0 +1,801 @@
+# What a screen reader is told. Windows asks for it through UI Automation, and gets objects of
+# ours: the window, in it the text of each pane, and pieces of that text. Nothing of this is
+# made, nor the DLLs it takes loaded, before something asks.
+
+@[Unsafe("hands objects of its own to Windows through COM")]
+module iytty/win/access
+
+import std/atomic
+import std/box::{Box}
+import std/float
+import std/math::{Math}
+import std/slice::{Slice}
+import github.com/tuntii/kilim/kilim/win32::{com, null, wide}
+import iytty/panes::{Rect}
+import iytty/reader::{Reader, Span, Unit}
+import iytty/term::{Term, Place}
+import iytty/win/host::{Host}
+import iytty/win/renderer::{Renderer}
+import iytty/win/store::{SYSTEM}
+import iytty/win/tabs::{Pane, Tabs}
+
+@[Link("user32")]
+lib ::LibAccess
+  fun ClientToScreen(window : Void*, p : LibWin::Point*) : Int32
+end
+
+# What the objects answer to, two words each: IRawElementProviderSimple, -Fragment and
+# -FragmentRoot, ITextProvider, ITextRangeProvider.
+SIMPLE   = 0
+FRAGMENT = 1
+ROOT     = 2
+TEXT     = 3
+RANGE    = 4
+@[SafeReach("only read")]
+IIDS = [{0x4332_86FD_D6DD_68D1_u64, 0x4CD2_A2DE_BE9A_6686_u64}, {0x439C_8359_F706_3DA8_u64, 0x877D_9A29_C5BB_9792_u64},
+        {0x40A9_AB8F_620C_E2A5_u64, 0x589B_5975_3CDE_CB86_u64}, {0x4367_63F3_3589_C92C_u64, 0xF27C_B753_A6AD_BB99_u64},
+        {0x46F8_C355_5347_AD7B_u64, 0x632F_5833_9090_F5AF_u64}]
+IUNKNOWN = {0_u64, 0x4600_0000_0000_00C0_u64}
+
+# UIA_E_ELEMENTNOTAVAILABLE, UIA_E_INVALIDOPERATION, E_NOINTERFACE, E_NOTIMPL, E_INVALIDARG
+GONE    = -2147220991
+REFUSED = -2146233079
+NO_FACE = -2147467262
+NOT_YET = -2147467263
+WRONG   = -2147024809
+
+# UIA_..EventId
+FOCUS_CHANGED     = 20005
+SELECTION_CHANGED = 20014
+TEXT_CHANGED      = 20015
+
+# Changes are told that often, in ms: a reader may ask for all of the text each time.
+EVERY_MS = 100.0
+# And that long after something was typed: a program may take its line away and write it anew.
+STILL_MS = 30.0
+# What shows up that soon after a key is what was typed.
+ECHO_MS = 1000.0
+# As much of what is new is told at once, in letters.
+SAID = 1000
+
+# What Windows calls a method with. A type of its own: iyi takes a call through a function
+# pointer for one of any function of the same type.
+alias Face = UInt64*
+
+# The functions of Windows' that all this takes.
+class Calls
+  def there? : Bool
+    @there
+  end
+
+  def initialize
+    core = LibStore.LoadLibraryExA("uiautomationcore.dll".to_unsafe, null, SYSTEM)
+    ole = LibStore.LoadLibraryExA("ole32.dll".to_unsafe, null, SYSTEM)
+    auto = LibStore.LoadLibraryExA("oleaut32.dll".to_unsafe, null, SYSTEM)
+    @start = LibStore.GetProcAddress(ole, "CoInitializeEx".to_unsafe).as(Void*)
+    @window = LibStore.GetProcAddress(core, "UiaHostProviderFromHwnd".to_unsafe).as(Void*)
+    @answer = LibStore.GetProcAddress(core, "UiaReturnRawElementProvider".to_unsafe).as(Void*)
+    @tell = LibStore.GetProcAddress(core, "UiaRaiseAutomationEvent".to_unsafe).as(Void*)
+    @unknown = LibStore.GetProcAddress(core, "UiaGetReservedNotSupportedValue".to_unsafe).as(Void*)
+    @string = LibStore.GetProcAddress(auto, "SysAllocStringLen".to_unsafe).as(Void*)
+    @array = LibStore.GetProcAddress(auto, "SafeArrayCreateVector".to_unsafe).as(Void*)
+    @put = LibStore.GetProcAddress(auto, "SafeArrayPutElement".to_unsafe).as(Void*)
+    @free = LibStore.GetProcAddress(auto, "SysFreeString".to_unsafe).as(Void*)
+    # Since Windows 10 1709
+    @say = LibStore.GetProcAddress(core, "UiaRaiseNotificationEvent".to_unsafe).as(Void*)
+    @there = [@start, @window, @answer, @tell, @unknown, @string, @array, @put, @free].all? { |f| f.address != 0 }
+  end
+
+  # Windows calls the objects on this thread, through its apartment: COINIT_APARTMENTTHREADED
+  def start : Nil
+    com(Proc(Void*, UInt32, Int32), @start).call(null, 2_u32)
+  end
+
+  def window(hwnd : Void*, to : Void**) : Int32
+    com(Proc(Void*, Void**, Int32), @window).call(hwnd, to)
+  end
+
+  def answer(hwnd : Void*, wp : UInt64, lp : Int64, root : Void*) : Int64
+    com(Proc(Void*, UInt64, Int64, Void*, Int64), @answer).call(hwnd, wp, lp, root)
+  end
+
+  def tell(who : Void*, event : Int32) : Nil
+    com(Proc(Void*, Int32, Int32), @tell).call(who, event)
+  end
+
+  # NotificationKind_ActionCompleted. All is read (2), or that and then only the newest (4).
+  def say(who : Void*, text : Slice(UInt16), all : Bool) : Nil
+    return if @say.address == 0
+    s = string(text)
+    id = string(text[0, 1])
+    com(Proc(Void*, Int32, Int32, Void*, Void*, Int32), @say).call(who, 2, all ? 2 : 4, s, id)
+    com(Proc(Void*, Void*), @free).call(s)
+    com(Proc(Void*, Void*), @free).call(id)
+  end
+
+  # What stands for an answer that there is none.
+  def unknown : Void*
+    it = null
+    com(Proc(Void**, Int32), @unknown).call(pointerof(it))
+    it
+  end
+
+  def string(s : Slice(UInt16)) : Void*
+    com(Proc(UInt16*, UInt32, Void*), @string).call(s.to_unsafe, s.size.to_u32)
+  end
+
+  # VT_I4, VT_R8, VT_UNKNOWN: whoever holds the array has a hold of what is in it.
+  def numbers(all : Array(Int32)) : Void*
+    a = com(Proc(UInt16, Int32, UInt32, Void*), @array).call(3_u16, 0, all.size.to_u32)
+    all.each_with_index { |n, i| v = n; put(a, i, pointerof(v).as(Void*)) }
+    a
+  end
+
+  def sizes(all : Array(Float64)) : Void*
+    a = com(Proc(UInt16, Int32, UInt32, Void*), @array).call(5_u16, 0, all.size.to_u32)
+    all.each_with_index { |n, i| v = n; put(a, i, pointerof(v).as(Void*)) }
+    a
+  end
+
+  def one(it : Void*) : Void*
+    a = com(Proc(UInt16, Int32, UInt32, Void*), @array).call(13_u16, 0, 1_u32)
+    put(a, 0, it)
+    a
+  end
+
+  def put(a : Void*, at : Int32, it : Void*) : Nil
+    i = at
+    com(Proc(Void*, Int32*, Void*, Int32), @put).call(a, pointerof(i), it)
+  end
+
+  @there : Bool
+  @start : Void*
+  @window : Void*
+  @answer : Void*
+  @tell : Void*
+  @unknown : Void*
+  @string : Void*
+  @array : Void*
+  @put : Void*
+  @free : Void*
+  @say : Void*
+end
+
+# An object that Windows holds. It is kept until Windows lets go of it, as the collector does
+# not see who has it.
+class Held
+  getter access : Access
+
+  def initialize(@access : Access, @has : Array(Int32))
+    @refs = Atomic(Int32).new(1)
+    # For each interface a pointer to its methods and one back to here.
+    @faces = Pointer(Void*).malloc(2_u64 * @has.size)
+    me = Box.box(self)
+    @has.each_with_index do |k, i|
+      @faces[2 * i] = @access.methods[k].as(Void*)
+      @faces[2 * i + 1] = me
+    end
+    @access.keep(self)
+  end
+
+  # Itself as that interface, or null.
+  def face(k : Int32) : Void*
+    i = @has.index(k)
+    i ? (@faces + 2 * i).as(Void*) : null
+  end
+
+  # As IUnknown: always the same one.
+  def itself : Void*
+    @faces.as(Void*)
+  end
+
+  # These two may run on a thread of the system's: no allocation in them.
+  def hold : Int32
+    @refs.add(1) + 1
+  end
+
+  def let_go : Int32
+    n = @refs.sub(1) - 1
+    @access.loosen if n == 0
+    n
+  end
+
+  def held? : Bool
+    @refs.get > 0
+  end
+end
+
+# The window, or the text of a pane in it.
+class Element < Held
+  # nil: the window.
+  getter host : Host?
+
+  def initialize(access : Access, @host : Host?)
+    super(access, @host ? [SIMPLE, FRAGMENT, TEXT] : [SIMPLE, FRAGMENT, ROOT])
+  end
+
+  def there? : Bool
+    h = @host
+    h.nil? || !@access.pane(h).nil?
+  end
+
+  # A property (UIA_..PropertyId) as a VARIANT: its type and its value, a word each. What is
+  # left empty Windows asks the window, or there is none.
+  def fill(id : Int32, to : UInt64*) : Nil
+    if id == 30008
+      return bool(to, @access.front && @host == @access.typing)
+    end
+    h = @host
+    return unless h
+    case id
+    # UIA_DocumentControlTypeId
+    when 30003 then number(to, 50030)
+    when 30004 then text(to, "terminal")
+    when 30005 then text(to, h.console.term.title)
+    # NVDA and others know Windows Terminal by this name, and take what is typed for a password
+    # as long as nothing of it shows. Under another they say each letter of one.
+    when 30012 then text(to, "TermControl")
+    # What is typed is a password.
+    when 30019 then bool(to, h.console.hides?)
+    # It takes keys, is enabled, and is in the views without decoration.
+    when 30009, 30010, 30016, 30017 then bool(to, true)
+    end
+  end
+
+  def number(to : UInt64*, n : Int32) : Nil
+    to[0] = 3_u64
+    to[1] = n.to_u64
+  end
+
+  def bool(to : UInt64*, b : Bool) : Nil
+    to[0] = 11_u64
+    to[1] = b ? 0xFFFF_u64 : 0_u64
+  end
+
+  def text(to : UInt64*, s : String) : Nil
+    w = wide(s)
+    to[0] = 8_u64
+    to[1] = @access.calls.string(Slice(UInt16).new(w.to_unsafe, w.size - 1)).address
+  end
+end
+
+# A piece of a pane's text.
+class Piece < Held
+  getter host : Host
+  property span : Span
+
+  def initialize(access : Access, @host : Host, @span : Span)
+    super(access, [RANGE])
+  end
+
+  # Moves one of its ends, and the other with it if that is in the way.
+  def put(last : Bool, p : Place) : Nil
+    a = @span.from
+    b = @span.to
+    @span = last ? Span.new(a.before?(p) ? a : p, p) : Span.new(p, p.before?(b) ? b : p)
+  end
+
+  def end_at(which : Int32) : Place
+    which == 0 ? @span.from : @span.to
+  end
+end
+
+def held(me : Face) : Held
+  Box(Held).unbox(Pointer(Void).new(me[1]))
+end
+
+def element(me : Face) : Element
+  held(me).as(Element)
+end
+
+# Hands o over as that interface, which takes a hold of it. nil is an answer, too.
+def give(to : Void**, o : Held?, k : Int32) : Int32
+  to.value = o ? o.face(k) : null
+  0
+end
+
+# The answer about a pane's text, from the block, or that it is not there.
+def whole(me : Face, & : Element, Host, Reader -> Int32) : Int32
+  e = element(me)
+  h = e.host
+  h && e.there? ? yield(e, h, Reader.new(h.console.term)) : GONE
+end
+
+# The same for a piece of it.
+def reading(me : Face, & : Piece, Reader -> Int32) : Int32
+  o = held(me).as(Piece)
+  o.access.pane(o.host) ? yield(o, Reader.new(o.host.console.term)) : GONE
+end
+
+# Another piece of the same text, or nil.
+def other(o : Piece, it : Face) : Piece?
+  return nil if it.address == 0 || it[0] != o.access.methods[RANGE].address
+  b = held(it).as(Piece)
+  b.host == o.host ? b : nil
+end
+
+def code(f : P) : Void* forall P
+  pointerof(f).as(Void**).value
+end
+
+# The methods of an interface: IUnknown's, then its own.
+def methods(own : Array(Void*)) : Void**
+  m = Pointer(Void*).malloc((3 + own.size).to_u64)
+  # QueryInterface
+  m[0] = code(->(me : Face, id : UInt64*, to : Void**) do
+    o = held(me)
+    want = {id[0], id[1]}
+    to.value = want == IUNKNOWN ? o.itself : null
+    IIDS.each_with_index { |iid, k| to.value = o.face(k) if iid == want }
+    if to.value.address == 0
+      NO_FACE
+    else
+      o.hold
+      0
+    end
+  end)
+  # AddRef, Release
+  m[1] = code(->(me : Face) { held(me).hold })
+  m[2] = code(->(me : Face) { held(me).let_go })
+  own.each_with_index { |f, i| m[3 + i] = f }
+  m
+end
+
+def simple : Void**
+  methods([
+    # get_ProviderOptions: ServerSideProvider | UseComThreading: all but those three are called on
+    # the window's thread.
+    code(->(me : Face, to : Int32*) { to.value = 0x22; 0 }),
+    # GetPatternProvider: UIA_TextPatternId
+    code(->(me : Face, id : Int32, to : Void**) do
+      e = element(me)
+      to.value = null
+      if id == 10014 && e.host
+        e.hold
+        give(to, e, TEXT)
+      else
+        0
+      end
+    end),
+    # GetPropertyValue
+    code(->(me : Face, id : Int32, to : UInt64*) do
+      e = element(me)
+      to[0] = 0_u64
+      if e.there?
+        e.fill(id, to)
+        0
+      else
+        GONE
+      end
+    end),
+    # get_HostRawElementProvider: what Windows knows of the window itself.
+    code(->(me : Face, to : Void**) do
+      e = element(me)
+      to.value = null
+      e.host ? 0 : e.access.calls.window(e.access.window, to)
+    end),
+  ])
+end
+
+def fragment : Void**
+  methods([
+    # Navigate: 0 up, 1 next, 2 previous, 3 the first in it, 4 the last in it.
+    code(->(me : Face, way : Int32, to : Void**) do
+      e = element(me)
+      to.value = null
+      if e.there?
+        all = e.access.panes
+        h = e.host
+        at = h ? all.index { |p| p.host == h } : nil
+        i = h.nil? ? (way == 3 ? 0 : way == 4 ? all.size - 1 : -1) : at && way == 1 ? at + 1 : at && way == 2 ? at - 1 : -1
+        if h && way == 0
+          give(to, Element.new(e.access, nil), FRAGMENT)
+        elsif i >= 0 && i < all.size
+          give(to, Element.new(e.access, all[i].host), FRAGMENT)
+        else
+          0
+        end
+      else
+        GONE
+      end
+    end),
+    # GetRuntimeId: the same for all elements of one pane. UiaAppendRuntimeId, then ours.
+    code(->(me : Face, to : Void**) do
+      e = element(me)
+      to.value = null
+      if h = e.host
+        id = h.object_id
+        to.value = e.access.calls.numbers([3, (id & 0x7FFF_FFFF_u64).to_i32, (id >> 31 & 0x7FFF_FFFF_u64).to_i32])
+      end
+      0
+    end),
+    # get_BoundingRectangle, in pixels of the display; the window's own is Windows' to say.
+    code(->(me : Face, to : Float64*) do
+      e = element(me)
+      4.times { |i| to[i] = 0.0 }
+      if h = e.host
+        p = e.access.pane(h)
+        if p
+          x, y = e.access.corner
+          r = p.view.room
+          to[0] = (x + r.x).to_f64
+          to[1] = (y + r.y).to_f64
+          to[2] = r.w.to_f64
+          to[3] = r.h.to_f64
+        end
+      end
+      0
+    end),
+    # GetEmbeddedFragmentRoots: none
+    code(->(me : Face, to : Void**) { to.value = Pointer(Void).new(0_u64); 0 }),
+    # SetFocus: the window has it by then.
+    code(->(me : Face) { element(me).there? ? 0 : GONE }),
+    # get_FragmentRoot
+    code(->(me : Face, to : Void**) { give(to, Element.new(element(me).access, nil), ROOT) }),
+  ])
+end
+
+def root : Void**
+  methods([
+    # ElementProviderFromPoint, a pixel of the display
+    code(->(me : Face, x : Float64, y : Float64, to : Void**) do
+      a = element(me).access
+      left, top = a.corner
+      x -= left
+      y -= top
+      p = a.panes.find { |o| r = o.view.room; x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+      give(to, Element.new(a, p ? p.host : nil), FRAGMENT)
+    end),
+    # GetFocus: nil is the window.
+    code(->(me : Face, to : Void**) do
+      a = element(me).access
+      h = a.typing
+      give(to, h ? Element.new(a, h) : nil, FRAGMENT)
+    end),
+  ])
+end
+
+# An array of one piece of text.
+def pieces(e : Element, h : Host, s : Span, to : Void**) : Int32
+  o = Piece.new(e.access, h, s)
+  to.value = e.access.calls.one(o.itself)
+  o.let_go
+  0
+end
+
+def under(me : Face, x : Float64, y : Float64, to : Void**) : Int32
+  to.value = null
+  whole(me) do |e, h, r|
+    p = r.fine(e.access.place(h, x, y))
+    give(to, Piece.new(e.access, h, Span.new(p, p)), RANGE)
+  end
+end
+
+# A point is two numbers: x64 passes where they are, ARM64 both.
+def from_point : Void*
+  {% if flag?(:x86_64) %}
+    code(->(me : Face, at : Float64*, to : Void**) { under(me, at[0], at[1], to) })
+  {% else %}
+    code(->(me : Face, x : Float64, y : Float64, to : Void**) { under(me, x, y, to) })
+  {% end %}
+end
+
+# ITextProvider
+def words : Void**
+  methods([
+    # GetSelection: what is selected, or an empty piece where the cursor is.
+    code(->(me : Face, to : Void**) do
+      to.value = null
+      whole(me) { |e, h, r| pieces(e, h, r.chosen, to) }
+    end),
+    # GetVisibleRanges
+    code(->(me : Face, to : Void**) do
+      to.value = null
+      whole(me) { |e, h, r| pieces(e, h, r.seen, to) }
+    end),
+    # RangeFromChild: it has none.
+    code(->(me : Face, child : Void*, to : Void**) { to.value = Pointer(Void).new(0_u64); WRONG }),
+    # RangeFromPoint
+    from_point,
+    # get_DocumentRange
+    code(->(me : Face, to : Void**) do
+      to.value = null
+      whole(me) { |e, h, r| give(to, Piece.new(e.access, h, r.all), RANGE) }
+    end),
+    # get_SupportedTextSelection: one piece
+    code(->(me : Face, to : Int32*) { to.value = 1; 0 }),
+  ])
+end
+
+# ITextRangeProvider
+def range : Void**
+  methods([
+    # Clone
+    code(->(me : Face, to : Void**) do
+      o = held(me).as(Piece)
+      give(to, Piece.new(o.access, o.host, o.span), RANGE)
+    end),
+    # Compare
+    code(->(me : Face, it : Face, to : Int32*) do
+      o = held(me).as(Piece)
+      b = other(o, it)
+      to.value = b && b.span == o.span ? 1 : 0
+      0
+    end),
+    # CompareEndpoints: 0 is the start
+    code(->(me : Face, mine : Int32, it : Face, its : Int32, to : Int32*) do
+      reading(me) do |o, r|
+        b = other(o, it)
+        if b
+          p = r.fine(o.end_at(mine))
+          q = r.fine(b.end_at(its))
+          to.value = p.before?(q) ? -1 : q.before?(p) ? 1 : 0
+          0
+        else
+          WRONG
+        end
+      end
+    end),
+    # ExpandToEnclosingUnit
+    code(->(me : Face, unit : Int32) do
+      reading(me) { |o, r| o.span = r.unit(o.span.from, Unit.new(unit)); 0 }
+    end),
+    # FindAttribute, FindText
+    code(->(me : Face, id : Int32, value : Void*, back : Int32, to : Void**) { to.value = Pointer(Void).new(0_u64); NOT_YET }),
+    code(->(me : Face, text : Void*, back : Int32, any : Int32, to : Void**) { to.value = Pointer(Void).new(0_u64); NOT_YET }),
+    # GetAttributeValue: VT_UNKNOWN; nothing is said of colours.
+    code(->(me : Face, id : Int32, to : UInt64*) do
+      to[0] = 13_u64
+      to[1] = held(me).access.calls.unknown.address
+      0
+    end),
+    # GetBoundingRectangles: of each row that is shown its left, top, width and height
+    code(->(me : Face, to : Void**) do
+      to.value = null
+      reading(me) { |o, r| to.value = o.access.calls.sizes(o.access.boxes(o.host, o.span, r)); 0 }
+    end),
+    # GetEnclosingElement
+    code(->(me : Face, to : Void**) do
+      o = held(me).as(Piece)
+      give(to, Element.new(o.access, o.host), SIMPLE)
+    end),
+    # GetText: at most that much, or -1
+    code(->(me : Face, most : Int32, to : Void**) do
+      to.value = null
+      reading(me) { |o, r| to.value = o.access.calls.string(r.text(o.span, most < 0 ? 2147483647 : most)); 0 }
+    end),
+    # Move
+    code(->(me : Face, unit : Int32, n : Int32, went : Int32*) do
+      went.value = 0
+      reading(me) { |o, r| o.span, went.value = r.move(o.span, Unit.new(unit), n); 0 }
+    end),
+    # MoveEndpointByUnit
+    code(->(me : Face, which : Int32, unit : Int32, n : Int32, went : Int32*) do
+      went.value = 0
+      reading(me) do |o, r|
+        p, went.value = r.step(o.end_at(which), Unit.new(unit), n)
+        o.put(which == 1, p)
+        0
+      end
+    end),
+    # MoveEndpointByRange
+    code(->(me : Face, which : Int32, it : Face, its : Int32) do
+      o = held(me).as(Piece)
+      b = other(o, it)
+      b ? (o.put(which == 1, b.end_at(its)); 0) : WRONG
+    end),
+    # Select: an empty one takes the selection away.
+    code(->(me : Face) do
+      reading(me) do |o, r|
+        t = o.host.console.term
+        s = o.span
+        s.none? ? t.deselect : t.select(s.from, r.step(s.to, Unit::Character, -1)[0])
+        0
+      end
+    end),
+    # AddToSelection, RemoveFromSelection: one piece at a time is selected.
+    code(->(me : Face) { REFUSED }),
+    code(->(me : Face) { REFUSED }),
+    # ScrollIntoView
+    code(->(me : Face, top : Int32) do
+      reading(me) do |o, r|
+        t = o.host.console.term
+        want = top != 0 ? o.span.from.line : o.span.to.line - t.rows + 1
+        t.scroll_view((t.top_line - want).clamp(-t.rows.to_i64 * 1_000_000, t.rows.to_i64 * 1_000_000).to_i)
+        0
+      end
+    end),
+    # GetChildren: none
+    code(->(me : Face, to : Void**) { to.value = Pointer(Void).new(0_u64); 0 }),
+  ])
+end
+
+# The window's side of it.
+pub class Access
+  getter window : Void*
+  getter calls : Calls = Calls.new
+  # The methods of each interface.
+  getter methods : Array(Void**)
+  # The window has the keyboard, and the pane whose text gets what is typed: none while it is for
+  # the settings, a question or the text to find.
+  property front : Bool = false
+  property typing : Host? = nil
+  # The settings are shown, and no text.
+  property hidden : Bool = false
+
+  def initialize(@window : Void*, @tabs : Tabs, @renderer : Renderer)
+    @kept = [] of Held
+    @loose = Atomic(Int32).new(0)
+    @methods = [simple, fragment, root, words, range]
+    @calls.start if @calls.there?
+  end
+
+  # The answer to WM_GETOBJECT; nil: something else is asked for.
+  pub def answer(wp : UInt64, lp : Int64) : Int64?
+    return nil unless @calls.there?
+    e = Element.new(self, nil)
+    r = @calls.answer(@window, wp, lp, e.face(SIMPLE))
+    e.let_go
+    r
+  end
+
+  def keep(o : Held) : Nil
+    @kept << o
+  end
+
+  def loosen : Nil
+    @loose.set(1)
+  end
+
+  # Those with a text a reader can get to.
+  def panes : Array(Pane)
+    @hidden ? [] of Pane : @tabs.tab.panes
+  end
+
+  def pane(h : Host) : Pane?
+    panes.find { |p| p.host == h }
+  end
+
+  # The window's upper left pixel on the display.
+  def corner : Tuple(Int32, Int32)
+    p = LibWin::Point.new
+    LibAccess.ClientToScreen(@window, pointerof(p))
+    {p.x, p.y}
+  end
+
+  # The place in a pane's text at a pixel of the display.
+  def place(h : Host, x : Float64, y : Float64) : Place
+    left, top = corner
+    p = pane(h)
+    t = h.console.term
+    return Place.new(t.top_line, 0) unless p
+    col = ((x - left - p.view.x) / @renderer.cell_w).clamp(0.0, (t.cols - 1).to_f64).to_i
+    row = ((y - top - p.view.y) / @renderer.cell_h).clamp(0.0, (t.rows - 1).to_f64).to_i
+    Place.new(t.top_line + row, col)
+  end
+
+  def boxes(h : Host, s : Span, r : Reader) : Array(Float64)
+    all = [] of Float64
+    p = pane(h)
+    return all unless p
+    left, top = corner
+    v = p.view
+    w = @renderer.cell_w
+    first = h.console.term.top_line
+    h.console.term.rows.times do |i|
+      c = r.columns(s, first + i)
+      next unless c
+      all << (left + v.x + c[0] * w).to_f64
+      all << (top + v.y + i * @renderer.cell_h).to_f64
+      all << ((c[1] - c[0]) * w).to_f64
+      all << @renderer.cell_h.to_f64
+    end
+    all
+  end
+
+  # A frame was drawn.
+  pub def look(now : Float64) : Nil
+    @next = Math.max(@next, now + STILL_MS) if @letters && !@drawn
+    @drawn = true
+  end
+
+  # A key went to the pane.
+  pub def typed(vk : Int32, unit : UInt16, now : Float64) : Nil
+    if vk == 0x09 || vk == 0x26 || vk == 0x28
+      # Tab, up and down have something written that nobody typed.
+      @typed_at = 0.0
+    elsif unit != 0
+      @typed_at = now
+      h = @typing
+      @typed_in = Reader.new(h.console.term).cursor.line if h
+      # A reader forgets them with the line.
+      @letters = unit != 13
+    end
+  end
+
+  # When there may be something to tell.
+  pub def due : Float64
+    @drawn ? @next : Float64::INFINITY
+  end
+
+  # Tells what the user has to know of: another place takes the keys, there is another text, the
+  # cursor or the selection moved.
+  pub def tell(now : Float64) : Nil
+    if @loose.swap(0) == 1
+      @kept = @kept.select { |o| o.held? }
+    end
+    h = @front ? @typing : nil
+    if {@front, h} != @told
+      @told = {@front, h}
+      tell(h, FOCUS_CHANGED) if @front
+      @drawn = true
+      @next = now
+      @sum = nil
+    end
+    return unless h && @drawn && now >= @next
+    @drawn = false
+    # A reader keeps what is typed to itself until there is another text. So as long as a password
+    # is read there is none.
+    return if @letters && h.console.hides?
+    t = h.console.term
+    r = Reader.new(t)
+    sum = r.sum
+    chosen = r.chosen
+    was = {@sum, @chosen}
+    @sum = sum
+    @chosen = chosen
+    old = @at
+    @at = t.alternate? ? nil : r.cursor
+    return if was[0].nil? || was == {sum, chosen}
+    @next = now + EVERY_MS
+    if was[0] != sum
+      say(h, r, r.fresh(old, now - @typed_at < ECHO_MS && old.line <= @typed_in)) if old && !t.alternate?
+      @letters = false
+      tell(h, TEXT_CHANGED)
+    end
+    tell(h, SELECTION_CHANGED) if was[1] != chosen
+  end
+
+  # The new text itself, for a reader that does not go and look for it.
+  def say(h : Host, r : Reader, s : Span) : Nil
+    text = r.text(s, SAID)
+    return unless text.any? { |u| u > 32 }
+    more = text.size < SAID - 1 ? 0_i64 : s.to.line - s.from.line - text.count { |u| u == 10 }
+    if more > 0
+      tail = wide(" ... #{more} more lines")
+      all = Slice(UInt16).new(text.size + tail.size - 1) { |i| i < text.size ? text[i] : tail[i - text.size] }
+      text = all
+    end
+    e = Element.new(self, h)
+    @calls.say(e.face(SIMPLE), text, more <= 0)
+    e.let_go
+  end
+
+  def tell(h : Host?, event : Int32) : Nil
+    e = Element.new(self, h)
+    @calls.tell(e.face(SIMPLE), event)
+    e.let_go
+  end
+
+  # The window goes: Windows lets go of what it holds.
+  pub def close : Nil
+    @calls.answer(@window, 0_u64, 0_i64, null) if @calls.there?
+  end
+
+  @kept : Array(Held)
+  @loose : Atomic(Int32)
+  # What was told last: where the keys go, what stands for the text, and what is selected.
+  @told : Tuple(Bool, Host?) = {false, nil}
+  @sum : UInt64? = nil
+  @chosen : Span? = nil
+  # Where the cursor was then; nil: in a program that has the whole screen.
+  @at : Place? = nil
+  # A frame was drawn since the last look.
+  @drawn : Bool = false
+  # Something was typed that was not told as text yet.
+  @letters : Bool = false
+  # When something was typed last, and in what line: what comes below it nobody typed.
+  @typed_at : Float64 = 0.0
+  @typed_in : Int64 = 0_i64
+  @next : Float64 = 0.0
+end

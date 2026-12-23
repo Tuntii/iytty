@@ -92,6 +92,14 @@ jobs:
         if: runner.arch != 'ARM64'
         shell: powershell
         run: ./tools/taskbar.ps1 -Exe "$PWD\iytty.exe"
+      # As a program that reads the screen sees it, and as NVDA says it: never a password.
+      - name: Read it as a screen reader does
+        if: runner.arch != 'ARM64'
+        shell: powershell
+        run: |
+          ./tools/reader.ps1 -Exe "$PWD\iytty.exe"
+          if ($LASTEXITCODE) { exit 1 }
+          ./tools/nvda.ps1 -Exe "$PWD\iytty.exe"
       # As the release job does it, with a version nobody could take for a real one.
       - name: Give it a version
         shell: pwsh

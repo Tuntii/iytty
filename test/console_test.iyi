@@ -240,7 +240,9 @@ expect c.events.empty?, "a program that wants Ctrl+C itself"
 c.input.records.clear
 
 # No echo, and a buffer smaller than the line.
+expect !c.hides?, "what is typed shows"
 call(c, 0x1000002, packed("4", 0x1F3), NONE, 0, INPUT)
+expect c.hides?, "a password, before the program reads it"
 before = text(c.term)
 ask(c, 5, 4)
 expect_eq type(c, "gizli\r"), "5:0:gi;", "the first part"
@@ -259,6 +261,7 @@ c.serve { |id, r, body| expect_eq({String.new(r.data), r.count, body.size}, {"ab
 
 c = new_console
 call(c, 0x1000002, packed("4", 0x98), NONE, 0, INPUT)
+expect !c.hides?, "single keys may be anything"
 expect c.mouse?, "the mouse is the program's"
 peek = packed("4 2 1 1", 0, 3, 1, 0)
 expect_eq call(c, 0x1000004, peek, NONE, 200, INPUT).count, 0_u64, "nothing to peek at"

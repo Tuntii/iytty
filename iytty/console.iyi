@@ -1028,6 +1028,13 @@ pub class Console
     nil
   end
 
+  # Whether a line is read that does not show, a password, or is about to be: programs made with
+  # .NET read only once a key is there.
+  pub def hides? : Bool
+    line = @line
+    line ? !line.echo : @input.on?(LINES) && !@input.on?(ECHO)
+  end
+
   def done(w : Waiting, line : Line, last : String) : Reply
     @line = nil
     @reading = 0_u64

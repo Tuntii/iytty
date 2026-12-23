@@ -24,6 +24,7 @@ import iytty/clusters::{Clusters}
 import iytty/links::{address}
 import iytty/shortcuts::{Action, NAMED, SIGNS, WITH_CTRL, WITH_ALT, WITH_SHIFT}
 import iytty/term::{Term, Place, Weblink, MouseAct, CursorShape}
+import iytty/win/access::{Access}
 import iytty/win/driver::{ConsoleError}
 import iytty/win/host::{Host}
 import iytty/win/font::{fail, Font}
@@ -212,6 +213,7 @@ MK_CONTROL = 0x08_u64
 MK_MBUTTON = 0x10_u64
 
 WM_SETFOCUS      = 0x0007_u32
+WM_GETOBJECT     = 0x003D_u32
 WM_KILLFOCUS     = 0x0008_u32
 WM_KEYUP         = 0x0101_u32
 WM_DEADCHAR      = 0x0103_u32
@@ -492,6 +494,8 @@ pub class Window
       # The timer ends the wait for a frame; the timeout is there should it come too soon.
       next_ = Math.min(@changed ? due : Float64::INFINITY, Math.min(blink_at, Math.min(@slid_until, Math.min(@reread_at, @shade_at))))
       @tabs.all.each { |h| next_ = Math.min(next_, h.due) }
+      a = @access
+      next_ = Math.min(next_, a.due) if a
       wait = next_ == Float64::INFINITY ? INFINITE : Math.max(next_ - now, 0.0).ceil.to_u32
       wait = Math.min(wait, CLOSING_MS.to_u32) if @tabs.closing?
       wait = 0_u32 if finding?
@@ -519,6 +523,8 @@ pub class Window
       close(done)
       @renderer.note = said(why) if why
     end
+    a = @access
+    a.close if a
     @tabs.close_all(10.0)
     # Hiding takes longer than the end of a program that is gone, so only while one is not.
     LibWin.ShowWindow(@hwnd, SW_HIDE) if @tabs.closing?
@@ -563,6 +569,17 @@ pub class Window
       term.synchronized = false
     end
     draw if @changed && now >= due
+    a = @access
+    return unless a
+    heed(a)
+    a.tell(now)
+  end
+
+  # What a screen reader has to know of the window.
+  def heed(a : Access) : Nil
+    a.front = @focused
+    a.hidden = @paged
+    a.typing = @paged || @find || @renderer.question ? nil : host
   end
 
   # A program rang. A file with thousands of bells is heard as a few.
@@ -616,6 +633,8 @@ pub class Window
     @renderer.scrolled = slid
     @renderer.draw(panes.map { |p| {p.view, p.host.console.term} }, front, @focused && @find.nil?, @blink)
     @changed = false
+    a = @access
+    a.look(now) if a
     if @typing_at && @typing_at != letter_at
       @typing_at = letter_at
       show_typing
@@ -678,6 +697,15 @@ pub class Window
       return 0_i64
     when WM_ERASEBKGND
       return 1_i64
+    when WM_GETOBJECT
+      # UiaRootObjectId: a screen reader or the like wants to know what is in the window.
+      if lp & 0xFFFF_FFFF_i64 == 0xFFFF_FFE7_i64
+        a = @access || Access.new(@hwnd, @tabs, @renderer)
+        @access = a
+        heed(a)
+        told = a.answer(wp, lp)
+        return told if told
+      end
     when WM_PAINT
       LibWin.ValidateRect(@hwnd, Pointer(LibWin::RectI).new(0_u64))
       @renderer.show
@@ -1760,6 +1788,8 @@ pub class Window
     end
     newest
     host.entered(now) if r.vk == 0x0D && r.down?
+    a = @access
+    a.typed(r.vk, r.unit, now) if a && r.down?
     console.key(r)
   end
 
@@ -1952,6 +1982,8 @@ pub class Window
   @held : Int32 = 0
   # The cell of the last mouse event: a move within it is none.
   @mouse_at : Tuple(Int32, Int32) = {-1, -1}
+  # There once a screen reader has asked.
+  @access : Access? = nil
   # The cursor as last drawn.
   @seen : Tuple(Int32, Int32, CursorShape) = {-1, -1, CursorShape::Block}
   @wheel : Int32 = 0
