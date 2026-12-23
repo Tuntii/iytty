@@ -13,7 +13,8 @@ import iytty/clusters::{Clusters}
 import iytty/links::{authority}
 import iytty/panes::{Rect}
 import iytty/palette::{colours, BACK, POINTER, POINTER_TEXT, SELECTION, SELECTED_TEXT, NONE}
-import iytty/question::{Question}
+import iytty/question::{Area, Question}
+import iytty/scroll::{thumb}
 import iytty/settings::{Settings}
 import iytty/shapes::{Canvas, away, blend, cover}
 import iytty/term::{Term, CursorShape, MAX_COLS}
@@ -39,6 +40,9 @@ TOLD_EDGE =   8.0
 TOLD_MOST = 900.0
 TOLD_PAD  =  12.0
 TOLD_LINE =  20.0
+# From a scroll bar to its pane's edge, beyond what sizes the window, and its height at least.
+SLIDE_EDGE  =  6.0
+SLIDE_LEAST = 24.0
 
 @[Link("gdi32")]
 lib ::LibGdi
@@ -191,6 +195,20 @@ pub class Renderer
     @note
   end
 
+  # The pane whose scroll bar is seen.
+  pub def scrolled=(v : View?) : Nil
+    @all = true unless @scrolled.nil?
+    @scrolled = v
+  end
+
+  # Where the scroll bar of that one is, or nil: all there is of it is seen.
+  pub def slide(v : View, t : Term) : Area?
+    return nil if t.above == 0
+    w = @s.scroll_width * k
+    y, h = thumb((v.rows * cell_h).to_f64, t.rows, t.above, t.view, SLIDE_LEAST * k)
+    Area.new(v.room.x + v.room.w - w - SLIDE_EDGE * k, v.y + y, w, h)
+  end
+
   pub def question=(@question : Question?) : Nil
     @all = true
   end
@@ -271,7 +289,7 @@ pub class Renderer
   # cursor is not to be seen now.
   pub def draw(all : Array(Tuple(View, Term)), front : Int32, focused : Bool, blink : Bool) : Nil
     # What changes may be under it.
-    @all = true if @question || @address
+    @all = true if @question || @address || @scrolled
     whole = @all
     if whole
       @clear = @s.opacity < 1
@@ -280,6 +298,7 @@ pub class Renderer
     end
     all.each_with_index { |p, i| draw_view(p[0], p[1], i == front, focused, blink, whole) }
     return unless @all
+    all.each { |p| paint_slide(p[0], p[1]) if p[0] == @scrolled }
     paint_bar
     paint_told
     paint_question
@@ -326,6 +345,11 @@ pub class Renderer
     paint_bar
     copy(0, 0, @sheet.w, b.top)
     copy(0, @sheet.h - b.low, @sheet.w, b.low) if b.low > 0
+  end
+
+  def paint_slide(v : View, t : Term) : Nil
+    a = slide(v, t)
+    canvas.round(a.x, a.y, a.w, a.h, a.w / 2, @s.bar.scroll) if a
   end
 
   def paint_told : Nil
@@ -612,6 +636,7 @@ pub class Renderer
   @edge_line : UInt8* = Pointer(UInt8).new(0_u64)
   @edge_in : UInt8* = Pointer(UInt8).new(0_u64)
   @edge_was : UInt32* = Pointer(UInt32).new(0_u64)
+  @scrolled : View? = nil
   # Of a terminal that has the window for itself.
   @only : View = View.new
   # Where a link leads, its lines, and whether they are at the upper edge.

@@ -156,6 +156,9 @@ nobody. A shell that marks its commands (OSC 133) tells it of all of them.
 | `window-padding-bottom` | `16` | The same below. It becomes more when no further line fits. |
 | `window-columns` | `120` | How many characters wide a new window is, from 10 to 1000. |
 | `window-rows` | `30` | How many lines high, from 2 to 500. |
+| `scroll-bar` | `auto` | `auto`: a pane has a thin one at its right side while you scroll, and for a second after that or as long as the mouse is over it. It can be dragged, and a click beside it brings it there. `off`: never. |
+| `scroll-bar-width` | `6` | From 2 to 30, in pixels of a display at 100%. |
+| `scroll-bar-color` | the theme's | |
 
 An open window keeps its size when the settings change. If the font or the space around it
 changes, more or fewer characters fit.

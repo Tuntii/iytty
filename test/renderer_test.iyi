@@ -265,6 +265,30 @@ module test/renderer_test
   expect_eq({at.call(r, a.room.x, a.room.y), at.call(r, b.room.x, b.room.y)}, {behind, behind}, "round corners")
   expect_eq({at.call(r, a.room.x, 100), at.call(r, b.room.x, 100)}, {0xFF6A6A6A_u32, BACKGROUND}, "a line around the one in front")
 
+  # A pane's scroll bar, for as long as it is to be seen.
+  s = use.call("scroll-bar-width = 8\nscroll-bar-color = #00ff00")
+  barred = Renderer.new(window, 96_u32, Font.new(96_u32, s: s), s)
+  barred.resize(300, 200)
+  v = View.new
+  cols, rows = barred.seat(v, barred.area)
+  t = term(cols, rows, "a\r\n" * rows * 4)
+  high = rows * barred.cell_h
+  expect_eq barred.slide(v, term(cols, rows, "a")).nil?, true, "none where all is seen"
+  bars = ->(back : Int32) do
+    t.scroll_view(back)
+    barred.draw([{v, t}], 0, true, false)
+    (0...200).select { |y| at.call(barred, 290, y) == 0xFF00FF00_u32 }
+  end
+  expect_eq bars.call(0), [] of Int32, "not while nobody scrolls"
+  barred.scrolled = v
+  down = bars.call(0)
+  up = bars.call(1_000)
+  # Its ends are round: the first and the last pixel may be half covered.
+  expect_eq({down.size > 20, down.size, v.y + high - down[-1] <= 2}, {true, up.size, true}, "at the end")
+  expect up[0] - v.y <= 1, "at the start"
+  barred.scrolled = nil
+  expect_eq bars.call(0), [] of Int32, "gone"
+
   # At 150% letters go less often over their cells' edges.
   [96_u32, 144_u32].each do |dpi|
     # One font for both: asked twice, Windows may cover a letter a little differently.

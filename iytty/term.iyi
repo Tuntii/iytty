@@ -185,10 +185,14 @@ pub class Term
     @s.touch_all
   end
 
+  # How many lines the view can go back.
+  pub def above : Int32
+    alternate? ? 0 : @scrollback.size
+  end
+
   # Moves the view n lines back (or forward, n < 0).
   pub def scroll_view(n : Int32) : Nil
-    most = alternate? ? 0 : @scrollback.size
-    to = (@view.to_i64 + n).clamp(0_i64, most.to_i64).to_i
+    to = (@view.to_i64 + n).clamp(0_i64, above.to_i64).to_i
     return if to == @view
     @view = to
     touch_all

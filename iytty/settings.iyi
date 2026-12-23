@@ -28,7 +28,7 @@ PLACES = {"background" => BACK, "foreground" => TEXT, "cursor-color" => POINTER,
           "selection-foreground" => SELECTED_TEXT, "cursor-text-color" => POINTER_TEXT}
 
 # The colours of the title bar; without one it comes from the background and the text.
-BAR = ["title-background", "title-foreground", "tab-background", "tab-foreground", "window-border-color", "heart-color", "pane-border-color", "pane-focused-border-color"]
+BAR = ["title-background", "title-foreground", "tab-background", "tab-foreground", "window-border-color", "heart-color", "pane-border-color", "pane-focused-border-color", "scroll-bar-color"]
 HEART = 0xF0323C_u32
 
 # Every setting in the order the file made for the user has them: its name, what it is
@@ -84,6 +84,9 @@ pub KEYS = [
   {"pane-focused-border-color", "", "The line around the card you are in."},
   {"window-columns", "120", "The window's size when it opens, in characters."},
   {"window-rows", "30", ""},
+  {"scroll-bar", "auto", "auto: a pane has one while you scroll; off: never."},
+  {"scroll-bar-width", "6", "In pixels at 100% scale, from 2 to 30."},
+  {"scroll-bar-color", "", ""},
   {"shell", SHELL, "What runs in the first tab, if iytty is not told what to, and in each other tab and pane."},
   {"start-folder", "", "Where it starts; without this in the folder iytty is started in, and then in that of the pane you are in."},
   {"history", "10000", "Lines kept above the screen of each pane, from 0 to 1000000."},
@@ -132,6 +135,8 @@ pub class Settings
   getter inner_y : Int32 = 8
   getter gap : Int32 = 8
   getter pane_radius : Float64 = 10.0
+  getter scroll_bar : Bool = true
+  getter scroll_width : Int32 = 6
   getter shell : String = SHELL
   # Empty: none.
   getter start_folder : String = ""
@@ -311,6 +316,8 @@ pub class Settings
     when "pane-padding-y"         then number(key, v, 0.0, 200.0) { |n| @inner_y = n.round.to_i }
     when "pane-gap"               then number(key, v, 0.0, 60.0) { |n| @gap = n.round.to_i }
     when "pane-radius"            then number(key, v, 0.0, 40.0) { |n| @pane_radius = n }
+    when "scroll-bar"             then choice(key, v, ["off", "auto"]) { |i| @scroll_bar = i == 1 }
+    when "scroll-bar-width"       then number(key, v, 2.0, 30.0) { |n| @scroll_width = n.round.to_i }
     when "window-columns"         then number(key, v, 10.0, 1000.0) { |n| @cols = n.round.to_i }
     when "window-rows"            then number(key, v, 2.0, 500.0) { |n| @rows = n.round.to_i }
     when "shell"
@@ -376,7 +383,7 @@ pub class Settings
 
   @faint : Float64? = nil
   # As `BAR` lists them, where the user has some.
-  @bar : Array(UInt32?) = Array(UInt32?).new(8, nil)
+  @bar : Array(UInt32?) = Array(UInt32?).new(BAR.size, nil)
 end
 
 # The colours of the title bar, of the window's edge and of what is between panes, all opaque.
@@ -398,6 +405,7 @@ pub struct BarColours
   # Between two panes, and around the card that keys go to.
   getter line : UInt32
   getter focus : UInt32
+  getter scroll : UInt32
 
   def initialize(own : Array(UInt32?), back : UInt32, fg : UInt32, cards : Bool = false)
     back |= NONE
@@ -415,6 +423,7 @@ pub struct BarColours
     @inside = blend(@ground, @heart, 20_u32)
     @line = (own[6] || blend(back, fg, 41_u32)) | NONE
     @focus = (own[7] || blend(back, fg, 125_u32)) | NONE
+    @scroll = (own[8] || blend(back, fg, 110_u32)) | NONE
     @eyes = light?(@inside) ? @tab_text : 0xFFFFFFFF_u32
   end
 end

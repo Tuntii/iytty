@@ -16,6 +16,7 @@ import iytty/console::{Console}
 import iytty/input::*
 import iytty/palette::{light?, BACK}
 import iytty/question::{Question, still, lines, first_lines}
+import iytty/scroll::{view_at}
 import iytty/settings::{Settings, FILE}
 import iytty/clusters::{Clusters}
 import iytty/links::{address}
@@ -28,6 +29,7 @@ import iytty/win/renderer::{Renderer}
 import iytty/win/shadow::{Shadow}
 import iytty/win/store::{Store}
 import iytty/win/tabs::{Tabs, Pane, CLOSING_MS}
+import iytty/win/view::{View}
 
 # A program with a window and no console. The compiler's runtime (vcruntime140.dll) does not
 # come with Windows, so these functions of it are linked in, before iyi asks for the DLL.
@@ -144,6 +146,10 @@ STILL_MS = 60.0
 SHADOW_MS = 180.0
 # From the window's edges inwards, in pixels at 100%: here the mouse sizes it.
 GRIP = 6
+# How long a scroll bar is seen after the last move, in ms, and how far beside it the mouse takes
+# hold of it, in pixels at 100%.
+SLIDE_MS = 1000.0
+BESIDE   =    6.0
 # The smallest window, likewise.
 LEAST_W = 280
 LEAST_H = 120
@@ -435,7 +441,7 @@ pub class Window
       watch = @store.watch
       handles = @tabs.waits(@timer, watch)
       # The timer ends the wait for a frame; the timeout is there should it come too soon.
-      next_ = Math.min(@changed ? due : Float64::INFINITY, Math.min(blink_at, Math.min(@reread_at, @shade_at)))
+      next_ = Math.min(@changed ? due : Float64::INFINITY, Math.min(blink_at, Math.min(@slid_until, Math.min(@reread_at, @shade_at))))
       @tabs.all.each { |h| next_ = Math.min(next_, h.due) }
       wait = next_ == Float64::INFINITY ? INFINITE : Math.max(next_ - now, 0.0).ceil.to_u32
       wait = Math.min(wait, CLOSING_MS.to_u32) if @tabs.closing?
@@ -451,6 +457,7 @@ pub class Window
         @shadow = Shadow.new(@hwnd)
         shade
       end
+      rested if now >= @slid_until
       pump
       work
       # What the program wrote last is on the screen: its calls end before it does.
@@ -552,6 +559,7 @@ pub class Window
     panes = @tabs.tab.panes
     front = 0
     panes.each_with_index { |p, i| front = i if p.number == @tabs.tab.tree.front }
+    @renderer.scrolled = slid
     @renderer.draw(panes.map { |p| {p.view, p.host.console.term} }, front, @focused, @blink)
     @changed = false
     took = now - start
@@ -767,8 +775,8 @@ pub class Window
     when WM_SETCURSOR
       return nil unless lp & 0xFFFF == HTCLIENT
       cut = @over_cut
-      return nil unless @over_bar || cut || @link
-      LibWin.SetCursor(LibWin.LoadCursorW(null, @link ? IDC_HAND : @over_bar || !cut ? IDC_ARROW : cut.level ? IDC_SIZEWE : IDC_SIZENS))
+      return nil unless @over_bar || @over_slide || cut || @link
+      LibWin.SetCursor(LibWin.LoadCursorW(null, @link && !@over_slide ? IDC_HAND : @over_bar || !cut ? IDC_ARROW : cut.level ? IDC_SIZEWE : IDC_SIZENS))
       1_i64
     when WM_MOUSELEAVE, WM_NCMOUSELEAVE
       # That it left one of the two may come after it moved in the other.
@@ -776,6 +784,7 @@ pub class Window
         @tracked = 0_u32
         hover(nil)
         @mouse = nil
+        @over_slide = false
         find_link
       end
       0_i64
@@ -801,7 +810,7 @@ pub class Window
     p.x = x
     p.y = y
     LibWin.ScreenToClient(@hwnd, pointerof(p))
-    @over_bar = false
+    @over_bar = @over_slide = false
     @over_cut = nil
     w = @renderer.sheet.w
     h = @renderer.sheet.h
@@ -821,6 +830,8 @@ pub class Window
     end
     part = @renderer.bar.at(p.x, p.y)
     unless part
+      @over_slide = q.nil? && over_slide?(p.x, p.y)
+      return HTCLIENT if @over_slide
       @over_cut = @tabs.tab.tree.cut_at(p.x, p.y, (NEAR * @renderer.k).to_i)
       return HTCLIENT
     end
@@ -1032,6 +1043,48 @@ pub class Window
   def scroll(lines : Int32) : Nil
     term.scroll_view(lines)
     @changed = true
+    return if !@s.scroll_bar || term.above == 0
+    @slid = host
+    @slid_until = now + SLIDE_MS
+  end
+
+  # ---- The scroll bar ----
+
+  # The pane that was scrolled, while its bar is seen.
+  def slid : View?
+    @tabs.tab.panes.each { |p| return p.view if p.host == @slid }
+    nil
+  end
+
+  # Nothing was scrolled for a while.
+  def rested : Nil
+    return @slid_until = now + SLIDE_MS if @over_slide || @grab
+    @slid_until = Float64::INFINITY
+    @slid = nil
+    @changed = true
+  end
+
+  def over_slide?(x : Int32, y : Int32) : Bool
+    v = slid
+    h = @slid
+    return false unless v && h
+    a = @renderer.slide(v, h.console.term)
+    return false unless a
+    x >= a.x - BESIDE * @renderer.k && x < v.room.x + v.room.w && y >= v.y && y < v.y + v.rows * @renderer.cell_h
+  end
+
+  # The mouse holds it there, or takes hold of its middle if it is elsewhere.
+  def pull(y : Int32, first : Bool = false) : Nil
+    v = slid
+    h = @slid
+    return unless v && h
+    t = h.console.term
+    a = @renderer.slide(v, t)
+    return unless a
+    @grab = y >= a.y && y < a.y + a.h ? y - a.y : a.h / 2 if first
+    t.scroll_view(view_at(y - (@grab || 0.0) - v.y, (v.rows * @renderer.cell_h).to_f64, a.h, t.above) - t.view)
+    @slid_until = now + SLIDE_MS
+    @changed = true
   end
 
   # ---- Mouse: the program's if it wants it, or else, and with Shift, for selecting ----
@@ -1117,6 +1170,12 @@ pub class Window
       LibWin.SetCapture(@hwnd)
       return
     end
+    if @over_slide
+      return if button != 0
+      pull(hi16(lp), true)
+      LibWin.SetCapture(@hwnd)
+      return
+    end
     enter(@tabs.tab.tree.at(lo16(lp), hi16(lp)))
     link = @link
     # Seen before it was pressed, so the user knows where it leads.
@@ -1153,8 +1212,8 @@ pub class Window
     end
     pressed = @pressed
     return release_bar(pressed, @renderer.bar.at(lo16(lp), hi16(lp))) if pressed && button == 0
-    if @dragged && button == 0
-      @dragged = nil
+    if (@dragged || @grab) && button == 0
+      @dragged = @grab = nil
       LibWin.ReleaseCapture
       return
     end
@@ -1173,7 +1232,8 @@ pub class Window
       @tabs.tab.tree.drag(cut, cut.level ? lo16(lp) : hi16(lp), (LEAST_PANE * @renderer.k).to_i)
       return resize
     end
-    return if @over_bar && @anchor.nil? && @held == 0
+    return pull(hi16(lp)) if @grab
+    return if (@over_bar || @over_slide) && @anchor.nil? && @held == 0
     # What moves over another pane is not for the program in this one.
     return if @anchor.nil? && @held == 0 && @tabs.tab.tree.at(lo16(lp), hi16(lp)) != @tabs.tab.tree.front
     if @anchor
@@ -1419,6 +1479,12 @@ pub class Window
   # The mouse is over the bar, and pressed that part of it.
   @over_bar : Bool = false
   @pressed : Tuple(Part, Int32)? = nil
+  # The pane whose scroll bar is seen, until when, whether the mouse is there, and how far down
+  # in the bar it holds it.
+  @slid : Host? = nil
+  @slid_until : Float64 = Float64::INFINITY
+  @over_slide : Bool = false
+  @grab : Float64? = nil
   # What is between two panes there, and what of that is dragged.
   @over_cut : Node? = nil
   @dragged : Node? = nil

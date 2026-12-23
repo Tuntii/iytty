@@ -21,7 +21,7 @@ STAY = ("theme background foreground cursor-color cursor-text-color selection-ba
   "title-font-size tab-position window-radius tab-radius heart heart-color heart-idle " \
   "heart-busy heart-failed pane-style pane-unfocused-opacity pane-padding-x pane-padding-y " \
   "pane-border-color pane-gap pane-radius pane-focused-border-color window-columns window-rows " \
-  "shell start-folder history bell confirm-close confirm-paste").split(" ")
+  "scroll-bar scroll-bar-width scroll-bar-color shell start-folder history bell confirm-close confirm-paste").split(" ")
 
 KEYS_STAY = [
   {"key-copy", "ctrl+shift+c"},
@@ -72,14 +72,14 @@ expect_eq THEMES_STAY.reject { |n| THEMES.has_key?(n) }, [] of String, "a theme 
 {
   "background-blur" => "on off", "cursor-shape" => "block bar underline", "cursor-blink" => "on off", "title-bar" => "always auto",
   "tab-position" => "top bottom", "heart" => "on off", "heart-busy" => ">_< off", "heart-failed" => "T_T off", "pane-style" => "line card",
-  "bell" => "flash sound flash,sound off", "confirm-close" => "on off", "confirm-paste" => "on off", "cursor-text-color" => "none #fff #ffffff",
+  "scroll-bar" => "auto off", "bell" => "flash sound flash,sound off", "confirm-close" => "on off", "confirm-paste" => "on off", "cursor-text-color" => "none #fff #ffffff",
   "selection-foreground" => "none", "key-copy" => "none ctrl+insert ctrl+c,ctrl+shift+x alt+plus ctrl+minus ctrl+comma ctrl+period shift+pageup f5",
 }.each do |name, words|
   words.split(" ").each { |w| expect_eq problems("#{name} = #{w}"), [] of String, "#{name} = #{w}" }
 end
 
 # How names are made.
-OF = ["window", "title", "tab", "pane", "heart", "cursor", "selection", "font", "background", "key", "confirm"]
+OF = ["scroll", "window", "title", "tab", "pane", "heart", "cursor", "selection", "font", "background", "key", "confirm"]
 BARE = ["theme", "foreground", "line-height", "shell", "start-folder", "history", "bell"] + (0..15).map { |i| "color#{i}" }
 KEYS.each do |name, value, _|
   expect BARE.includes?(name) || OF.includes?(name.split("-")[0]), "#{name} does not say what it is of"

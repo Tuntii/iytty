@@ -45,7 +45,7 @@ iytty keeps nothing anywhere else, nor in the registry.
 New ones follow the same rules.
 
 - The first word says what it is of: `window-`, `title-`, `tab-`, `pane-`, `heart-`, `cursor-`,
-  `selection-`, `font-`, `background-`, `key-`, `confirm-`. What is of all has a name of one or
+  `selection-`, `font-`, `background-`, `scroll-`, `key-`, `confirm-`. What is of all has a name of one or
   two words: `theme`, `shell`, `history`.
 - A colour ends with `-color`, `-background` or `-foreground`; `color0` to `color15`,
   `background` and `foreground` are the others.

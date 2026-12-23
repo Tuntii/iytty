@@ -1,0 +1,19 @@
+# The scroll bar: how large it is and how far down, of how many lines there are.
+
+module iytty/scroll
+
+import std/float
+import std/math::{Math}
+
+# Where it begins and how high it is, in a pane that high with so many rows, so many lines above
+# them and the view that many lines back. least: smaller it could not be taken hold of.
+pub def thumb(high : Float64, rows : Int32, above : Int32, view : Int32, least : Float64) : Tuple(Float64, Float64)
+  h = Math.min(Math.max(high * rows / (rows.to_f64 + above), least), high)
+  {(high - h) * (above - view) / Math.max(above, 1), h}
+end
+
+# The view in which it begins there.
+pub def view_at(y : Float64, high : Float64, thumb : Float64, above : Int32) : Int32
+  room = high - thumb
+  room <= 0 ? 0 : (above - y.clamp(0.0, room) / room * above).round.to_i
+end
