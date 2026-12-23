@@ -50,6 +50,8 @@ Windows. There are no plugins or ligatures.
   and inverse; two-cell characters and colour emoji.
 - **Yours.** Colours, 13 themes and your own, a clear or blurred background, the font, the
   cursor, the keys: on a settings screen or in one text file, and iytty changes at once.
+- **It can be heard.** A screen reader gets the text, the cursor, what is selected and what
+  programs write, and says no letter of a password. Tried with NVDA.
 - **One language.** There is no C here: iyi calls the console driver, Direct2D and
   DirectWrite itself.
   The core knows no operating system, so its tests run on Linux as well.
@@ -177,12 +179,12 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
   `width.iyi` has the width of each character, `keys.iyi` what keys send, `palette.iyi` the
   colours, `links.iyi` finds addresses, `themes.iyi` those of the themes, `ink.iyi` puts letters on them, `settings.iyi`
   reads the settings file, `edit.iyi` changes a line of it, `options.iyi` lists the settings by pages, `page.iyi` is the screen for them, `field.iyi` a line one types there, `shortcuts.iyi` its keys, `command.iyi` finds what to run and what to call it. `bar.iyi` is
-  the title bar, `panes.iyi` how a tab is divided, `question.iyi` the box in which iytty asks, `scroll.iyi` knows how far down a scroll bar is, `find.iyi` looks for text and is the box for that, `shapes.iyi` draws round things, the heart too, and `mood.iyi` knows its face.
+  the title bar, `panes.iyi` how a tab is divided, `question.iyi` the box in which iytty asks, `scroll.iyi` knows how far down a scroll bar is, `find.iyi` looks for text and is the box for that, `reader.iyi` goes through the text as a screen reader does, `shapes.iyi` draws round things, the heart too, and `mood.iyi` knows its face.
 - `iytty/win/`: `driver.iyi` exchanges messages with the console driver, `host.iyi` starts the
   shell and hands its calls to the core, `font.iyi` gets the letters from DirectWrite and
   emoji from Direct2D, `names.iyi` writes the names in the bar, `renderer.iyi` puts frames
   together in memory, `shadow.iyi` is the window's shadow, `store.iyi` finds the settings file,
-  writes it and notices when it changes, `version.iyi` says the version, `crash.iyi` what went wrong if iytty itself did, `tabs.iyi` answers the shells of all panes by turns, `view.iyi` is what the frame has of one,
+  writes it and notices when it changes, `version.iyi` says the version, `crash.iyi` what went wrong if iytty itself did, `tabs.iyi` answers the shells of all panes by turns, `view.iyi` is what the frame has of one, `access.iyi` answers screen readers,
   `window.iyi` is the window and its one thread. `iytty.res` is `assets/iytty.ico` as the
   linker takes it, made by `rc iytty.rc`.
 
@@ -313,7 +315,6 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
   and one that asks for more columns gets a wider window. A window that fills the display keeps
   its size.
 - Escape sequences work for programs that did not ask for them too, where Windows prints them.
-- A screen reader cannot read what is in the window yet.
 - Blinking and overlined text, rectangles, margins at the sides and images are not
   there.
 - A program that sets the console's font is told it worked, and nothing changes.
@@ -325,6 +326,10 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
   unless the program made it a link.
 - What Ctrl and + or - changed is gone when iytty is closed; `font-size` in the settings
   stays.
+- A screen reader is told of the text and nothing else yet: not of the tabs, the buttons, the
+  search box, questions or the settings, nor of colours. Narrator and JAWS were not tried.
+- To screen readers the text is a `TermControl`, as that of Windows Terminal: by that name NVDA
+  knows that letters which do not show are a password. A star is said with what comes after it.
 - Behind a clear window, blur is Windows' own: on Windows 11 it may be a plain grey, when the
   window is not in front, on battery, or where transparency effects are off.
 

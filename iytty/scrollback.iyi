@@ -472,6 +472,12 @@ pub class Scrollback
       into.fill(Cell.new)
       return false
     end
+    c = holder(n)
+    unpack(c, (n - c.first).to_i, into)
+  end
+
+  # The chunk line n is in.
+  def holder(n : Int64) : Chunk
     lo = 0
     hi = @chunks.size - 1
     while lo < hi
@@ -482,8 +488,52 @@ pub class Scrollback
         hi = mid - 1
       end
     end
-    c = @chunks[lo]
-    unpack(c, (n - c.first).to_i, into)
+    @chunks[lo]
+  end
+
+  # How many bytes line n takes, which is never less than its text has in UTF-16.
+  pub def bytes_of(n : Int64) : Int32
+    c = holder(n)
+    k = (n - c.first).to_i
+    c.stop(k) - c.offset(k)
+  end
+
+  # Puts the text of line n in UTF-16 at `to`, which has room for `bytes_of` it, without the blanks
+  # at its end if it does not go on. How long it is, and whether it goes on. Many times as fast as
+  # by its cells: a screen reader asks for all lines at once.
+  pub def text(n : Int64, to : UInt16*) : Tuple(Int32, Bool)
+    c = holder(n)
+    k = (n - c.first).to_i
+    d = c.data
+    at = c.offset(k)
+    stop = c.stop(k)
+    head = get16(d, at)
+    at += 2
+    stop -= 2 + get16(d, stop - 2) * RUN if head & STYLED != 0
+    wrapped = head & WRAPPED != 0
+    unless wrapped
+      while stop > at && d[stop - 1] == 32
+        stop -= 1
+      end
+    end
+    i = 0
+    while at < stop
+      cp = d[at].to_i
+      if cp < 0x80
+        at &+= 1
+      else
+        cp = character(d, at, stop)
+        at &+= length(cp)
+        if cp >= 0x10000
+          to[i] = (0xD7C0 + (cp >> 10)).unsafe_to_u16
+          i &+= 1
+          cp = 0xDC00 | (cp & 0x3FF)
+        end
+      end
+      to[i] = cp.unsafe_to_u16
+      i &+= 1
+    end
+    {i, wrapped}
   end
 
   def unpack(c : Chunk, k : Int32, into : Slice(Cell)) : Bool

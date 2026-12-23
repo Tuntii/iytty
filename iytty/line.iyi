@@ -21,6 +21,8 @@ pub HISTORY = 50
 pub class Line
   getter text : Array(Char)
   getter at : Int32
+  # What is typed shows.
+  getter echo : Bool
 
   # `initial`: what the program has already written there, for the user to go on with.
   # history: the lines read before, the oldest first, and at most so many.
