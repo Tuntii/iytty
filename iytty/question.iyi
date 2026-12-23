@@ -1,0 +1,147 @@
+# What the window asks before it does something: a box in its middle that looks as the bar does,
+# with a button that does it and one that does not.
+
+module iytty/question
+
+import std/enumerable
+import std/float
+import std/math::{Math}
+import iytty/palette::{light?, NONE}
+import iytty/settings::{Settings}
+import iytty/shapes::*
+
+# In pixels at 100%: around what is in the box, the heart and what is next to it, a line of text,
+# a button, and how wide each may be.
+PAD    = 16.0
+HEART  = 26.0
+NEXT   = 12.0
+LINE   = 20.0
+ABOVE  = 12.0
+BUTTON = 30.0
+SMALL  = 84.0
+LEAST  = 320.0
+MOST   = 520.0
+# From the box to the window's edge, at least.
+EDGE = 4.0
+
+WHITE = 0xFFFFFFFF_u32
+
+pub struct Area
+  getter x : Float64
+  getter y : Float64
+  getter w : Float64
+  getter h : Float64
+
+  def initialize(@x : Float64, @y : Float64, @w : Float64, @h : Float64)
+  end
+
+  pub def has?(px : Int32, py : Int32) : Bool
+    px >= @x && px < @x + @w && py >= @y && py < @y + @h
+  end
+end
+
+pub class Question
+  # The question itself, and lines about it.
+  getter asks : String
+  getter said : Array(String)
+  # Its two buttons: what they say, and where they are.
+  getter names : Array(String)
+  getter buttons : Array(Area) = [] of Area
+  getter box : Area = Area.new(0.0, 0.0, 0.0, 0.0)
+  # What the first one does.
+  getter does : Proc(Nil)
+  # The one Enter presses, the one the mouse is over, and whether the mouse holds it down.
+  property at : Int32 = 0
+  property hot : Int32? = nil
+  property held : Bool = false
+  # So many of the lines there is room for.
+  getter shown : Int32 = 0
+
+  def initialize(@asks : String, @said : Array(String), name : String, @does : Proc(Nil))
+    @names = [name, "Cancel"]
+  end
+
+  # What a key answers; nil: nothing. Tab and the arrows go to the other button.
+  pub def key(vk : Int32) : Bool?
+    case vk
+    when 0x0D, 0x20 then @at == 0
+    when 0x1B       then false
+    when 0x09, 0x25, 0x27
+      @at = 1 - @at
+      nil
+    else nil
+    end
+  end
+
+  # The button there.
+  pub def over(x : Int32, y : Int32) : Int32?
+    @buttons.each_with_index { |b, i| return i if b.has?(x, y) }
+    nil
+  end
+
+  # Finds its place in a window of that size; k: pixels to one at 100%. The block tells how
+  # wide a text is.
+  pub def lay(@s : Settings, k : Float64, w : Int32, h : Int32, & : String -> Int32) : Nil
+    @k = k
+    side = @s.heart ? (HEART + NEXT) * k : 0.0
+    @wide = [] of Float64
+    each = @names.map do |n|
+      @wide << (yield n).to_f64
+      Math.max(@wide[-1] + 28 * k, SMALL * k)
+    end
+    text = (yield @asks).to_f64
+    @said.each { |l| text = Math.max(text, (yield l).to_f64) }
+    wide = (text + side + 2 * PAD * k).clamp(LEAST * k, MOST * k)
+    wide = Math.min(wide, w - 2 * EDGE * k)
+    least = (2 * PAD + LINE + ABOVE + BUTTON) * k
+    @shown = ((h - 2 * EDGE * k - least) / (LINE * k)).floor.to_i.clamp(0, @said.size)
+    high = least + @shown * LINE * k
+    @box = Area.new(((w - wide) / 2).floor, ((h - high) / 2).floor, wide.round, high.round)
+    x = @box.x + @box.w - PAD * k - each[1]
+    y = @box.y + @box.h - (PAD + BUTTON) * k
+    @buttons = [Area.new(x - 8 * k - each[0], y, each[0], BUTTON * k), Area.new(x, y, each[1], BUTTON * k)]
+  end
+
+  # The block puts text there, as for the bar.
+  pub def draw(c : Canvas, & : String, Float64, Float64, Float64, UInt32 -> Nil) : Nil
+    p = @s.bar
+    k = @k
+    b = @box
+    r = Math.min(@s.tab_radius * k, b.h / 2)
+    line = Math.max(k.round, 1.0)
+    c.round(b.x, b.y, b.w, b.h, r, p.edge)
+    c.round(b.x + line, b.y + line, b.w - 2 * line, b.h - 2 * line, Math.max(r - line, 0.0), p.tab)
+    x = b.x + PAD * k
+    y = b.y + (PAD + LINE / 2) * k
+    if @s.heart
+      face = @s.faces[1] == "off" ? @s.faces[0] : @s.faces[1]
+      c.heart(x, y - HEART / 2 * k, HEART * k, face, p.heart, p.inside, p.eyes)
+      x += (HEART + NEXT) * k
+    end
+    room = Math.max(b.x + b.w - PAD * k - x, 1.0)
+    yield @asks, x, y, room, p.tab_text
+    @shown.times { |i| yield @said[i], x, y + (i + 1) * LINE * k, room, p.text }
+    @buttons.each_with_index do |o, i|
+      # The one that Enter presses has the heart's colour.
+      under = i == @at ? p.heart : blend(p.tab, p.tab_text, 30_u32)
+      over = i == @at ? (light?(p.heart) ? NONE : WHITE) : p.tab_text
+      under = blend(under, over, 30_u32) if @hot == i
+      c.round(o.x, o.y, o.w, o.h, Math.min(@s.tab_radius * k, o.h / 2), under)
+      w = Math.min(@wide[i], o.w)
+      yield @names[i], o.x + (o.w - w) / 2, o.y + o.h / 2, w, over
+    end
+  end
+
+  @s : Settings = Settings.new
+  @k : Float64 = 1.0
+  # How wide the buttons' names are.
+  @wide : Array(Float64) = [] of Float64
+end
+
+# "ping, vim and 2 more are still running."
+pub def still(names : Array(String)) : String
+  n = names.size
+  names = names[0, 3] + ["#{n - 3} more"] if n > 4
+  all = names.size == 1 ? names[0] : "#{names[0, names.size - 1].join(", ")} and #{names[-1]}"
+  "#{all} #{n == 1 ? "is" : "are"} still running."
+end

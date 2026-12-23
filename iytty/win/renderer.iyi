@@ -12,6 +12,7 @@ import iytty/cell::*
 import iytty/clusters::{Clusters}
 import iytty/panes::{Rect}
 import iytty/palette::{colours, BACK, POINTER, POINTER_TEXT, SELECTION, SELECTED_TEXT, NONE}
+import iytty/question::{Question}
 import iytty/settings::{Settings}
 import iytty/shapes::{Canvas, away, blend, cover}
 import iytty/term::{Term, CursorShape, MAX_COLS}
@@ -66,6 +67,8 @@ pub class Renderer
   getter bar : Bar
   # The room between panes.
   property cuts : Array(Rect) = [] of Rect
+  # What the window asks, if anything, over all of it.
+  getter question : Question? = nil
 
   def initialize(@hwnd : Void*, @dpi : UInt32, @font : Font = Font.new(dpi), @s : Settings = Settings.new)
     @bar = Bar.new(@s, @dpi / 96.0)
@@ -181,6 +184,10 @@ pub class Renderer
     @note
   end
 
+  pub def question=(@question : Question?) : Nil
+    @all = true
+  end
+
   # Everything is drawn anew: another terminal is shown.
   pub def anew : Nil
     @all = true
@@ -222,6 +229,8 @@ pub class Renderer
   # Draws what changed since the last frame. Keys go to the front one of them; blink: its
   # cursor is not to be seen now.
   pub def draw(all : Array(Tuple(View, Term)), front : Int32, focused : Bool, blink : Bool) : Nil
+    # What changes may be under it.
+    @all = true if @question
     whole = @all
     if whole
       @clear = @s.opacity < 1
@@ -231,6 +240,7 @@ pub class Renderer
     all.each_with_index { |p, i| draw_view(p[0], p[1], i == front, focused, blink, whole) }
     return unless @all
     paint_bar
+    paint_question
     show
     @all = false
   end
@@ -270,10 +280,18 @@ pub class Renderer
   # The bar alone, after a change there.
   pub def show_bar : Nil
     b = @bar
-    return if b.top == 0 || @all
+    return if b.top == 0 || @all || @question
     paint_bar
     copy(0, 0, @sheet.w, b.top)
     copy(0, @sheet.h - b.low, @sheet.w, b.low) if b.low > 0
+  end
+
+  def paint_question : Nil
+    q = @question
+    return unless q
+    c = canvas
+    q.lay(@s, k, @sheet.w, @sheet.h) { |s| @names.width(s) }
+    q.draw(c) { |s, x, y, w, colour| @names.draw(c, s, x, y, w, colour) }
   end
 
   def paint_bar : Nil
@@ -349,13 +367,19 @@ pub class Renderer
     v.ground = seen_through(v.back)
     v.mark = front ? v.pointer | OPAQUE : blend(v.back | OPAQUE, v.pointer | OPAQUE, @faint)
     r = v.room
+    had = v.cols * v.rows
     # The pane may be too small for them.
     v.cols = Math.max(Math.min(t.cols, (r.x + r.w - v.x) // cell_w), 0)
     v.rows = Math.max(Math.min(t.rows, (r.y + r.h - v.y) // cell_h), 0)
     n = v.cols * v.rows
-    v.shown = Pointer(Look).malloc(n.to_u64)
-    v.reach = Pointer(UInt8).malloc(n.to_u64)
-    n.times { |i| v.shown[i] = Look.new(0_u32, 0_u32, v.ground) }
+    unless n == had
+      v.shown = Pointer(Look).malloc(n.to_u64)
+      v.reach = Pointer(UInt8).malloc(n.to_u64)
+    end
+    n.times do |i|
+      v.shown[i] = Look.new(0_u32, 0_u32, v.ground)
+      v.reach[i] = 0_u8
+    end
     if @s.cards
       canvas.card(r.x, r.y, r.w, r.h, @s.pane_radius * k, v.ground, seen_through(@s.bar.ground), front && !@cuts.empty? ? @s.bar.focus | OPAQUE : nil, Math.max(k.round.to_i, 1))
     else

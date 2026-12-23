@@ -10,6 +10,7 @@ module test/renderer_test
   import iytty/clusters::{Clusters}
   import iytty/palette::{BACK, POINTER, COLOURS}
   import iytty/panes::{Panes}
+  import iytty/question::{Question}
   import iytty/settings::{Settings}
   import iytty/term::{Term, Place}
   import iytty/win/font::{Font, Smoothing}
@@ -305,6 +306,27 @@ module test/renderer_test
       end
     end
   end
+
+  # A question is over what changes, and leaves nothing behind.
+  asked = Renderer.new(window, 96_u32, font)
+  plain = Renderer.new(window, 96_u32, font)
+  under = term(60, 20, "what is under it " * 40)
+  {asked, plain}.each { |x| x.resize(60 * x.cell_w + 2 * x.pad_x, 20 * x.cell_h + x.pad_y + x.pad_low) }
+  asks = Question.new("Close?", ["ping is still running."], "Close", ->{ nil })
+  asked.question = asks
+  asked.draw(under, true)
+  first = Array(UInt32).new(asked.sheet.w * asked.sheet.h) { |i| asked.sheet.pixels[i] }
+  plain.draw(under, true)
+  expect difference(asked, plain) != nil && asks.box.has?(asked.sheet.w // 2, asked.sheet.h // 2), "it is seen"
+  3.times { asked.draw(feed(under, "\e[H"), true) }
+  first.each_with_index do |was, i|
+    expect was == asked.sheet.pixels[i] || !asks.box.has?(i % asked.sheet.w, i // asked.sheet.w), "drawn again it looks the same, pixel #{i}"
+  end
+  asked.question = nil
+  feed(under, "\e[10;1Hchanged meanwhile")
+  asked.draw(under, true)
+  plain.draw(under, true)
+  expect_eq difference(asked, plain), nil, "it is gone"
 
   # Two panes, each drawn only where it changed.
   font = Font.new(96_u32)

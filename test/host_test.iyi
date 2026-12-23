@@ -170,6 +170,56 @@ module test/host_test
     close(h, "cmd")
   end
 
+  # What closing would cut off.
+  if "running".includes?(only)
+    runs = ->(h : Host, want : Array(String), what : String) do
+      start = Time.monotonic
+      loop do
+        h.wait(20)
+        h.work(20.0)
+        h.look(true, Time.monotonic.total_milliseconds)
+        break if h.running == want || (Time.monotonic - start).total_seconds > 10
+      end
+      got = h.running
+      h.close unless got == want
+      expect_eq got, want, "#{what}: #{text(h.console.term)}"
+    end
+    {"cmd.exe /k prompt $g$s", "powershell.exe -NoLogo -NoProfile"}.each do |shell|
+      h = start(shell)
+      see(h, ">", "#{shell}: its prompt")
+      quiet(h)
+      runs.call(h, [] of String, "#{shell} at its prompt")
+      type(h, "ping -n 60 127.0.0.1\r")
+      runs.call(h, ["ping"], "#{shell} and ping")
+      press(h, 0x43, LEFT_CTRL, 3)
+      runs.call(h, [] of String, "#{shell} after ping")
+      # It may throw away what comes before it reads again.
+      quiet(h)
+      # Another shell in it is no more to lose than the first.
+      type(h, "cmd.exe /k prompt inner:\r")
+      see(h, "|inner:", "#{shell}: a shell in it")
+      runs.call(h, [] of String, "#{shell} and a shell in it")
+      type(h, "exit\r")
+      quiet(h)
+      # A command of its own, and another of the same name.
+      type(h, shell.starts_with?("cmd") ? "cmd /c \"for /l %i in (1,0,2) do @rem\"\r" : "Start-Sleep 60\r")
+      runs.call(h, [shell.starts_with?("cmd") ? "cmd" : "powershell"], "#{shell} at work")
+      close(h, shell)
+    end
+    h = start("ping.exe -n 60 127.0.0.1")
+    see(h, "127", "ping")
+    runs.call(h, ["ping"], "no shell")
+    close(h, "ping")
+    bash = "C:/Program Files/Git/bin/bash.exe"
+    if File.exists?(bash)
+      h = start("\"#{bash}\" --norc --noprofile -i")
+      see(h, "$", "bash's prompt")
+      quiet(h)
+      runs.call(h, [] of String, "bash, which is there twice")
+      close(h, "bash")
+    end
+  end
+
   if "files and doskey".includes?(only)
     h = start("cmd.exe /k prompt $g$s")
     see(h, ">", "cmd's prompt")

@@ -31,6 +31,11 @@ pub def program(line : String) : String
   name.ends_with?(".exe") ? name[0, name.bytesize - 4] : name
 end
 
+# Whether a program is a shell: at its prompt there is nothing to lose.
+pub def shell?(program : String) : Bool
+  ["powershell", "pwsh", "cmd", "bash", "sh", "zsh", "fish", "nu", "wsl"].includes?(program)
+end
+
 # The folder in PowerShell's usual prompt, `PS C:\\Users> `, or nil. It tells Windows of none.
 pub def prompt_folder(line : String) : String?
   return nil unless line.starts_with?("PS ")

@@ -15,6 +15,7 @@ import iytty/command::{SHELL}
 import iytty/console::{Console}
 import iytty/input::*
 import iytty/palette::{light?, BACK}
+import iytty/question::{Question, still}
 import iytty/settings::{Settings, FILE}
 import iytty/clusters::{Clusters}
 import iytty/shortcuts::{Action, WITH_CTRL, WITH_ALT, WITH_SHIFT}
@@ -48,6 +49,7 @@ lib ::LibIytty
   fun VkKeyScanW(unit : UInt16) : Int16
   fun MessageBeep(kind : UInt32) : Int32
   fun FlashWindow(hwnd : Void*, on : Int32) : Int32
+  fun SetForegroundWindow(hwnd : Void*) : Int32
   fun GetSystemMetrics(index : Int32) : Int32
   fun GetSystemMetricsForDpi(index : Int32, dpi : UInt32) : Int32
   fun GetDpiForSystem : UInt32
@@ -290,7 +292,9 @@ pub class Window
   def shell(cols : Int32, rows : Int32, folder : String?, clusters : Clusters) : Host | ConsoleError
     h = Host.start(@s.shell, cols, rows, folder, clusters)
     @no_shell = h.is_a?(ConsoleError) ? h.message : ""
-    h.is_a?(ConsoleError) && @s.shell != SHELL ? Host.start(SHELL, cols, rows, folder, clusters) : h
+    h = Host.start(SHELL, cols, rows, folder, clusters) if h.is_a?(ConsoleError) && @s.shell != SHELL
+    h.chosen = true if h.is_a?(Host)
+    h
   end
 
   # The folder the user wants shells to start in; nil: none.
@@ -581,7 +585,7 @@ pub class Window
     return framed if framed
     case msg
     when WM_CLOSE
-      @quit = true
+      leave(@tabs.all)
       return 0_i64
     when WM_ERASEBKGND
       return 1_i64
@@ -632,10 +636,10 @@ pub class Window
       return 0_i64
     when WM_MOUSEMOVE
       hover(@anchor || @held != 0 ? nil : @renderer.bar.at(lo16(lp), hi16(lp)), 0x2_u32)
-      moved(wp, lp)
+      @renderer.question ? point(lo16(lp), hi16(lp)) : moved(wp, lp)
       return 0_i64
     when WM_MOUSEWHEEL
-      wheel(wp, lp)
+      wheel(wp, lp) unless @renderer.question
       return 0_i64
     end
     LibWin.DefWindowProcW(@hwnd, msg, wp, lp)
@@ -782,6 +786,11 @@ pub class Window
       above = p.y < 2 * g ? 1 : p.y >= h - 2 * g ? 2 : 0 if side > 0
       return HTLEFT - 1 + 3 * above + side if side > 0 || above > 0
     end
+    q = @renderer.question
+    if q && q.box.has?(p.x, p.y)
+      @over_bar = true
+      return HTCLIENT
+    end
     part = @renderer.bar.at(p.x, p.y)
     unless part
       @over_cut = @tabs.tab.tree.cut_at(p.x, p.y, (NEAR * @renderer.k).to_i)
@@ -890,15 +899,70 @@ pub class Window
   def close(h : Host) : Nil
     i = @tabs.index(h)
     return unless i
+    # What it was about may be gone.
+    @renderer.question = nil
     return @quit = true if @tabs.all.size == 1
     seen = i == @tabs.at
     @tabs.close(h)
     seen ? shown : name_tabs
+    @changed = true
   end
 
   # With all its panes.
   def close_tab(i : Int32) : Nil
-    @tabs.tabs[i].panes.map { |p| p.host }.each { |h| close(h) }
+    leave(@tabs.tabs[i].panes.map { |p| p.host })
+  end
+
+  # ---- Questions ----
+
+  # Closes these, all of the window, of a tab or of a pane, or asks first if that would cut off
+  # a program.
+  def leave(all : Array(Host)) : Nil
+    names = @s.confirm_close ? all.flat_map { |h| h.running }.uniq : [] of String
+    return part(all) if names.empty?
+    i = @tabs.index(all[0]) || @tabs.at
+    what = all.size == @tabs.all.size ? "the window" : all.size == @tabs.tabs[i].panes.size ? "this tab" : "this pane"
+    # The one it is about is to be seen.
+    show(i) if what == "this tab"
+    ask(Question.new("Close #{what}?", [still(names)], "Close", ->{ part(all) }))
+  end
+
+  def part(all : Array(Host)) : Nil
+    return @quit = true if all.size >= @tabs.all.size
+    all.each { |h| close(h) }
+  end
+
+  def ask(q : Question) : Nil
+    LibWin.ShowWindow(@hwnd, SW_RESTORE) if LibIytty.IsIconic(@hwnd) != 0
+    # The taskbar can close a window that is behind others.
+    LibIytty.SetForegroundWindow(@hwnd)
+    @renderer.question = q
+    @changed = true
+  end
+
+  def answer(yes : Bool) : Nil
+    q = @renderer.question
+    @renderer.question = nil
+    @changed = true
+    q.does.call if q && yes
+  end
+
+  # The mouse moved while there is a question.
+  def point(x : Int32, y : Int32) : Nil
+    q = @renderer.question
+    return if q.nil? || q.over(x, y) == q.hot
+    q.hot = q.over(x, y)
+    @changed = true
+  end
+
+  # A press next to the box takes the question away.
+  def press_question(q : Question, x : Int32, y : Int32, twice : Bool) : Nil
+    i = q.over(x, y)
+    q.held = !i.nil?
+    q.at = i if i
+    @changed = true
+    # The second press of a double click on what made it ask is no answer.
+    answer(false) unless twice || q.box.has?(x, y)
   end
 
   # Another one is in front.
@@ -933,7 +997,7 @@ pub class Window
     when Part::Plus     then another
     when Part::Close    then close_tab(part[1]) if part[1] < @tabs.tabs.size
     when Part::Minimize then LibWin.ShowWindow(@hwnd, SW_MINIMIZE)
-    when Part::Exit     then @quit = true
+    when Part::Exit     then leave(@tabs.all)
     end
   end
 
@@ -974,6 +1038,11 @@ pub class Window
   end
 
   def press(button : Int32, wp : UInt64, lp : Int64, twice : Bool) : Nil
+    q = @renderer.question
+    if q
+      press_question(q, lo16(lp), hi16(lp), twice) if button == 0
+      return
+    end
     part = @renderer.bar.at(lo16(lp), hi16(lp))
     return press_bar(part, button) if part
     cut = @over_cut
@@ -1001,6 +1070,12 @@ pub class Window
 
   # Whoever got the press gets the release, whatever Shift is now.
   def release(button : Int32, wp : UInt64, lp : Int64) : Nil
+    q = @renderer.question
+    if q && q.held && button == 0
+      q.held = false
+      answer(q.at == 0) if q.over(lo16(lp), hi16(lp)) == q.at
+      return
+    end
     pressed = @pressed
     return release_bar(pressed, @renderer.bar.at(lo16(lp), hi16(lp))) if pressed && button == 0
     if @dragged && button == 0
@@ -1098,6 +1173,13 @@ pub class Window
       @renderer.note = [] of String
       @changed = true
     end
+    q = @renderer.question
+    if down && q
+      # A key held since before it was asked answers nothing.
+      yes = msg.lparam >> 30 & 1 != 0 ? nil : q.key(vk)
+      yes.nil? ? (@changed = true) : answer(yes)
+      return true
+    end
     return true if down && own(vk, alt)
     # The characters a key makes are in the queue once this returns.
     LibWin.TranslateMessage(pointerof(msg))
@@ -1136,7 +1218,7 @@ pub class Window
     when Action::Copy    then copy
     when Action::Paste   then paste
     when Action::NewTab  then another
-    when Action::Close   then close(host)
+    when Action::Close   then leave([host])
     when Action::NextTab, Action::PreviousTab
       return false if n == 1
       show((@tabs.at + (a.next_tab? ? 1 : n - 1)) % n)
@@ -1174,6 +1256,7 @@ pub class Window
   end
 
   def typed(r : Record) : Nil
+    return if @renderer.question
     newest
     host.entered(now) if r.vk == 0x0D && r.down?
     console.key(r)

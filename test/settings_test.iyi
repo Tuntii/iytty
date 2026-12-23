@@ -130,7 +130,8 @@ s = read("shell = wsl.exe ~ -d Debian\nstart-folder = \"C:\\a b\"\nhistory = 0\n
 expect_eq({s.shell, s.start_folder, s.history, s.sound, s.flash}, {"wsl.exe ~ -d Debian", "C:\\a b", 0, true, true}, "all of it")
 s = read("bell = sound")
 expect_eq({s.sound, s.flash}, {true, false}, "a sound alone")
-["shell =", "history = -1", "history = all", "bell = on"].each { |l| wrong(l) }
+expect_eq({read("").confirm_close, read("confirm-close = off").confirm_close}, {true, false}, "it asks unless told not to")
+["shell =", "history = -1", "history = all", "bell = on", "confirm-close = no"].each { |l| wrong(l) }
 
 # As editors write files.
 expect_eq read(plain("\u{FEFF}rows = 40")).rows, 40, "UTF-8 with a mark"

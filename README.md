@@ -66,7 +66,7 @@ so Windows may ask before it runs it the first time.
 | | |
 |---|---|
 | New tab | Ctrl+Shift+T, or the +: your shell, in the folder of the tab in front |
-| Close a tab | its ×, or the middle button, or Ctrl+Shift+W in its only pane; the last one closes the window |
+| Close a tab | its ×, or the middle button, or Ctrl+Shift+W in its only pane; the last one closes the window. If a program runs there, iytty asks first: Enter closes, Esc does not |
 | Another tab | Ctrl+Tab, Ctrl+Shift+Tab; the left Ctrl and Alt with 1 to 8, and 9 for the last |
 | Another pane | Alt+Shift+D where there is more room; Alt+Shift and + to the right, - below |
 | Go to a pane | Alt and the arrow keys, or click it |
@@ -154,7 +154,7 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
   `width.iyi` has the width of each character, `keys.iyi` what keys send, `palette.iyi` the
   colours, `themes.iyi` those of the themes, `ink.iyi` puts letters on them, `settings.iyi`
   reads the settings file, `shortcuts.iyi` its keys, `command.iyi` finds what to run and what to call it. `bar.iyi` is
-  the title bar, `panes.iyi` how a tab is divided, `shapes.iyi` draws round things, the heart too, and `mood.iyi` knows its face.
+  the title bar, `panes.iyi` how a tab is divided, `question.iyi` the box in which iytty asks, `shapes.iyi` draws round things, the heart too, and `mood.iyi` knows its face.
 - `iytty/win/`: `driver.iyi` exchanges messages with the console driver, `host.iyi` starts the
   shell and hands its calls to the core, `font.iyi` gets the letters from DirectWrite and
   emoji from Direct2D, `names.iyi` writes the names in the bar, `renderer.iyi` puts frames
@@ -244,7 +244,8 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
 
 - There are 30 panes at most, in all tabs. Tabs cannot be moved, nor panes to another tab.
 - A program in a window with panes cannot size it.
-- A tab or a pane closes without asking, whatever runs in it.
+- Before it closes a pane, a tab or the window, iytty asks if a program runs there. It does not
+  see what runs inside of `wsl` or on the other side of `ssh`; `ssh` itself counts as a program.
 - PowerShell does not tell Windows which folder it is in; iytty reads it off its usual prompt,
   `PS C:\Users>`. With another prompt its tab shows no folder, and a new tab opens where the
   shell was started, unless the prompt tells of it (OSC 9;9).

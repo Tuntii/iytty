@@ -10,7 +10,7 @@ import std/time::{Time}
 import github.com/tuntii/kilim/kilim/win32::{com, from_wide, null, wide, WS_POPUP}
 import iytty/bar::{Label}
 import iytty/clusters::{Clusters}
-import iytty/command::{called, folder?, program, prompt_folder}
+import iytty/command::{called, folder?, program, prompt_folder, shell?}
 import iytty/console::{Console, Reply, INPUT}
 import iytty/mood::{Mood, Face, Mark}
 import iytty/win/driver::*
@@ -71,6 +71,8 @@ pub class Host
   getter mood : Mood = Mood.new
   # What its tab says.
   getter label : Label = Label.new
+  # The program is the shell the user chose, whatever it is.
+  property chosen : Bool = false
 
   pub def self.start(command : String, cols : Int32, rows : Int32, folder : String? = nil, clusters : Clusters = Clusters.new) : Host | ConsoleError
     d = Driver.open
@@ -132,6 +134,16 @@ pub class Host
   def shell : String?
     c = @console.clients[-1]?
     c ? c.app : nil
+  end
+
+  # The programs that would be cut off if this console closed, by their names. A shell counts,
+  # one within another too, only while it has something to do.
+  pub def running : Array(String)
+    own = @chosen ? shell : nil
+    names = @console.clients.map { |c| c.app == own ? "" : program("\"#{c.app}\"") }
+    others = names.select { |n| !n.empty? && !shell?(n) }
+    return others unless others.empty?
+    @mood.face.busy? && !names.empty? ? [names[0].empty? ? @program : names[0]] : [] of String
   end
 
   # When to look again though no program calls.
