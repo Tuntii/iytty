@@ -68,6 +68,9 @@ ABOVE   =  16.0
 LINE    =  38.0
 CONTROL = 236.0
 FOOT    =  44.0
+# A line of what is said above that, and how many there are at most.
+LOW     =  20.0
+LOWS    =     4
 # The controls.
 CHIP       =  26.0
 PAD        =  10.0
@@ -113,6 +116,10 @@ pub class Page
   # What went wrong, and what iytty says of the file.
   property wrong : String = ""
   property told : Array(String) = [] of String
+  # That, or what was done, in lines of its own above the foot, if it does not fit in there.
+  getter below : Array(String) = [] of String
+  # Where the settings end.
+  getter view : Float64 = 0.0
   # Whether a change can be taken back.
   property undo : Bool = false
   # The page, the row of it and what of that row keys go to, if they do not go to the list of pages.
@@ -121,6 +128,8 @@ pub class Page
   getter part : Int32 = 0
   getter inside : Bool = false
   getter field : Field? = nil
+  # Where in the last frame the next letter of that goes.
+  getter caret : Area = Area.new(0.0, 0.0, 0.0, 0.0)
   # The next keys become those of the row.
   getter listening : Bool = false
   getter spots : Array(Spot) = [] of Spot
@@ -477,7 +486,10 @@ pub class Page
 
   # k: pixels to one at 100%. In a room that wide and high.
   pub def lay(@k : Float64, @w : Int32, @h : Int32, @width : Width) : Nil
+    were = @below.size
     place
+    # They may cover the setting they are about.
+    @seek = true if @below.size > were && @told[0]? != said_below
     return unless @seek
     @seek = false
     r = rows[@row]
@@ -502,7 +514,12 @@ pub class Page
     @left = LEFT * k
     @right = Math.max(@w - RIGHT * k, @left + 1)
     @control = @left + Math.min(CONTROL * k, (@right - @left) * 0.42)
-    @view = @h - FOOT * k
+    x = foot(Hit::File, "Open the file", caps(@said["key-settings"].split(',')[0]).join("+"), @right)
+    @free = (@undo ? foot(Hit::Undo, "Undo", "Ctrl+Z", x - 22 * k) : x) - 16 * k - @left
+    said = said_below || ""
+    room = ((@h - (FOOT + ABOVE + LINE) * k) / (LOW * k)).to_i.clamp(0, LOWS)
+    @below = room > 0 && wide(said) > @free ? broken(said, @right - @left, room) : [] of String
+    @view = @h - (FOOT + LOW * @below.size) * k
     @across = ((@right - @left + GAP * k) / ((CARD_LEAST + GAP) * k)).to_i.clamp(1, 5)
     y = ABOVE * k - @scroll
     rows.each_with_index do |r, i|
@@ -523,14 +540,38 @@ pub class Page
       @scroll = @most
       return place
     end
-    x = foot(Hit::File, "Open the file", caps(@said["key-settings"].split(',')[0]).join("+"), @right)
-    @free = @undo ? foot(Hit::Undo, "Undo", "Ctrl+Z", x - 22 * k) : x
+  end
+
+  # What is wrong or was done, or nil.
+  def said_below : String?
+    !@wrong.empty? ? @wrong : !@note.empty? ? @note : @told[0]?
+  end
+
+  # A text in so many lines of that width, broken at blanks where there are any. The last one has
+  # the rest.
+  def broken(text : String, room : Float64, most : Int32) : Array(String)
+    all = [] of String
+    s = text.chars
+    from = 0
+    while from < s.size && all.size < most
+      to = blank = from
+      while to < s.size && (to == from || wide(s[from, to - from + 1].join) <= room)
+        blank = to if s[to] == ' '
+        to += 1
+      end
+      to = blank if to < s.size && s[to] != ' ' && blank > from
+      to = s.size if all.size == most - 1
+      all << s[from, to - from].join
+      from = to
+      from += 1 if from < s.size && s[from] == ' '
+    end
+    all
   end
 
   # Something below that a press does, its right end at x; its left end.
   def foot(hit : Hit, name : String, keys : String, x : Float64) : Float64
     w = wide(name) + PAD * @k + wide(keys)
-    @spots << Spot.new(hit, -1, 0, Area.new(x - w - 8 * @k, @view, w + 16 * @k, FOOT * @k))
+    @spots << Spot.new(hit, -1, 0, Area.new(x - w - 8 * @k, @h - FOOT * @k, w + 16 * @k, FOOT * @k))
     x - w
   end
 
@@ -769,6 +810,7 @@ pub class Page
       x += 21 * k
     end
     room = a.x + a.w - PAD * k - x
+    @caret = Area.new(x.round, (y - 8 * k).round, line, (16 * k).round) if mine
     return put(c, value.empty? ? "\u{2013}" : value, x, y, room, p.tab_text, true) unless f
     # The end of what is before the caret is seen.
     from = 0
@@ -778,7 +820,8 @@ pub class Page
     seen = f.part(from, f.size - from)
     c.fill(x.round.to_i, (y - 9 * k).round.to_i, Math.min(wide(seen, true), room).round.to_i, (18 * k).round.to_i, @s.colours[SELECTION] | NONE) if f.all
     put(c, seen, x, y, room, p.tab_text, true)
-    c.fill((x + wide(f.part(from, f.at - from), true)).round.to_i, (y - 8 * k).round.to_i, line.to_i, (16 * k).round.to_i, p.tab_text)
+    @caret = Area.new((x + wide(f.part(from, f.at - from), true)).round, (y - 8 * k).round, line, (16 * k).round)
+    c.fill(@caret.x.to_i, @caret.y.to_i, @caret.w.to_i, @caret.h.to_i, p.tab_text)
   end
 
   def keys(c : Canvas, r : Row, i : Int32, y : Float64) : Nil
@@ -806,16 +849,14 @@ pub class Page
 
   def draw_foot(c : Canvas) : Nil
     k = @k
-    y = @view + FOOT * k / 2
-    room = @free - @left - 16 * k
-    if !@wrong.empty?
-      put(c, @wrong, @left, y, room, @s.bar.heart)
-    elsif !@note.empty?
-      put(c, @note, @left, y, room, @p.tab_text)
-    elsif !@told.empty?
-      put(c, @told[0], @left, y, room, @s.bar.heart)
+    y = @h - FOOT * k / 2
+    said = said_below
+    colour = said == @note ? @p.tab_text : @s.bar.heart
+    @below.each_with_index { |l, i| put(c, l, @left, @view + (i + 0.5) * LOW * k, @right - @left, colour) }
+    if said && @below.empty?
+      put(c, said, @left, y, @free, colour)
     else
-      put(c, @inside ? "#{key_at} = #{@said[key_at]}" : "%APPDATA%\\iytty\\settings.txt", @left, y, room, @grey, true)
+      put(c, @inside ? "#{key_at} = #{@said[key_at]}" : "%APPDATA%\\iytty\\settings.txt", @left, y, @free, @grey, true)
     end
     @spots.each do |s|
       next unless s.hit.undo? || s.hit.file?
@@ -853,12 +894,11 @@ pub class Page
   @h : Int32 = 1
   @width : Width = ->(s : String, mono : Bool) { 0 }
   @write : Write = ->(c : Canvas, s : String, x : Float64, y : Float64, w : Float64, colour : UInt32, mono : Bool) { nil }
-  # Where the settings begin and end, their controls and what is below all; where each row begins, and
-  # its control ends; so many themes are beside each other; where the foot's right part begins.
+  # Where the settings begin and end, and their controls; where each row begins, and its control ends;
+  # so many themes are beside each other; how wide the foot's left part is.
   @left : Float64 = 0.0
   @right : Float64 = 0.0
   @control : Float64 = 0.0
-  @view : Float64 = 0.0
   @tops : Array(Float64) = [] of Float64
   @ends : Array(Float64) = [] of Float64
   @across : Int32 = 5

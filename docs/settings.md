@@ -1,8 +1,10 @@
 # Settings
 
-iytty needs no settings. To change something, press **Ctrl+,** (Ctrl and the comma): the file
-`%APPDATA%\iytty\settings.txt` opens in your text editor. The first time, iytty makes it, with
-every setting in it and what that is now.
+iytty needs no settings. To change something, press **Ctrl+,** (Ctrl and the comma): the
+[settings screen](#the-settings-screen) opens as a tab. All it does is change lines of the file
+`%APPDATA%\iytty\settings.txt`, which you can write yourself just as well: Ctrl+, once more opens
+it in your text editor. The first time, iytty makes it, with every setting in it and what that is
+now.
 
 Each line is a setting:
 
@@ -19,6 +21,41 @@ file, and the bottom of the window says what is wrong and where, for example
 `settings.txt, line 4: font-size wants a number from 6 to 72, not "abc"`. The next key takes
 the message away. If a setting is there twice, the last one counts. A comment needs a line of
 its own.
+
+## The settings screen
+
+Every setting of this page is there. What you change is seen at once and is in the file as soon as
+you let go of the key or the mouse button.
+
+- A **red dot** marks what is another than it would be without the file. **reset** next to it takes
+  its lines out of the file, so that it is so again. The numbers in the list on the left say how
+  many of these a page has.
+- **Undo** at the bottom, or Ctrl+Z, takes back the last change, and then the one before, up to a
+  hundred, until you close the tab.
+- Next to it is the line as it is in the file.
+
+The mouse does all of it, and so do the keys:
+
+| | |
+|---|---|
+| ↑ ↓ | In the list on the left: another page. To the right of it: another setting. |
+| → or Enter | From the list to the settings of the page. |
+| ← → | Changes what you are at: the one before or after, less or more, off or on. |
+| Enter or Space | Changes it, or lets you type it: a number, a colour, a font, a program. Enter again sets it, Esc leaves it as it was. |
+| Tab, Shift+Tab | The next setting and the one before. |
+| Del or Backspace | Resets it. |
+| Ctrl+Z | Undo. |
+| Esc | Back to the list, and from there it closes the screen. |
+
+To change **keys**, press Enter there and then the new ones. If another action of yours has them,
+it says so and waits for others. Backspace means none, Esc leaves them as they were.
+
+Your file stays yours: comments, the order of the lines, blank lines and lines that iytty does not
+know stay as they are. A setting that has a line is changed in it; one that has none gets a line
+below the comment that says what it is, or at the end. iytty writes all of the file beside the old
+one first and then puts it in its place, so that it is never there by half. If somebody else
+changed the file meanwhile, undo touches the one setting alone. If the file cannot be written, the
+screen says so and nothing changes.
 
 ## Colours
 
@@ -62,7 +99,8 @@ before one of iytty's with the same name. It is read again when you save it, too
 | `background-blur` | `off` | `on`: what is behind the window is blurred. It needs an opacity below 1. |
 
 Only the background is clear. Text, the cursor, the selection and backgrounds that a program
-sets stay opaque, so text is as easy to read as before.
+sets stay opaque, so text is as easy to read as before. The settings screen is clear only in its
+title bar.
 
 With an opacity below 1, letters are smoothed in grey: ClearType, which smooths in colours,
 needs to know what is behind a letter. Drawing takes as long as before.
@@ -213,7 +251,7 @@ changes, more or fewer characters fit.
 | `key-font-larger` | `ctrl+plus` | Larger text, |
 | `key-font-smaller` | `ctrl+minus` | smaller text, |
 | `key-font-reset` | `ctrl+0` | and as it was. |
-| `key-settings` | `ctrl+comma` | Open the settings file. |
+| `key-settings` | `ctrl+comma` | Open [the settings screen](#the-settings-screen), and from there the file. |
 
 ### Finding text
 

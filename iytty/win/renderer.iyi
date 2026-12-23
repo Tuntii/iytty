@@ -98,9 +98,10 @@ pub class Renderer
     @font.cell_h
   end
 
-  # The font next to where the next letter goes: the find box's or the terminal's.
+  # The font next to where the next letter goes: the settings', the find box's or the terminal's.
   pub def like : Tuple(String, Int32)
-    @find ? @names.like : @font.like
+    m = @mono
+    m ? m.like : @find ? @names.like : @font.like
   end
 
   # Whether one of the user's fonts is installed.
@@ -337,7 +338,8 @@ pub class Renderer
   def paint_page(p : Page) : Nil
     @clear = @s.opacity < 1
     high = @sheet.h - @bar.top - @bar.low
-    canvas.fill(0, @bar.top, @sheet.w, high, seen_through(@s.colours[BACK]))
+    # Never clear, or it could not be read when it is to be set back: the bar shows how clear all is.
+    canvas.fill(0, @bar.top, @sheet.w, high, @s.colours[BACK] | OPAQUE)
     names = @names
     mono = @mono || Names.new(@font.family, @s.bar_font_size, @dpi)
     @mono = mono
