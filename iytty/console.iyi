@@ -8,6 +8,7 @@ module iytty/console
 import std/math::{Math}
 import std/slice::{Slice, Bytes}
 import iytty/cell::*
+import iytty/clusters::{Clusters}
 import iytty/codepage::{first_page, page?, lead?, units, bytes, utf8, push, UTF8}
 import iytty/input::*
 import iytty/keys::{key_record}
@@ -129,9 +130,10 @@ pub class Console
   # The columns and rows a window can have on this display.
   property largest : Tuple(Int32, Int32)
 
-  def initialize(cols : Int32, rows : Int32)
+  # Consoles that are drawn by the same renderer share their clusters.
+  def initialize(cols : Int32, rows : Int32, clusters : Clusters = Clusters.new)
     @input = Input.new
-    @main = Buffer.new(INPUT + 1, Term.new(cols, rows))
+    @main = Buffer.new(INPUT + 1, Term.new(cols, rows, clusters: clusters))
     @main.handles = 1
     @active = @main
     @buffers = [@main]
@@ -233,6 +235,11 @@ pub class Console
 
   pub def paste(text : String) : Nil
     @input.type(term.paste(text))
+  end
+
+  # Whether a program waits for the user: for a key or a line.
+  pub def asks? : Bool
+    !@waiting.empty?
   end
 
   # Whether a program reads the mouse as records. With quick edit on, it is the user's.

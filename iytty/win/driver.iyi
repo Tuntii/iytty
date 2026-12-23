@@ -97,6 +97,7 @@ lib ::LibDriver
   fun SetConsoleCtrlHandler(handler : Void*, add : Int32) : Int32
   fun GetLastError : Int32
   fun CloseHandle(handle : Void*) : Int32
+  fun CancelIoEx(handle : Void*, overlapped : Void*) : Int32
   fun WaitForSingleObject(handle : Void*, ms : Int32) : Int32
   fun GetProcAddress(library : Void*, name : UInt8*) : Void*
 end
@@ -193,8 +194,9 @@ pub class Driver
     read(null)
   end
 
-  # Runs a program on this console. Its process, or what went wrong.
-  pub def spawn(command : String) : Void* | ConsoleError
+  # Runs a program on this console, in that folder or iytty's own. Its process, or what went
+  # wrong.
+  pub def spawn(command : String, folder : String? = nil) : Void* | ConsoleError
     size = 0_u64
     LibDriver.InitializeProcThreadAttributeList(null, 1, 0, pointerof(size))
     list = Pointer(UInt8).malloc(size).as(Void*)
@@ -210,11 +212,12 @@ pub class Driver
     startup.attributes = list
     info = LibDriver::ProcessInfo.new
     line = wide(command)
+    from = folder ? wide(folder) : nil
     # Whoever started iytty may have set it to ignore Ctrl+C, which the program would inherit.
     LibDriver.SetConsoleCtrlHandler(null, 0)
     # EXTENDED_STARTUPINFO_PRESENT
     ok = LibDriver.CreateProcessW(Pointer(UInt16).new(0_u64), line.to_unsafe, null, null, 0, 0x80000, null,
-      Pointer(UInt16).new(0_u64), pointerof(startup).as(Void*), pointerof(info).as(Void*))
+      from ? from.to_unsafe : Pointer(UInt16).new(0_u64), pointerof(startup).as(Void*), pointerof(info).as(Void*))
     err = ok == 0 ? failed("cannot run #{command}") : nil
     LibDriver.DeleteProcThreadAttributeList(list)
     return err if err
@@ -363,7 +366,14 @@ pub class Driver
   end
 
   pub def close : Nil
+    # The driver may write to the buffer until the read under way has ended.
+    if !@ended && LibDriver.CancelIoEx(@server, @reading.as(Void*)) != 0
+      LibDriver.WaitForSingleObject(@event, 1000)
+    end
+    @ended = true
     LibDriver.CloseHandle(@server)
+    LibDriver.CloseHandle(@input)
+    LibDriver.CloseHandle(@event)
   end
 
   @server : Void*

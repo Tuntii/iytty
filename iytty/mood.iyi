@@ -1,0 +1,60 @@
+# What a console is up to, for the heart's face: it waits for the user, it works, or its last
+# command failed.
+
+module iytty/mood
+
+# How long a command takes, in ms, before it counts as work.
+pub LONG_MS = 300.0
+# STATUS_CONTROL_C_EXIT and what programs end with after Ctrl+C otherwise: nothing failed.
+STOPPED = [-1073741510, 130, 33280]
+
+pub enum Face
+  Idle
+  Busy
+  Failed
+end
+
+# What became of work that ended while its tab was behind.
+pub enum Mark
+  None
+  Done
+  Broken
+end
+
+pub class Mood
+  getter face : Face = Face::Idle
+  getter mark : Mark = Mark::None
+
+  # works: neither does a program wait for the user nor does one fill the screen. front: the
+  # user looks at it.
+  pub def see(works : Bool, front : Bool, now : Float64) : Nil
+    @since = now if works && !@works
+    @works = works
+    was = @face
+    @face = works && now - @since >= LONG_MS ? Face::Busy : @failed ? Face::Failed : Face::Idle
+    if front
+      @mark = Mark::None
+    elsif was.busy? && !@face.busy?
+      @mark = @failed ? Mark::Broken : Mark::Done
+    end
+  end
+
+  # A program that the shell started has ended, or the shell tells how a command did.
+  pub def ended(code : Int32) : Nil
+    @failed = code != 0 && !STOPPED.includes?(code)
+  end
+
+  # Enter: whatever failed was before that.
+  pub def entered : Nil
+    @failed = false
+  end
+
+  # When to look again though nothing has happened.
+  pub def due : Float64
+    @works && !@face.busy? ? @since + LONG_MS : Float64::INFINITY
+  end
+
+  @works : Bool = false
+  @failed : Bool = false
+  @since : Float64 = 0.0
+end

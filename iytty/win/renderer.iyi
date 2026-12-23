@@ -7,12 +7,15 @@ module iytty/win/renderer
 import std/float
 import std/math::{Math}
 import std/slice::{Slice}
+import iytty/bar::{Bar}
 import iytty/cell::*
 import iytty/clusters::{Clusters}
 import iytty/palette::{colours, BACK, POINTER, POINTER_TEXT, SELECTION, SELECTED_TEXT, NONE}
 import iytty/settings::{Settings}
+import iytty/shapes::{Canvas, away, blend, cover}
 import iytty/term::{Term, CursorShape, MAX_COLS}
 import iytty/win/font::{Font, Sheet}
+import iytty/win/names::{Names}
 
 SRCCOPY = 0x00CC0020_u32
 
@@ -55,8 +58,12 @@ pub class Renderer
   getter pad_low : Int32 = 0
   # The frame.
   getter sheet : Sheet
+  # The bar above the text, and that below it. There is none until it has a tab's label.
+  getter bar : Bar
 
   def initialize(@hwnd : Void*, @dpi : UInt32, @font : Font = Font.new(dpi), @s : Settings = Settings.new)
+    @bar = Bar.new(@s, @dpi / 96.0)
+    @names = Names.new(@s.bar_font, @s.bar_font_size, @dpi)
     pad
     @sheet = Sheet.new(1, 1)
     @shown = Pointer(Look).new(0_u64)
@@ -77,12 +84,46 @@ pub class Renderer
   end
 
   def pad : Nil
-    @pad_x, @pad_y, @pad_low = {@s.pad_x, @s.pad_top, @s.pad_low}.map { |n| (n * @dpi / 96.0).round.to_i }
+    @pad_x, @pad_y, @pad_low = {@s.pad_x, @s.pad_top, @s.pad_low}.map { |n| (n * k).round.to_i }
+    @pad_y += @bar.top
+    @pad_low += @bar.low
+  end
+
+  # Pixels to one at 100%.
+  pub def k : Float64
+    @dpi / 96.0
+  end
+
+  def names_anew : Nil
+    @bar.use(@s, k)
+    @names.close
+    @names = Names.new(@s.bar_font, @s.bar_font_size, @dpi)
+  end
+
+  # Finds the bar's parts anew after a change of its tabs or the window. True if the text has
+  # more or less room now.
+  pub def lay : Bool
+    b = @bar
+    b.labels.each do |l|
+      l.name_w = @names.width(l.name)
+      l.folder_w = @names.width(l.folder)
+    end
+    was = {b.top, b.low}
+    b.lay(@sheet.w, @sheet.h)
+    pad
+    was != {b.top, b.low}
+  end
+
+  # Whether the window has a line around it, and round corners.
+  pub def frame(@line : Bool, @round : Bool) : Nil
+    edge
   end
 
   pub def use(@s : Settings) : Nil
     @font.use(@s)
+    names_anew
     pad
+    edge
     @all = true
   end
 
@@ -99,6 +140,11 @@ pub class Renderer
     !@note.empty?
   end
 
+  # Everything is drawn anew: another terminal is shown.
+  pub def anew : Nil
+    @all = true
+  end
+
   # Makes the font larger by so many points, or for 0 as large as at first.
   pub def zoom(points : Int32) : Nil
     @font.zoom(points)
@@ -108,14 +154,21 @@ pub class Renderer
   # Sizes everything for a display of that DPI.
   pub def scale(@dpi : UInt32) : Nil
     @font.scale(@dpi)
+    names_anew
     pad
     @all = true
+  end
+
+  # The frame's, in pixels.
+  pub def size : Tuple(Int32, Int32)
+    {@sheet.w, @sheet.h}
   end
 
   # The window's client area in pixels changed.
   pub def resize(w : Int32, h : Int32) : Nil
     @sheet.close
     @sheet = Sheet.new(Math.max(w, 1), Math.max(h, 1))
+    edge
     @all = true
   end
 
@@ -133,6 +186,7 @@ pub class Renderer
     @cursor_was = at
     t.clean
     if @all
+      paint_bar
       show
     elsif @bottom >= 0
       # In one piece: of several a display could show the first without the rest.
@@ -146,12 +200,79 @@ pub class Renderer
     copy(0, 0, @sheet.w, @sheet.h)
   end
 
+  # The bar alone, after a change there.
+  pub def show_bar : Nil
+    b = @bar
+    return if b.top == 0 || @all
+    paint_bar
+    copy(0, 0, @sheet.w, b.top)
+    copy(0, @sheet.h - b.low, @sheet.w, b.low) if b.low > 0
+  end
+
+  def paint_bar : Nil
+    c = Canvas.new(@sheet.pixels, @sheet.w, @sheet.w, @sheet.h)
+    @bar.draw(c, seen_through(@s.bar.ground)) { |s, x, y, w, colour| @names.draw(c, s, x, y, w, colour) }
+  end
+
   def copy(x : Int32, y : Int32, w : Int32, h : Int32) : Nil
+    e = @edge_size
+    edged = @edges > 0 && (x < e || y < e || x + w > @sheet.w - e || y + h > @sheet.h - e)
+    # The window's line and corners are in the frame only for this, or they would be drawn on
+    # what is left of them.
+    @edges.times do |i|
+      at = @sheet.pixels + @edge_at[i]
+      @edge_was[i] = at.value
+      at.value = blend(0_u32, blend(at.value, @edge_colour, @edge_line[i].to_u32), @edge_in[i].to_u32)
+    end if edged
     dc = LibWin.GetDC(@hwnd)
     LibGdi.BitBlt(dc, x, y, w, h, @sheet.dc, x, y, SRCCOPY)
     LibWin.ReleaseDC(@hwnd, dc)
     # Windows may copy later than it is asked to, and the next frame writes to the same pixels.
     LibGlyphs.GdiFlush
+    @edges.times { |i| (@sheet.pixels + @edge_at[i]).value = @edge_was[i] } if edged
+  end
+
+  # Finds the pixels of the window's line and corners.
+  def edge : Nil
+    @edges = 0
+    return unless @line || @round
+    w = @sheet.w
+    h = @sheet.h
+    r = @round ? @s.radius * k : 0.0
+    line = @line ? Math.max(k.round.to_i, 1) : 0
+    n = @edge_size = Math.max(r.ceil.to_i, line)
+    return if n == 0 || w < 2 * n || h < 2 * n
+    @edge_colour = @s.bar.edge
+    most = (4 * n * n + 2 * line * (w + h)).to_u64
+    @edge_at = Pointer(Int32).malloc(most)
+    @edge_was = Pointer(UInt32).malloc(most)
+    @edge_line = Pointer(UInt8).malloc(most)
+    @edge_in = Pointer(UInt8).malloc(most)
+    h.times do |y|
+      corner = y < n || y >= h - n
+      side = corner ? n : line
+      side.times do |x|
+        far = corner ? away(x + 0.5, y + 0.5, 0.0, 0.0, w.to_f64, h.to_f64, r) : -x - 0.5
+        note_edge(y * w + x, far, line)
+        note_edge(y * w + w - 1 - x, far, line)
+      end
+      (n...w - n).each { |x| note_edge(y * w + x, -0.5, line) } if y < line || y >= h - line
+    end
+  end
+
+  # far: how far outside of the window that pixel's middle is.
+  def note_edge(at : Int32, far : Float64, line : Int32) : Nil
+    i = @edges
+    @edge_at[i] = at
+    @edge_in[i] = cover(far).to_u8
+    @edge_line[i] = line == 0 ? 0_u8 : cover((far + line / 2.0).abs - line / 2.0).to_u8
+    @edges += 1
+  end
+
+  # A colour as clear as the user wants backgrounds, multiplied by that.
+  def seen_through(colour : UInt32) : UInt32
+    # 0 would mean that it is opaque.
+    @clear ? blend(0_u32, colour | OPAQUE, Math.max((@s.opacity * 255).round.to_u32, 1_u32)) : colour | OPAQUE
   end
 
   def begin_anew(t : Term) : Nil
@@ -159,16 +280,10 @@ pub class Renderer
     @back = t.palette[BACK]
     @pointer = t.palette[POINTER]
     @clear = @s.opacity < 1
-    @ground = @back | OPAQUE
-    if @clear
-      # 0 would mean that it is opaque.
-      a = Math.max((@s.opacity * 255).round.to_u32, 1_u32)
-      @ground = a << 24
-      {16, 8, 0}.each { |k| @ground |= (@back >> k & 0xFF) * a // 255 << k }
-    end
+    @ground = seen_through(@back)
     # The window may be too small for them.
     @cols = Math.min(t.cols, (@sheet.w - @pad_x) // cell_w)
-    @rows = Math.min(t.rows, (@sheet.h - @pad_y) // cell_h)
+    @rows = Math.min(t.rows, (@sheet.h - @pad_y - @bar.low) // cell_h)
     n = Math.max(@cols, 0) * Math.max(@rows, 0)
     @shown = Pointer(Look).malloc(n.to_u64)
     @reach = Pointer(UInt8).malloc(n.to_u64)
@@ -306,6 +421,7 @@ pub class Renderer
   end
 
   @font : Font
+  @names : Names
   @s : Settings
   @dpi : UInt32
   @note : Array(Slice(Cell)) = [] of Slice(Cell)
@@ -325,6 +441,17 @@ pub class Renderer
   # The frame is not opaque, and what its background is then.
   @clear : Bool = false
   @ground : UInt32 = 0_u32
+  @line : Bool = false
+  @round : Bool = false
+  # Of each pixel of the line and the corners its place, how much of it is line, how much is in
+  # the window, and what is there otherwise.
+  @edges : Int32 = 0
+  @edge_size : Int32 = 0
+  @edge_colour : UInt32 = 0_u32
+  @edge_at : Int32* = Pointer(Int32).new(0_u64)
+  @edge_line : UInt8* = Pointer(UInt8).new(0_u64)
+  @edge_in : UInt8* = Pointer(UInt8).new(0_u64)
+  @edge_was : UInt32* = Pointer(UInt32).new(0_u64)
   # The cells changed since the last frame are within these.
   @left : Int32 = 0
   @right : Int32 = 0

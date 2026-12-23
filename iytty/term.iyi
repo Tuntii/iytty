@@ -257,18 +257,32 @@ pub class Term
     {n == a.line ? a.col : 0, n == b.line ? Math.min(b.col + 1, cols) : cols}
   end
 
-  # The selected text: a wrapped line is one line, spaces at a line's end are dropped.
   pub def selected_text : String
     s = @selection
-    return "" unless s
-    a, b = s
+    s ? text(s[0], s[1]) : ""
+  end
+
+  # The cursor's line up to the cursor, over all rows it takes.
+  pub def line_so_far : String
+    s = screen
+    y = s.y
+    while y > 0 && s.wrapped?(y - 1)
+      y -= 1
+    end
+    text(Place.new(@scrollback.next + y, 0), Place.new(@scrollback.next + s.y, s.x - 1))
+  end
+
+  # The text from one place to another: a wrapped line is one line, spaces at a line's end are
+  # dropped.
+  def text(a : Place, b : Place) : String
     from = Math.max(a.line, @scrollback.first)
     to = Math.min(b.line, @scrollback.next + rows - 1)
     String.build do |io|
       n = from
       while n <= to
         cells, goes_on = row_at(n)
-        x0, x1 = selected(n) || {0, 0}
+        x0 = n == a.line ? a.col : 0
+        x1 = n == b.line ? Math.min(b.col + 1, cols) : cols
         while x1 > x0 && (goes_on ? cells[x1 - 1].attr & PAD != 0 : cells[x1 - 1].cp <= 32 && cells[x1 - 1].attr & TAIL == 0)
           x1 -= 1
         end
@@ -326,6 +340,20 @@ pub class Term
     s = @copied
     @copied = nil
     s
+  end
+
+  # The folder a shell told that it is in, since the last call.
+  pub def take_folder : String?
+    s = @folder
+    @folder = nil
+    s
+  end
+
+  # How a command did, 0 for well, if the shell told since the last call.
+  pub def take_code : Int32?
+    c = @code
+    @code = nil
+    c
   end
 
   # The columns and rows a program asked for since the last call.
@@ -972,15 +1000,25 @@ pub class Term
       n = TEXT + words[0].to_i - 110
       @palette[n] = @colours[n]
       touch_all
+    when "9"
+      # ConEmu's and Windows Terminal's way to tell the shell's folder.
+      @folder = valid(raw(4)).gsub("\"", "") if words.size > 2 && words[1] == "9"
+    when "133"
+      # FinalTerm's way to tell how a command ended.
+      @code = words.size > 2 ? words[2].to_i? : nil if words.size > 1 && words[1] == "D"
     when "52" then copied(words[2]) if words.size == 3
     end
   end
 
   def named : Nil
-    raw = String.build do |io|
-      (2...Math.min(@text.size, MAX_TITLE + 2)).each { |i| io.write_byte(@text[i]) if @text[i] >= 0x20 }
+    @title = valid(raw(2))
+  end
+
+  # The string from that byte on, without control characters.
+  def raw(from : Int32) : String
+    String.build do |io|
+      (from...Math.min(@text.size, MAX_TITLE + from)).each { |i| io.write_byte(@text[i]) if @text[i] >= 0x20 }
     end
-    @title = valid(raw)
   end
 
   # each_char reads invalid UTF-8 as U+FFFD, so this is valid whatever came.
@@ -1471,6 +1509,8 @@ pub class Term
   @colours : Array(UInt32) = COLOURS
   @shape : CursorShape = CursorShape::Block
   @copied : String? = nil
+  @folder : String? = nil
+  @code : Int32? = nil
   @wanted : Tuple(Int32, Int32)? = nil
   # The cell of the last mouse event: a move within it is none.
   @mouse_at : Tuple(Int32, Int32) = {-1, -1}

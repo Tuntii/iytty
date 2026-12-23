@@ -2,7 +2,7 @@
 
 module test/command_test
 
-import iytty/command::{command}
+import iytty/command::{command, program, called, prompt_folder}
 import test/helper::*
 
 [
@@ -17,3 +17,31 @@ import test/helper::*
   {"iytty cmd /c \"\"C:\\a b\\x.cmd\" 1\"", "cmd /c \"\"C:\\a b\\x.cmd\" 1\""},
   {"iytty echo ığü  漢", "echo ığü  漢"},
 ].each { |c| expect_eq command(c[0]), c[1], c[0] }
+
+# What a tab says.
+[
+  {"cmd.exe /k prompt $g", "cmd"},
+  {"\"C:\\Program Files\\Git\\bin\\BASH.EXE\" -i", "bash"},
+  {"C:/tools/vim notes.txt", "vim"},
+  {"powershell.exe -NoLogo", "powershell"},
+  {"", ""},
+  {"\"", ""},
+].each { |c| expect_eq program(c[0]), c[1], "the program of #{c[0]}" }
+home = "C:\\Users\\ada"
+[
+  {"", "C:\\Users\\ada\\poise", {"cmd", "poise"}, "no title"},
+  {"C:\\WINDOWS\\system32\\cmd.exe", "C:\\", {"cmd", "C:\\"}, "the shell's own path; a drive"},
+  {"Administrator: C:\\WINDOWS\\system32\\cmd.exe - ping  -n 5 x", "C:\\a", {"ping  -n 5 x", ""}, "what cmd runs"},
+  {"Administrator: Windows PowerShell", "c:\\users\\ADA\\", {"cmd", "~"}, "PowerShell's; the user's folder"},
+  {"clusters.iyi (iytty) - VIM", "C:\\a", {"clusters.iyi (iytty) - VIM", ""}, "a program's title"},
+  {"Administrator: çay", "C:\\a", {"çay", ""}, "without who runs it"},
+  {"cmd.exe", nil, {"cmd", ""}, "no folder"},
+].each { |c| expect_eq called(c[0], "cmd", c[1], home), c[2], c[3] }
+[
+  {"PS C:\\Users\\ada> ", "C:\\Users\\ada"},
+  {"PS D:\\çay ocağı> git st", "D:\\çay ocağı"},
+  {"PS C:\\Users", nil},
+  {"PS HKLM:\\> ", nil},
+  {"C:\\Users> ", nil},
+  {"PS ", nil},
+].each { |c| expect_eq prompt_folder(c[0]), c[1], "the folder in #{c[0]}" }

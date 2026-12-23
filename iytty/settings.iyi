@@ -8,6 +8,7 @@ import std/slice::{Bytes}
 import std/text
 import std/unicode::{Unicode}
 import iytty/palette::*
+import iytty/shapes::{blend, face?, face_characters}
 import iytty/term::{CursorShape}
 import iytty/themes::{THEMES, theme}
 
@@ -23,6 +24,10 @@ COLOUR = "a colour as #rrggbb"
 # Those a theme sets too, and where in all colours each is.
 PLACES = {"background" => BACK, "foreground" => TEXT, "cursor-color" => POINTER, "selection-background" => SELECTION,
           "selection-foreground" => SELECTED_TEXT, "cursor-text" => POINTER_TEXT}
+
+# The colours of the title bar; without one it comes from the background and the text.
+BAR = ["title-background", "title-foreground", "tab-background", "tab-foreground", "border-color", "heart-color"]
+HEART = 0xF0323C_u32
 
 # Every setting in the order the file made for the user has them: its name, what it is
 # without the file (empty: the theme's) and what it does.
@@ -50,6 +55,23 @@ pub KEYS = [
   {"padding-x", "16", "Between the text and the window's sides, in pixels at 100% scale, from 0 to 200."},
   {"padding-top", "6", "The same above."},
   {"padding-bottom", "16", "The same below, or more: what is left when no further line fits."},
+  {"title-background", "", "The bar with the heart and the tabs. Without these it takes its colours from the theme."},
+  {"title-foreground", "", ""},
+  {"tab-background", "", "The tab in front."},
+  {"tab-foreground", "", ""},
+  {"border-color", "", "The line around the window."},
+  {"title-bar", "always", "tabs: there is a bar only while there are two tabs or more."},
+  {"title-height", "46", "In pixels at 100% scale, from 24 to 100."},
+  {"title-font", "Segoe UI", ""},
+  {"title-font-size", "9.75", "In points, from 6 to 32."},
+  {"tabs", "top", "bottom: they have a bar of their own below the text."},
+  {"window-radius", "12", "How round the corners are, in pixels at 100% scale, from 0 to 40."},
+  {"tab-radius", "15", "The same for tabs."},
+  {"heart", "on", "off: there is none."},
+  {"heart-color", "#f0323c", ""},
+  {"heart-idle", "^_^", "Its face at the prompt: an eye, a mouth and an eye, each one of #{face_characters}"},
+  {"heart-busy", ">_<", "Its face while a command runs; off: as at the prompt."},
+  {"heart-failed", "T_T", "Its face when a command failed, until the next one; off: as at the prompt."},
   {"columns", "120", "The window's size when it opens, in characters."},
   {"rows", "30", ""},
 ]
@@ -79,6 +101,16 @@ pub class Settings
   getter pad_low : Int32 = 16
   getter cols : Int32 = 120
   getter rows : Int32 = 30
+  getter bar_always : Bool = true
+  getter bar_height : Int32 = 46
+  getter bar_font : String = "Segoe UI"
+  getter bar_font_size : Float64 = 9.75
+  getter tabs_low : Bool = false
+  getter radius : Float64 = 12.0
+  getter tab_radius : Float64 = 15.0
+  getter heart : Bool = true
+  # At the prompt, at work and after a failure.
+  getter faces : Array(String) = ["^_^", ">_<", "T_T"]
   # What was wrong, a line of text for each.
   property problems : Array(String) = [] of String
   getter told : Array({Int32, String}) = [] of {Int32, String}
@@ -113,6 +145,10 @@ pub class Settings
     s
   end
 
+  pub def bar : BarColours
+    BarColours.new(@bar, @colours[BACK], @colours[TEXT])
+  end
+
   # What the user's file has when iytty makes it.
   pub def self.template : String
     String.build do |io|
@@ -143,7 +179,7 @@ pub class Settings
   def use(l : {Int32, String, String}, file : String, only_colours : Bool, at : Int32? = nil) : Nil
     n, key, value = l
     return tell(file, n, "\"#{value}\" is not \"key = value\"", at) if key.empty?
-    return tell(file, n, "a theme has only colours, not \"#{key}\"", at) if only_colours && !place(key)
+    return tell(file, n, "a theme has only colours, not \"#{key}\"", at) if only_colours && !place(key) && !BAR.index(key)
     why = set(key, value)
     return tell(file, n, why, at) if why
     @lines[key] = n unless only_colours
@@ -169,6 +205,13 @@ pub class Settings
   def set(key : String, v : String) : String?
     at = place(key)
     return paint(key, at, v) if at
+    at = BAR.index(key)
+    if at
+      c = colour(v)
+      return "#{key} wants #{COLOUR}, not \"#{v}\"" unless c
+      @bar[at] = c
+      return nil
+    end
     case key
     when "background-opacity" then number(key, v, 0.0, 1.0) { |n| @opacity = n }
     when "background-blur"    then choice(key, v, ["off", "on"]) { |i| @blur = i == 1 }
@@ -187,6 +230,20 @@ pub class Settings
     when "padding-x"    then number(key, v, 0.0, 200.0) { |n| @pad_x = n.round.to_i }
     when "padding-top"    then number(key, v, 0.0, 200.0) { |n| @pad_top = n.round.to_i }
     when "padding-bottom" then number(key, v, 0.0, 200.0) { |n| @pad_low = n.round.to_i }
+    when "title-bar"       then choice(key, v, ["always", "tabs"]) { |i| @bar_always = i == 0 }
+    when "title-height"    then number(key, v, 24.0, 100.0) { |n| @bar_height = n.round.to_i }
+    when "title-font"
+      return "title-font wants the name of a font" if v.empty?
+      @bar_font = v.strip('"')
+      nil
+    when "title-font-size" then number(key, v, 6.0, 32.0) { |n| @bar_font_size = n }
+    when "tabs"            then choice(key, v, ["top", "bottom"]) { |i| @tabs_low = i == 1 }
+    when "window-radius"   then number(key, v, 0.0, 40.0) { |n| @radius = n }
+    when "tab-radius"      then number(key, v, 0.0, 40.0) { |n| @tab_radius = n }
+    when "heart"           then choice(key, v, ["off", "on"]) { |i| @heart = i == 1 }
+    when "heart-idle"      then face(key, v, 0)
+    when "heart-busy"      then face(key, v, 1)
+    when "heart-failed"    then face(key, v, 2)
     when "columns"      then number(key, v, 10.0, 1000.0) { |n| @cols = n.round.to_i }
     when "rows"         then number(key, v, 2.0, 500.0) { |n| @rows = n.round.to_i }
     else                     "there is no setting \"#{key}\""
@@ -197,6 +254,12 @@ pub class Settings
     c = v == "none" && at >= SELECTED_TEXT ? NONE : colour(v)
     return "#{key} wants #{COLOUR}#{at >= SELECTED_TEXT ? " or none" : ""}, not \"#{v}\"" unless c
     @colours[at] = c
+    nil
+  end
+
+  def face(key : String, v : String, i : Int32) : String?
+    return "#{key} wants an eye, a mouth and an eye#{i > 0 ? " or off" : ""}, not \"#{v}\"" unless face?(v) || (i > 0 && v == "off")
+    @faces[i] = v
     nil
   end
 
@@ -226,5 +289,42 @@ pub class Settings
     return "#{key} wants #{all[0, all.size - 1].join(", ")} or #{all[-1]}, not \"#{v}\"" unless i
     yield i
     nil
+  end
+
+  # As `BAR` lists them, where the user has some.
+  @bar : Array(UInt32?) = Array(UInt32?).new(6, nil)
+end
+
+# The colours of the title bar and of the window's edge, all opaque.
+pub struct BarColours
+  getter ground : UInt32
+  # The tabs behind, and the folder in a tab.
+  getter text : UInt32
+  getter faint : UInt32
+  # The one in front.
+  getter tab : UInt32
+  getter tab_text : UInt32
+  # The window's buttons, and the one for another tab while there is only one.
+  getter button : UInt32
+  getter plus : UInt32
+  getter edge : UInt32
+  getter heart : UInt32
+  getter inside : UInt32
+  getter eyes : UInt32
+
+  def initialize(own : Array(UInt32?), back : UInt32, fg : UInt32)
+    back |= NONE
+    fg |= NONE
+    @ground = (own[0] || back) | NONE
+    @text = (own[1] || blend(@ground, fg, 174_u32)) | NONE
+    @faint = blend(@ground, @text, 224_u32)
+    @tab = (own[2] || blend(@ground, fg, 34_u32)) | NONE
+    @tab_text = (own[3] || blend(fg, light?(@tab) ? NONE : 0xFFFFFFFF_u32, 190_u32)) | NONE
+    @button = blend(@ground, light?(@ground) ? NONE : 0xFFFFFFFF_u32, 180_u32)
+    @plus = blend(@ground, @text, 180_u32)
+    @edge = (own[4] || blend(@ground, fg, 61_u32)) | NONE
+    @heart = (own[5] || HEART) | NONE
+    @inside = blend(@ground, @heart, 20_u32)
+    @eyes = light?(@inside) ? @tab_text : 0xFFFFFFFF_u32
   end
 end

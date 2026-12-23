@@ -7,8 +7,12 @@ module iytty/win/host
 import std/math::{Math}
 import std/slice::{Slice, Bytes}
 import std/time::{Time}
-import github.com/tuntii/kilim/kilim/win32::{com, from_wide, null}
+import github.com/tuntii/kilim/kilim/win32::{com, from_wide, null, wide, WS_POPUP}
+import iytty/bar::{Label}
+import iytty/clusters::{Clusters}
+import iytty/command::{called, folder?, program, prompt_folder}
 import iytty/console::{Console, Reply, INPUT}
+import iytty/mood::{Mood, Face, Mark}
 import iytty/win/driver::*
 
 lib ::LibHost
@@ -20,20 +24,22 @@ lib ::LibHost
     flags : UInt32
   end
 
-  # What the closing thread runs, and reads.
+  # What the closing thread runs, and reads: so many tasks follow.
   struct Ending
     start : Void* -> Int32
     control : Void*
-    tasks : EndTask*
-    count : Int32
+    count : Int64
   end
 
   fun CreateThread(attributes : Void*, stack : UInt64, start : Void*, argument : Void*, flags : Int32, id : Int32*) : Void*
   fun GetCommandLineW : UInt16*
   fun GetCurrentProcessId : Int32
   fun LoadLibraryA(name : UInt8*) : Void*
+  fun NtQueryInformationProcess(process : Void*, what : Int32, into : Void*, size : UInt32, got : UInt32*) : Int32
+  fun ReadProcessMemory(process : Void*, from : UInt64, into : Void*, size : UInt64, got : UInt64*) : Int32
   fun OpenProcess(access : UInt32, inherit : Int32, pid : UInt32) : Void*
   fun TerminateProcess(process : Void*, code : Int32) : Int32
+  fun GetExitCodeProcess(process : Void*, code : Int32*) : Int32
 end
 
 BAD_ANSWER  = -1073741823
@@ -45,9 +51,14 @@ MOST  = 16_777_216
 CTRL_CLOSE = 2
 # CONSOLE_CTRL_C_FLAG, _BREAK_FLAG and _CLOSE_FLAG, by event.
 FLAGS = [1_u32, 2_u32, 4_u32]
+# How long a shell's folder is let settle after its prompt, in ms: PowerShell reads each key by
+# itself, and none should wait for this.
+CALM_MS = 100.0
 # How long programs have to end when the window closes, in ms: as long as Windows gives.
 CLOSE_MS = 5000
 
+# Whether a new program may start there: a folder on a drive, not one that Windows would sign
+# in to another computer for.
 # The line iytty itself was started with.
 pub def command_line : String
   from_wide(LibHost.GetCommandLineW)
@@ -57,19 +68,24 @@ pub class Host
   getter console : Console
   # The program iytty was started for.
   getter process : Void*
+  getter mood : Mood = Mood.new
+  # What its tab says.
+  getter label : Label = Label.new
 
-  pub def self.start(command : String, cols : Int32, rows : Int32) : Host | ConsoleError
+  pub def self.start(command : String, cols : Int32, rows : Int32, folder : String? = nil, clusters : Clusters = Clusters.new) : Host | ConsoleError
     d = Driver.open
     return d if d.is_a?(ConsoleError)
-    p = d.spawn(command)
+    p = d.spawn(command, folder)
+    # The folder may be gone.
+    p = d.spawn(command) if folder && p.is_a?(ConsoleError)
     if p.is_a?(ConsoleError)
       d.close
       return p
     end
-    Host.new(d, p, Console.new(cols, rows))
+    Host.new(d, p, Console.new(cols, rows, clusters), program(command))
   end
 
-  def initialize(@driver : Driver, @process : Void*, @console : Console)
+  def initialize(@driver : Driver, @process : Void*, @console : Console, @program : String)
     @data = Slice(UInt8).new(PIECE, 0_u8)
     @answer = Slice(UInt8).new(256, 0_u8)
     # Until there is a window: Cygwin's programs know consoles apart by this number.
@@ -77,6 +93,87 @@ pub class Host
     # Not in user32's import library.
     user = LibHost.LoadLibraryA("user32.dll".to_unsafe)
     @control = LibDriver.GetProcAddress(user, "ConsoleControl".to_unsafe)
+    name
+  end
+
+  # Programs take the console's window for its number, and Cygwin's share what they know of one:
+  # a console that is not the window's first gets a window of its own, which is never seen.
+  pub def stand_in : Nil
+    @window = LibWin.CreateWindowExW(0_u32, wide("STATIC").to_unsafe, Pointer(UInt16).new(0_u64), WS_POPUP, 0, 0, 0, 0, null, null, null, null)
+    @console.window = @window.address unless @window.address == 0
+  end
+
+  # ---- What its tab says ----
+
+  # Looks at what the programs do. True if the tab or the heart is different now.
+  pub def look(front : Bool, now : Float64) : Bool
+    was = {@mood.face, @mood.mark, @label.name, @label.folder}
+    code = @console.term.take_code
+    @mood.ended(code) if code
+    watch
+    app = shell
+    asks = @console.asks?
+    # A shell's first prompt is there only now.
+    @waited = false if asks && !@asked
+    @asked = true if asks
+    # Cygwin's shells wait for keys in a way of their own that no call tells of.
+    waits = asks || @console.term.alternate? || (!@asked && @console.clients.all? { |c| c.app == app })
+    @mood.see(!waits, front, now)
+    @label.mark = @mood.mark
+    @name_at = now + CALM_MS if waits && !@waited
+    @waited = waits
+    if now >= @name_at || @console.term.title != @titled
+      @name_at = Float64::INFINITY if now >= @name_at
+      name
+    end
+    was != {@mood.face, @mood.mark, @label.name, @label.folder}
+  end
+
+  # The name of the program that came first.
+  def shell : String?
+    c = @console.clients[-1]?
+    c ? c.app : nil
+  end
+
+  # When to look again though no program calls.
+  pub def due : Float64
+    Math.min(@mood.due, @name_at)
+  end
+
+  def name : Nil
+    @titled = @console.term.title
+    seen = prompt_folder(@console.term.line_so_far)
+    tell(seen, current) if seen
+    # With a prompt of the user's own there is no telling where PowerShell is.
+    where = @told.nil? && (@program == "powershell" || @program == "pwsh") ? nil : folder
+    @label.name, @label.folder = called(@titled, @program, where, Program.env("USERPROFILE"))
+  end
+
+  # Enter was pressed: what comes next may be quick, and leave the shell in another folder.
+  pub def entered(now : Float64) : Nil
+    @mood.entered
+    @name_at = now + CALM_MS
+  end
+
+  # A program that the shell started: how it ends is how the command did.
+  def started(pid : UInt64) : Nil
+    forget
+    # PROCESS_QUERY_LIMITED_INFORMATION
+    @watched = LibHost.OpenProcess(0x1000_u32, 0, pid.to_u32)
+  end
+
+  def watch : Nil
+    return if @watched.address == 0
+    code = 0
+    # STILL_ACTIVE
+    return if LibHost.GetExitCodeProcess(@watched, pointerof(code)) != 0 && code == 259
+    forget
+    @mood.ended(code)
+  end
+
+  def forget : Nil
+    LibDriver.CloseHandle(@watched) unless @watched.address == 0
+    @watched = null
   end
 
   pub def event : Void*
@@ -142,38 +239,54 @@ pub class Host
 
   # The closing event keeps its caller until the program has ended, which it cannot while
   # its calls get no answer: so a thread waits, one program after another, and this one
-  # goes on answering. The thread takes no memory, which the collector would not know of.
+  # goes on answering. The thread takes no memory, which the collector would not know of, and
+  # gives back its own, which may outlive this console.
   def signal_closing : Nil
     n = @console.clients.size
     return if n == 0 || @control.address == 0
-    tasks = Pointer(LibHost::EndTask).malloc(n.to_u64)
+    ending = LibWin.GlobalAlloc(0_u32, (sizeof(LibHost::Ending) + n * sizeof(LibHost::EndTask)).to_u64).as(LibHost::Ending*)
+    return if ending.address == 0
+    tasks = (ending + 1).as(LibHost::EndTask*)
     @console.clients.each_with_index { |c, i| tasks[i] = task(c.pid, CTRL_CLOSE) }
     e = LibHost::Ending.new
     e.control = @control
-    e.tasks = tasks
-    e.count = n
+    e.count = n.to_i64
     e.start = ->(p : Void*) do
       list = p.as(LibHost::Ending*).value
-      i = 0
+      first = (p.as(LibHost::Ending*) + 1).as(LibHost::EndTask*)
+      i = 0_i64
       while i < list.count
-        com(Proc(Int32, Void*, UInt32, Int32), list.control).call(7, (list.tasks + i).as(Void*), 24_u32)
+        com(Proc(Int32, Void*, UInt32, Int32), list.control).call(7, (first + i).as(Void*), 24_u32)
         i &+= 1
       end
+      LibWin.GlobalFree(p)
       0
     end
-    @ending = Pointer(LibHost::Ending).malloc(1_u64)
-    @ending.value = e
-    LibDriver.CloseHandle(LibHost.CreateThread(null, 0_u64, @ending.as(Void**).value, @ending.as(Void*), 0, Pointer(Int32).new(0_u64)))
+    ending.value = e
+    LibDriver.CloseHandle(LibHost.CreateThread(null, 0_u64, ending.as(Void**).value, ending.as(Void*), 0, Pointer(Int32).new(0_u64)))
   end
 
-  # Tells the programs the console is closing, and ends those that do not end by themselves.
+  # Closes the console and waits for that.
   pub def close : Nil
-    signal_closing
-    start = Time.monotonic
-    until @driver.ended || (Time.monotonic - start).total_milliseconds > CLOSE_MS
+    begin_close
+    until closed?
       wait(50)
       work(50.0)
     end
+  end
+
+  # Tells the programs the console is closing. It is closed once `closed?` says so; until
+  # then their calls want answers.
+  pub def begin_close : Nil
+    signal_closing
+    @close_by = Time.monotonic.total_milliseconds + CLOSE_MS
+  end
+
+  # Ends the programs that have not ended by themselves in time.
+  pub def closed? : Bool
+    return true if @closed
+    return false unless @driver.ended || Time.monotonic.total_milliseconds > @close_by
+    @closed = true
     @console.clients.each do |c|
       # PROCESS_TERMINATE. Still on this console, so the number is still that program's.
       p = LibHost.OpenProcess(1_u32, 0, c.pid.to_u32)
@@ -183,6 +296,48 @@ pub class Host
       LibDriver.CloseHandle(p)
     end
     @driver.close
+    LibDriver.CloseHandle(@process)
+    forget
+    LibWin.DestroyWindow(@window) unless @window.address == 0
+    true
+  end
+
+  # ---- The folder a new console begins in ----
+
+  # Where the program iytty was started for is, or nil. PowerShell does not tell Windows of
+  # its `cd`, so what it told last counts for as long as Windows knows of no other folder: a
+  # program it started, or its prompt with OSC 9;9.
+  pub def folder : String?
+    here = current
+    told = @console.term.take_folder
+    tell(told, here) if told
+    here == @here ? @told || here : here
+  end
+
+  def tell(folder : String, here : String?) : Nil
+    return unless folder?(folder)
+    @told = folder
+    @here = here
+  end
+
+  # The program's current folder, out of its memory: Windows has no call that tells it.
+  def current : String?
+    info = StaticArray(UInt64, 6).new(0_u64)
+    # ProcessBasicInformation: the second is the address of its PEB.
+    return nil if LibHost.NtQueryInformationProcess(@process, 0, info.to_unsafe.as(Void*), 48_u32, Pointer(UInt32).new(0_u64)) < 0
+    # PEB::ProcessParameters, and there CurrentDirectory: its size in bytes and its address.
+    list = StaticArray(UInt64, 1).new(0_u64)
+    text = StaticArray(UInt64, 2).new(0_u64)
+    return nil unless peek(info[1] &+ 0x20, list.to_unsafe.as(Void*), 8) && peek(list[0] &+ 0x38, text.to_unsafe.as(Void*), 16)
+    n = (text[0] & 0xFFFE).to_i
+    units = Slice(UInt16).new(n // 2 + 1, 0_u16)
+    return nil unless peek(text[1], units.to_unsafe.as(Void*), n)
+    s = from_wide(units.to_unsafe, n // 2)
+    folder?(s) ? s : nil
+  end
+
+  def peek(at : UInt64, into : Void*, size : Int32) : Bool
+    LibHost.ReadProcessMemory(@process, at, into, size.to_u64, Pointer(UInt64).new(0_u64)) != 0
   end
 
   # ---- One message ----
@@ -223,17 +378,22 @@ pub class Host
     (b.to_unsafe + at).as(UInt32*).value
   end
 
-  # CONSOLE_SERVER_MSG: the process group is at 28, the title at 34 and the program's
-  # name at 558, both with their size in bytes before them.
+  # CONSOLE_SERVER_MSG: the process group is at 28, the title at 34, the program's name at 558
+  # and its folder at 816, all with their size in bytes before them.
   def connect : Nil
     d = @driver
     b = Slice(UInt8).new(1500, 0_u8)
     unless d.fetch(d.id, b[0, Math.min(d.input_size.clamp(0, 1500), 1500)], 0)
       return d.reply(BAD_ANSWER)
     end
-    first = @console.clients.empty?
-    @console.term.title = @console.text(b[36, half(b, 34).clamp(0, 520) & ~1]) if first
-    out_handle = @console.connect(d.process, word(b, 28), @console.text(b[560, half(b, 558).clamp(0, 256) & ~1]).downcase)
+    @console.term.title = @console.text(b[36, half(b, 34).clamp(0, 520) & ~1]) if @console.clients.empty?
+    # Started from the prompt, so in the folder the shell takes for its own.
+    tell(@console.text(b[818, half(b, 816).clamp(0, 520) & ~1]), current) if @console.clients.size == 1
+    app = @console.text(b[560, half(b, 558).clamp(0, 256) & ~1]).downcase
+    first = shell
+    # Only the shell is there. Cygwin's makes a copy of itself first, which starts the program.
+    started(d.process) if first && (@console.clients.size == 1 || (app != first && @console.clients.all? { |c| c.app == first }))
+    out_handle = @console.connect(d.process, word(b, 28), app)
     ids = Slice(UInt64).new(3, d.process)
     ids[1] = INPUT
     ids[2] = out_handle
@@ -304,8 +464,24 @@ pub class Host
   end
 
   @driver : Driver
-  # Here so that it lives as long as the thread that reads it.
-  @ending : LibHost::Ending* = Pointer(LibHost::Ending).new(0_u64)
+  # The name of the program iytty was started for.
+  @program : String
+  # The window that stands for this console, if it is not iytty's own.
+  @window : Void* = null
+  # The program the shell started last, until it has ended.
+  @watched : Void* = null
+  # Whether any program has waited for keys, and whether one did when last looked.
+  @asked : Bool = false
+  @waited : Bool = false
+  # When the name is to be found anew, and the title it was made of.
+  @name_at : Float64 = Float64::INFINITY
+  @titled : String = ""
+  # When programs have had their time to end, in ms.
+  @close_by : Float64 = 0.0
+  @closed : Bool = false
+  # The folder told of last, and the program's own at that time.
+  @told : String? = nil
+  @here : String? = nil
   @control : Void*
   @data : Bytes
   @answer : Bytes

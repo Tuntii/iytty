@@ -46,13 +46,11 @@ The themes that come with iytty:
 - light: `iytty-light`, `catppuccin-latte`, `gruvbox-light`, `one-half-light`,
   `solarized-light`
 
-Windows' title bar is dark or light as the background is.
-
 ### A theme of your own
 
 Put a file into the folder `themes` next to the settings, say
 `%APPDATA%\iytty\themes\mine.txt`, and write `theme = mine`. It has the settings of the table
-above, without `theme`. What it leaves out is as in the theme `iytty`. A theme of yours goes
+above, without `theme`, and those of [the bar](#title-bar-and-tabs). What it leaves out is as in the theme `iytty`. A theme of yours goes
 before one of iytty's with the same name. It is read again when you save it, too.
 
 ## Transparency
@@ -69,8 +67,7 @@ With an opacity below 1, letters are smoothed in grey: ClearType, which smooths 
 needs to know what is behind a letter. Drawing takes as long as before.
 
 The blur is Windows' own and not the same everywhere. Windows 10 blurs what is behind. Windows
-11 (22H2 and later) uses its "acrylic", which is stronger, takes the title bar in too, and
-becomes a plain grey when the window is not in front, when a laptop saves power, or where
+11 (22H2 and later) uses its "acrylic", which is stronger and becomes a plain grey when the window is not in front, when a laptop saves power, or where
 transparency effects are off in Windows' settings.
 
 ## Text
@@ -92,6 +89,50 @@ takes it back to `font-size`.
 |---|---|---|
 | `cursor-shape` | `block` | `block`, `bar` or `underline`. A program may ask for another: vim does. |
 | `cursor-blink` | `off` | `on`: as fast as Windows is set to. While you type, and in a window you are not in, it does not blink. |
+
+## Title bar and tabs
+
+The bar has the heart, the tabs or the name of the only one, and the window's buttons. Its
+colours come from the theme: these are for those who want others.
+
+| setting | without the file | |
+|---|---|---|
+| `title-background` | the theme's | |
+| `title-foreground` | the theme's | The names of the tabs behind. |
+| `tab-background` | the theme's | The tab in front. |
+| `tab-foreground` | the theme's | |
+| `border-color` | the theme's | The line around the window. |
+| `title-bar` | `always` | `tabs`: there is a bar only while there are two tabs or more. Without one, Alt+Space, then M and the arrow keys move the window, and Alt+F4 closes it. |
+| `title-height` | `46` | From 24 to 100, in pixels of a display at 100%. |
+| `title-font` | `Segoe UI` | |
+| `title-font-size` | `9.75` | In points, from 6 to 32. |
+| `tabs` | `top` | `bottom`: they have a bar of their own below the text. |
+| `window-radius` | `12` | How round the window's corners are, from 0 to 40, in pixels of a display at 100%. A window that fills the display or half of it has none. |
+| `tab-radius` | `15` | The same for the tabs, from 0 to 40. |
+
+A tab is called what its program calls itself. A shell at its prompt is called by its name and
+the folder it is in.
+
+### The heart
+
+| setting | without the file | |
+|---|---|---|
+| `heart` | `on` | `off`: there is none in the bar. A tab behind still gets its small one. |
+| `heart-color` | `#f0323c` | |
+| `heart-idle` | `^_^` | Its face while the shell waits for a command. |
+| `heart-busy` | `>_<` | Its face while a command runs, from 0.3 seconds on. |
+| `heart-failed` | `T_T` | Its face after a command that failed, until the next one. |
+
+A face is an eye, a mouth and an eye, each one of these: `^ > < T _ - . o O x u n w = |`.
+`heart-busy = off` and `heart-failed = off` leave that face out: the heart stays as at the
+prompt.
+
+A tab behind gets a small heart when its command is done, and a broken one when it failed. It
+is gone once you look at the tab.
+
+Whether a command failed is known of programs that `cmd` and PowerShell start: they end with
+another number than 0. What is part of the shell itself, such as `dir` or `Get-Item`, tells
+nobody. A shell that marks its commands (OSC 133) tells it of all of them.
 
 ## Window
 

@@ -1,0 +1,238 @@
+# Several consoles in one process, as a window with tabs has them: only on Windows.
+
+@[Unsafe("counts its handles through kernel32")]
+module test/tabs_test
+
+{% if flag?(:win32) %}
+  import std/time::{Time}
+  import iytty/input::{Record, Input, LEFT_CTRL}
+  import iytty/win/driver::{ConsoleError}
+  import iytty/win/host::{Host}
+  import iytty/win/tabs::{Tabs}
+  import test/helper::*
+
+  @[Link("kernel32")]
+  lib ::LibCount
+    fun GetProcessHandleCount(process : Void*, count : UInt32*) : Int32
+  end
+
+  def start(command : String, folder : String? = nil) : Host
+    h = Host.start(command, 60, 20, folder)
+    expect false, h.message if h.is_a?(ConsoleError)
+    h.as(Host)
+  end
+
+  def ms(since : Time::Span) : Float64
+    (Time.monotonic - since).total_milliseconds
+  end
+
+  # Runs all of them, as the window does, until one shows the text. False if that takes
+  # over ten seconds.
+  def shows?(tabs : Tabs, h : Host, want : String) : Bool
+    t0 = Time.monotonic
+    until text(h.console.term).includes?(want)
+      return false if ms(t0) > 10_000
+      h.wait(1)
+      tabs.work(8.0)
+    end
+    true
+  end
+
+  def see(tabs : Tabs, h : Host, want : String, what : String) : Nil
+    ok = shows?(tabs, h, want)
+    got = text(h.console.term)
+    # Or the programs would outlive the test.
+    tabs.close_all unless ok
+    expect ok, "#{what}: #{got}"
+  end
+
+  # Until the screen has stood still for a while.
+  def quiet(tabs : Tabs, h : Host) : Nil
+    start = since = Time.monotonic
+    last = ""
+    until ms(since) > 300 || ms(start) > 10_000
+      h.wait(20)
+      tabs.work(8.0)
+      now = text(h.console.term)
+      next if now == last && h.console.input.records.empty?
+      last = now
+      since = Time.monotonic
+    end
+  end
+
+  def type(h : Host, s : String) : Nil
+    s.each_char { |c| h.console.key(Input.pressed(c.ord.to_u16)) }
+    h.settle
+  end
+
+  CMD = "cmd.exe /k prompt $g"
+
+  # Three at once: each has its own screen, keys and Ctrl+C.
+  a = start(CMD)
+  b = start(CMD)
+  c = start(CMD)
+  tabs = Tabs.new(a)
+  tabs.add(b)
+  tabs.add(c)
+  expect_eq tabs.at, 2, "a new one is in front"
+  [a, b, c].each_with_index { |h, i| see(tabs, h, ">", "prompt #{i}"); type(h, "echo sekme #{i}\r") }
+  [a, b, c].each_with_index do |h, i|
+    see(tabs, h, "|sekme #{i}|", "its own output")
+    3.times { |k| expect k == i || !text(h.console.term).includes?("sekme #{k}"), "#{i} shows what #{k} wrote" }
+  end
+  type(a, "ping -n 60 127.0.0.1 >nul\r")
+  type(b, "ping -n 3 127.0.0.1 >nul& echo bitti\r")
+  quiet(tabs, a)
+  a.console.key(Record.key(true, 0x43, 0, 3_u16, LEFT_CTRL))
+  a.settle
+  type(a, "echo durdu\r")
+  see(tabs, a, "|durdu|", "Ctrl+C stops its program")
+  see(tabs, b, "|bitti|", "and no other's")
+
+  # A flood behind: the front one answers as before.
+  type(a, "for /L %i in (1,1,9999999) do @echo satir %i\r")
+  see(tabs, a, "satir 99", "a flood")
+  took = [] of Float64
+  40.times do |i|
+    t0 = Time.monotonic
+    type(c, "echo no#{i}\r")
+    see(tabs, c, "|no#{i}|", "the front one during a flood")
+    took << ms(t0)
+  end
+  took = took.sorted
+  puts "during a flood: middle #{took[20].round} ms, longest #{took[39].round} ms"
+  expect took[20] < 50, "the front one waits #{took[20]} ms for a flood behind"
+  n = a.console.term.scrollback.next
+  t0 = Time.monotonic
+  until ms(t0) > 500
+    tabs.work(8.0)
+  end
+  n = a.console.term.scrollback.next - n
+  puts "during half a second behind: #{n} lines"
+  expect n > 100, "the flood goes on behind: #{n} lines"
+
+  # One that floods is closed; the one to its right comes, or else the one to its left.
+  tabs.show(0)
+  tabs.close(a)
+  expect_eq({tabs.at, tabs.front.object_id, tabs.closing?}, {0, b.object_id, true}, "the one to the right comes")
+  type(b, "echo buradayim\r")
+  see(tabs, b, "|buradayim|", "the others go on")
+  tabs.show(1)
+  tabs.close(c)
+  expect_eq({tabs.at, tabs.all.size}, {0, 1}, "the one to the left comes")
+  t0 = Time.monotonic
+  while tabs.closing? && ms(t0) < 10_000
+    b.wait(5)
+    tabs.work(8.0)
+  end
+  expect !tabs.closing? && ms(t0) < 3000, "both are closed after #{ms(t0)} ms"
+
+  # A program that does not want to end has five seconds; the others do not wait for it.
+  code = "import ctypes as c,time; f=c.WINFUNCTYPE(c.c_int,c.c_uint)(lambda e: time.sleep(60) or 1); c.windll.kernel32.SetConsoleCtrlHandler(f,1); print('hazir',flush=True); time.sleep(60)"
+  h = Host.start("python.exe -c \"#{code}\"", 60, 20)
+  if h.is_a?(Host)
+    tabs.add(h)
+    see(tabs, h, "hazir", "Python")
+    tabs.close(h)
+    t0 = Time.monotonic
+    n = 0
+    longest = 0.0
+    while tabs.closing? && ms(t0) < 15_000
+      t1 = Time.monotonic
+      type(b, "echo no#{n}\r")
+      see(tabs, b, "|no#{n}|", "while another closes")
+      longest = ms(t1) if ms(t1) > longest
+      n += 1
+      b.wait(20)
+    end
+    puts "Python closed after #{ms(t0).round} ms; #{n} lines meanwhile, the slowest #{longest.round} ms"
+    expect !tabs.closing? && ms(t0) < 8000, "it is closed after #{ms(t0)} ms"
+    expect longest < 500, "the others wait #{longest} ms"
+  end
+
+  # The folder for the next one.
+  def folder(h : Host) : String
+    s = h.folder || ""
+    s.bytesize > 3 && s.ends_with?("\\") ? s[0, s.bytesize - 1] : s
+  end
+
+  type(b, "cd /d C:\\Windows\\Fonts\r")
+  quiet(tabs, b)
+  expect_eq folder(b), "C:\\Windows\\Fonts", "cmd's folder"
+  type(b, "cd ..\\System32& hostname& cd ..\r")
+  quiet(tabs, b)
+  expect_eq folder(b), "C:\\Windows", "and not that of a program it ran before"
+  p = start("powershell.exe -NoLogo -NoProfile", b.folder)
+  tabs.add(p)
+  see(tabs, p, "PS C:\\Windows>", "PowerShell begins there")
+  expect_eq folder(p), "C:\\Windows", "which is known"
+  quiet(tabs, p)
+  type(p, "cd C:\\Windows\\Fonts; hostname\r")
+  see(tabs, p, "PS C:\\Windows\\Fonts>", "it goes to another")
+  expect_eq folder(p), "C:\\Windows\\Fonts", "PowerShell's cd, once a program ran"
+  type(p, "[Console]::Write([char]27 + ']9;9;C:\\Windows\\System32' + [char]7)\r")
+  # PowerShell takes its time for the first call of a kind.
+  start = Time.monotonic
+  until folder(p) == "C:\\Windows\\System32" || ms(start) > 10_000
+    p.wait(20)
+    tabs.work(8.0)
+  end
+  expect_eq folder(p), "C:\\Windows\\System32", "or once it is told"
+  type(p, "[Console]::Write([char]27 + ']9;9;\\\\example.invalid\\x' + [char]7)\r")
+  quiet(tabs, p)
+  expect_eq folder(p), "C:\\Windows\\System32", "another computer is no folder to begin in"
+  tabs.close(p)
+  gone = start(CMD, "C:\\no such folder")
+  tabs.add(gone)
+  see(tabs, gone, ">", "a folder that is gone")
+  tabs.close_all
+  expect !tabs.closing?, "all are closed"
+
+  # Git Bash tells consoles apart by their windows.
+  bash = "C:/Program Files/Git/bin/bash.exe"
+  if File.exists?(bash)
+    a = start("\"#{bash}\" --norc --noprofile -i")
+    b = start("\"#{bash}\" --norc --noprofile -i")
+    a.console.window = 0x51000_u64
+    b.console.window = 0x51004_u64
+    tabs = Tabs.new(a)
+    tabs.add(b)
+    ttys = [a, b].map do |h|
+      see(tabs, h, "$", "bash's prompt")
+      type(h, "echo [$(tty)]\r")
+      see(tabs, h, "|[/dev/", "bash has a terminal")
+      s = text(h.console.term)
+      s[s.byte_index("|[/dev/") || 0, 12]
+    end
+    puts "bash: #{ttys}"
+    type(a, "cd /c/Windows/Fonts\r")
+    quiet(tabs, a)
+    puts "bash's folder: #{a.folder}"
+    tabs.close_all
+    expect ttys[0] != ttys[1], "two bashes share #{ttys[0]}"
+  end
+
+  # What one held is given back.
+  def handles : Int32
+    n = 0_u32
+    LibCount.GetProcessHandleCount(Pointer(Void).new(0xFFFFFFFFFFFFFFFF_u64), pointerof(n))
+    n.to_i
+  end
+
+  def once : Nil
+    tabs = Tabs.new(start("cmd.exe /c exit"))
+    t0 = Time.monotonic
+    until tabs.front.ended || ms(t0) > 10_000
+      tabs.front.wait(20)
+      tabs.work(8.0)
+    end
+    tabs.close_all
+  end
+
+  3.times { once }
+  before = handles
+  20.times { once }
+  sleep 200
+  puts "handles: #{before}, after 20 more consoles #{handles}"
+  expect handles < before + 10, "consoles leave #{handles - before} handles behind"
+{% end %}

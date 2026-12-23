@@ -164,6 +164,14 @@ expect t.mouse(MouseAct::Press, 0, 0, 0, false, false).nil?, "the scrollback is 
 expect_eq term(5, 1, "\e]0;Merhaba dünya\ax").title, "Merhaba dünya", "title, BEL"
 expect_eq term(5, 1, "\e]2;t\e\\x").title, "t", "title, ST"
 expect_eq text(term(9, 1, "a\e]8;;http://x\e\\b\e]8;;\e\\\eP1$r0m\e\\\e_x\e\\c")), "abc", "links, DCS and APC show nothing"
+
+t = term(9, 1, "\e]9;9;\"C:\\a;b\"\e\\x\e]9;4;1;50\a")
+expect_eq({t.take_folder, t.take_folder, text(t)}, {"C:\\a;b", nil, "x"}, "a shell tells its folder")
+expect_eq term(5, 3, "eski\r\nPS C:\\ab> dir\e[2D").line_so_far, "PS C:\\ab> d", "the cursor's line up to it, over its rows"
+expect_eq term(5, 3).line_so_far, "", "or nothing"
+t = term(5, 5, "\e]133;A\a\e]133;D;2\a")
+expect_eq({t.take_code, t.take_code}, {2, nil}, "and how a command ended")
+expect_eq term(5, 5, "\e]133;D\a\e]133;D;x\a\e]133\a").take_code, nil, "or not how"
 expect_eq text(term(9, 1, "a\e]0;x\e[1mb")), "ab", "a string cut off by a sequence"
 expect_eq text(term(9, 1, "\e(0lqk\e(Bq")), "┌─┐q", "line drawing"
 expect_eq text(term(9, 1, "\e)0a\u{e}q\u{f}q")), "a─q", "the other set, by SO and SI"

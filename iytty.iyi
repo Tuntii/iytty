@@ -3,12 +3,12 @@
 module iytty
 
 {% if flag?(:win32) %}
-  import iytty/command::{command}
+  import iytty/command::{command, SHELL}
   import iytty/win/host::{command_line}
   import iytty/win/window::{Window}
 
   wanted = command(command_line)
-  Window.new(wanted.empty? ? "powershell.exe -NoLogo" : wanted).run
+  Window.new(wanted.empty? ? SHELL : wanted).run
 {% else %}
   puts "iytty runs on Windows only"
   exit 1

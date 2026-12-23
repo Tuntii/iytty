@@ -30,12 +30,15 @@
   <img src="assets/demo.gif" width="860" alt="iytty printing colours, scripts and emoji; its lines wrapping anew as the window narrows and widens; vim scrolled by the wheel and clicked; a file of 50,000 lines printed in under half a second and scrolled back">
 </p>
 
-One window, one shell, nothing that must be set up: a single file of 0.9 MB that needs nothing
-but Windows. There are no tabs, panes, plugins or ligatures.
+Tabs, and nothing that must be set up: a single file of 0.9 MB that needs nothing but Windows.
+There are no panes, plugins or ligatures.
 
 - **Resizing keeps your text.** Lines wrap anew, those in the scrollback too, the cursor
   stays at its character, and a taller window shows more of what scrolled away. 10,000 lines
   take 0.04 to 2.8 ms.
+- **It tells how things go.** The heart in the title bar has a face for a shell that waits,
+  one for a command that runs and one for a command that failed. A tab behind gets a small
+  heart when its command is done, and a broken one when it failed.
 - **It is the console.** Programs talk to iytty itself; Windows' own console, `conhost.exe`,
   does not run. So everything here works the same on Windows 10.
 - **Full-screen programs work.** vim gets the mouse and scrolls by wheel; hold Shift to
@@ -62,6 +65,9 @@ so Windows may ask before it runs it the first time.
 
 | | |
 |---|---|
+| New tab | Ctrl+Shift+T, or the +: PowerShell, in the folder of the tab in front |
+| Close a tab | Ctrl+Shift+W, the ×, or the middle button; the last one closes the window |
+| Another tab | Ctrl+Tab, Ctrl+Shift+Tab; the left Ctrl and Alt with 1 to 8, and 9 for the last |
 | Select | drag; double click for a word, and drag on for more of them |
 | Copy | Ctrl+Shift+C, or right click with a selection |
 | Paste | Ctrl+Shift+V, or right click without one |
@@ -72,7 +78,8 @@ so Windows may ask before it runs it the first time.
 A word ends at blanks, quotes, brackets and `` ` , ; | ``, so a path, an address or `file.c:12`
 is one.
 
-Every other key goes to the program, Ctrl+C and Ctrl+V too. Shift+Enter is not Enter
+Every other key goes to the program, Ctrl+C and Ctrl+V too; with only one tab, those for
+another tab as well. Shift+Enter is not Enter
 to a program that reads keys, as PowerShell does, or that asks for whole keys (mode 9001).
 
 A program that asks for the mouse gets its clicks, drags and wheel; with Shift held they
@@ -141,12 +148,15 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
   `scrollback.iyi` is the packed history, `reflow.iyi` wraps rows to another width,
   `width.iyi` has the width of each character, `keys.iyi` what keys send, `palette.iyi` the
   colours, `themes.iyi` those of the themes, `ink.iyi` puts letters on them, `settings.iyi`
-  reads the settings file, `command.iyi` finds what to run.
+  reads the settings file, `command.iyi` finds what to run and what to call it. `bar.iyi` is
+  the title bar, `shapes.iyi` draws round things, the heart too, and `mood.iyi` knows its face.
 - `iytty/win/`: `driver.iyi` exchanges messages with the console driver, `host.iyi` starts the
   shell and hands its calls to the core, `font.iyi` gets the letters from DirectWrite and
-  emoji from Direct2D, `renderer.iyi` puts frames together in memory, `store.iyi` finds
-  the settings file and notices when it changes, `window.iyi` is the window and its one thread. `iytty.res` is `assets/iytty.ico` as the linker takes it, made
-  by `rc iytty.rc`.
+  emoji from Direct2D, `names.iyi` writes the names in the bar, `renderer.iyi` puts frames
+  together in memory, `shadow.iyi` is the window's shadow, `store.iyi` finds the settings file
+  and notices when it changes, `tabs.iyi` answers the shells of all tabs by turns,
+  `window.iyi` is the window and its one thread. `iytty.res` is `assets/iytty.ico` as the
+  linker takes it, made by `rc iytty.rc`.
 
 ## Measured
 
@@ -227,6 +237,13 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
 
 ## Limits
 
+- There are 30 tabs at most, and they cannot be moved or dragged to another window.
+- A tab closes without asking, whatever runs in it.
+- PowerShell does not tell Windows which folder it is in; iytty reads it off its usual prompt,
+  `PS C:\Users>`. With another prompt its tab shows no folder, and a new tab opens where the
+  shell was started, unless the prompt tells of it (OSC 9;9).
+- Of a command that is part of the shell itself, such as `dir`, the heart does not know
+  whether it failed.
 - When the window grows, rows come back from the scrollback only to a full screen, and not
   while the view is scrolled back or `cmd` edits a line that takes several rows. The
   alternate screen is not wrapped anew; its program redraws it.

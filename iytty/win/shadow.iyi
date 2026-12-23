@@ -1,0 +1,124 @@
+# The shadow around the window. Windows draws one only around its own frame, which has other
+# corners and no room for tabs; so these are four more windows, one along each side. A single
+# one behind the window would take as much memory as the window itself. The mouse goes through.
+
+@[Unsafe("fills the shadow's pixels through pointers")]
+module iytty/win/shadow
+
+import std/float
+import std/math::{Math}
+import github.com/tuntii/kilim/kilim/win32::{null, wide, WS_POPUP, WS_EX_LAYERED, SW_HIDE, SWP_NOZORDER, SWP_NOACTIVATE}
+import iytty/shapes::{away}
+import iytty/win/font::{Sheet}
+
+# In pixels at 100%: how far it reaches, how much lower than the window it is, and how soft its
+# edge is; and how dark it would be in its middle.
+REACH = 36.0
+DROP  =  6.0
+SOFT  = 13.0
+DARK  =  0.467
+
+pub class Shadow
+  def initialize(@owner : Void*)
+    # WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE. Owned by the window they are always
+    # over it, on the same desktop, and gone while that is minimized.
+    @sides = Array(Void*).new(4) do |_|
+      LibWin.CreateWindowExW(WS_EX_LAYERED | 0x080000A0_u32, wide("STATIC").to_unsafe, Pointer(UInt16).new(0_u64), WS_POPUP, 0, 0, 1, 1, @owner, null,
+        LibWin.GetModuleHandleW(Pointer(UInt16).new(0_u64)), null)
+    end
+  end
+
+  # Around a window there whose corners are that round, with k pixels to one at 100%.
+  pub def show(x : Int32, y : Int32, w : Int32, h : Int32, radius : Float64, k : Float64) : Nil
+    m = (REACH * k).round.to_i
+    at = {x - m, y - m}
+    look = {w, h, radius, k}
+    if look != @look
+      @look = look
+      w += 2 * m
+      h += 2 * m
+      # Above and below with the corners, where the window leaves some of its room free.
+      high = Math.min(m + radius.ceil.to_i, h // 2)
+      @parts = [{0, 0, w, high}, {0, h - high, w, high}, {0, high, m, h - 2 * high}, {w - m, high, m, h - 2 * high}]
+      paint(at, w, h, m, radius, k)
+    elsif at != @at
+      @sides.each_with_index do |side, i|
+        # SWP_NOSIZE
+        LibWin.SetWindowPos(side, null, at[0] + @parts[i][0], at[1] + @parts[i][1], 0, 0, 0x0001_u32 | SWP_NOZORDER | SWP_NOACTIVATE)
+      end
+    end
+    @at = at
+    # SW_SHOWNOACTIVATE
+    @sides.each { |side| LibWin.ShowWindow(side, 4) } unless @shown
+    @shown = true
+  end
+
+  pub def hide : Nil
+    @sides.each { |side| LibWin.ShowWindow(side, SW_HIDE) } if @shown
+    @shown = false
+  end
+
+  def paint(at : Tuple(Int32, Int32), w : Int32, h : Int32, m : Int32, radius : Float64, k : Float64) : Nil
+    # The sides are alike all along: one corner, up to where they begin, is enough.
+    c = Math.min(m + (radius + REACH * k).ceil.to_i, (Math.min(w, h) - 1) // 2)
+    n = 2 * c + 1
+    if {n, radius, k} != @known
+      @known = {n, radius, k}
+      @patch = Pointer(UInt32).malloc((n * n).to_u64)
+      inner = (n - 2 * m).to_f64
+      n.times do |v|
+        n.times do |u|
+          d = away(u + 0.5, v + 0.5, m.to_f64, m.to_f64, inner, inner, radius)
+          s = away(u + 0.5, v + 0.5 - DROP * k, m.to_f64, m.to_f64, inner, inner, radius)
+          # Nearly what a blur makes of an edge.
+          dark = DARK / (1 + Math.exp(1.7 * s / (SOFT * k)))
+          # Only as much of a pixel as the window leaves free.
+          @patch[v * n + u] = (dark * (d + 0.5).clamp(0.0, 1.0) * 255).round.to_u32 << 24
+        end
+      end
+    end
+    @sides.each_with_index { |side, i| fill(side, at, @parts[i], w, h, c, n) }
+  end
+
+  # Gives a side its part of a shadow that is w wide and h high.
+  def fill(side : Void*, at : Tuple(Int32, Int32), part : Tuple(Int32, Int32, Int32, Int32), w : Int32, h : Int32, c : Int32, n : Int32) : Nil
+    left, top, wide, high = part
+    return if wide <= 0 || high <= 0
+    sheet = Sheet.new(wide, high)
+    high.times do |r|
+      y = top + r
+      from = @patch + (y < c ? y : y >= h - c ? n - h + y : c) * n
+      to = sheet.pixels + r * wide
+      wide.times do |i|
+        x = left + i
+        to[i] = from[x < c ? x : x >= w - c ? n - w + x : c]
+      end
+    end
+    LibGlyphs.GdiFlush
+    place = LibWin::Point.new
+    place.x = at[0] + left
+    place.y = at[1] + top
+    size = LibWin::SizeI.new
+    size.cx = wide
+    size.cy = high
+    corner = LibWin::Point.new
+    blend = LibWin::BlendFunction.new
+    blend.alpha = 255_u8
+    # AC_SRC_ALPHA
+    blend.format = 1_u8
+    # ULW_ALPHA
+    LibWin.UpdateLayeredWindow(side, null, pointerof(place), pointerof(size), sheet.dc, pointerof(corner), 0_u32, pointerof(blend), 2_u32)
+    sheet.close
+  end
+
+  @owner : Void*
+  # Above, below, left and right, and where each is in the whole.
+  @sides : Array(Void*)
+  @parts : Array(Tuple(Int32, Int32, Int32, Int32)) = [] of Tuple(Int32, Int32, Int32, Int32)
+  @shown : Bool = false
+  @at : Tuple(Int32, Int32) = {0, 0}
+  @look : Tuple(Int32, Int32, Float64, Float64) = {0, 0, 0.0, 0.0}
+  # The corners and one pixel of each side between them, for that size, radius and scale.
+  @patch : UInt32* = Pointer(UInt32).new(0_u64)
+  @known : Tuple(Int32, Float64, Float64) = {0, 0.0, 0.0}
+end

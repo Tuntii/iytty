@@ -2,6 +2,11 @@
 
 module iytty/command
 
+import std/text
+
+# What runs when nothing is asked for, and in each further tab.
+pub SHELL = "powershell.exe -NoLogo"
+
 # The line without the name of the program that starts it, the rest as it was typed: each
 # program splits its own arguments, and cmd does not do it the way the others do.
 pub def command(line : String) : String
@@ -17,4 +22,39 @@ pub def command(line : String) : String
     i += 1
   end
   line[i, line.bytesize - i]
+end
+
+# The name of the program a line runs, without its folder and `.exe`.
+pub def program(line : String) : String
+  first = line.starts_with?('"') ? line.split("\"")[1]? || "" : line.split(" ")[0]
+  name = first.split("/")[-1].split("\\")[-1].downcase
+  name.ends_with?(".exe") ? name[0, name.bytesize - 4] : name
+end
+
+# The folder in PowerShell's usual prompt, `PS C:\\Users> `, or nil. It tells Windows of none.
+pub def prompt_folder(line : String) : String?
+  return nil unless line.starts_with?("PS ")
+  folder, prompt, _ = line[3, line.bytesize - 3].partition(">")
+  prompt.empty? || !folder?(folder) ? nil : folder
+end
+
+# Whether it is a full path on a drive.
+pub def folder?(s : String) : Bool
+  s.bytesize > 2 && s.byte_at(1) == 0x3A && s.byte_at(2) == 0x5C && (s.byte_at(0) | 0x20).to_i.chr.letter?
+end
+
+# What to call a console: a title that its program chose, or else the program and its folder.
+# Shells start with the path of their program as a title, and cmd puts behind it what it runs.
+pub def called(title : String, program : String, folder : String?, home : String?) : Tuple(String, String)
+  title = title.partition("Administrator: ")[2] if title.starts_with?("Administrator: ")
+  title = title.strip
+  runs = title.partition(".exe - ")[2]
+  return {runs, ""} unless runs.empty?
+  plain = title.empty? || title.downcase.includes?(".exe") || title.starts_with?("Windows PowerShell") || title.starts_with?("PowerShell")
+  return {title, ""} unless plain
+  return {program, ""} unless folder
+  at = folder.rstrip('\\')
+  return {program, "~"} if home && at.downcase == home.rstrip('\\').downcase
+  # A drive has no name of its own.
+  {program, at.bytesize <= 2 ? folder : at.split("\\")[-1]}
 end
