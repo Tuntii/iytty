@@ -1,0 +1,230 @@
+# What the user chose, out of the text of a settings file: lines of `key = value`. A line that
+# cannot be used is told of by its number and changes nothing, so there are always settings.
+
+module iytty/settings
+
+import std/float
+import std/slice::{Bytes}
+import std/text
+import std/unicode::{Unicode}
+import iytty/palette::*
+import iytty/term::{CursorShape}
+import iytty/themes::{THEMES, theme}
+
+pub FILE = "settings.txt"
+# Tried in this order after the user's. Cascadia Mono comes with Windows 11 and Windows
+# Terminal, Consolas with every Windows.
+pub FONTS = ["Cascadia Mono", "Consolas"]
+# The font's size in points, at least and at most.
+pub MIN_POINTS =  6.0
+pub MAX_POINTS = 72.0
+
+COLOUR = "a colour as #rrggbb"
+# Those a theme sets too, and where in all colours each is.
+PLACES = {"background" => BACK, "foreground" => TEXT, "cursor-color" => POINTER, "selection-background" => SELECTION,
+          "selection-foreground" => SELECTED_TEXT, "cursor-text" => POINTER_TEXT}
+
+# Every setting in the order the file made for the user has them: its name, what it is
+# without the file (empty: the theme's) and what it does.
+@[SafeReach("filled before the first call, then only read")]
+pub KEYS = [
+  {"theme", "iytty", "Colours: #{THEMES.keys.join(", ")}, or the name of a file in the folder themes next to this one, without its .txt."},
+  {"background", "", "The colours one by one, as #rrggbb; they go before the theme's."},
+  {"foreground", "", "Text without a colour of its own."},
+  {"cursor-color", "", ""},
+  {"cursor-text", "none", "The character under the cursor; none: its background's colour."},
+  {"selection-background", "", ""},
+  {"selection-foreground", "none", "Selected text; none: the colours it has."},
+  {"color0", "", "The sixteen: black, red, green, yellow, blue, magenta, cyan and white, then the same bright."},
+  {"color1", "", ""}, {"color2", "", ""}, {"color3", "", ""}, {"color4", "", ""}, {"color5", "", ""}, {"color6", "", ""}, {"color7", "", ""},
+  {"color8", "", ""}, {"color9", "", ""}, {"color10", "", ""}, {"color11", "", ""}, {"color12", "", ""}, {"color13", "", ""}, {"color14", "", ""}, {"color15", "", ""},
+  {"background-opacity", "1", "From 0, clear, to 1. Text stays opaque, and so do backgrounds that programs set."},
+  {"background-blur", "off", "on: what shows through a clear background is blurred."},
+  {"font", FONTS.join(", "), "The first of these that is installed; each character should be as wide as the next."},
+  {"font-size", "12", "In points, from 6 to 72."},
+  {"font-weight", "400", "From 100, thin, to 900; what the font does not have becomes the nearest it has."},
+  {"font-weight-bold", "700", "The same for bold text."},
+  {"line-height", "1", "Times the font's own, from 0.8 to 3."},
+  {"cursor-shape", "block", "block, bar or underline, until a program asks for another."},
+  {"cursor-blink", "off", "on: as fast as Windows is set to."},
+  {"padding-x", "16", "Between the text and the window's sides, in pixels at 100% scale, from 0 to 200."},
+  {"padding-top", "6", "The same above."},
+  {"padding-bottom", "16", "The same below, or more: what is left when no further line fits."},
+  {"columns", "120", "The window's size when it opens, in characters."},
+  {"rows", "30", ""},
+]
+
+# A file's text without the mark that some editors begin it with. PowerShell 5.1's `>` and
+# Notepad's "Unicode" write UTF-16.
+pub def plain(raw : String) : String
+  b = Bytes.of(raw)
+  return raw.lchop('\u{FEFF}') unless b.size >= 2 && b[0] == 0xFF && b[1] == 0xFE
+  Unicode.decode_utf16?(Array(UInt16).new(b.size // 2 - 1) { |i| b[2 * i + 2].to_u16 | b[2 * i + 3].to_u16 << 8 }) || ""
+end
+
+pub class Settings
+  # As `palette` lists them.
+  getter colours : Array(UInt32) = COLOURS.dup
+  getter opacity : Float64 = 1.0
+  getter blur : Bool = false
+  getter fonts : Array(String) = FONTS
+  getter font_size : Float64 = 12.0
+  getter weight : Int32 = 400
+  getter bold_weight : Int32 = 700
+  getter line_height : Float64 = 1.0
+  getter shape : CursorShape = CursorShape::Block
+  getter blink : Bool = false
+  getter pad_x : Int32 = 16
+  getter pad_top : Int32 = 6
+  getter pad_low : Int32 = 16
+  getter cols : Int32 = 120
+  getter rows : Int32 = 30
+  # What was wrong, a line of text for each.
+  property problems : Array(String) = [] of String
+  getter told : Array({Int32, String}) = [] of {Int32, String}
+  # The line a setting is from.
+  getter lines : Hash(String, Int32) = {} of String => Int32
+
+  def initialize
+  end
+
+  # The block answers the text of the user's own theme of a name, or nil.
+  pub def self.read(text : String, & : String -> String?) : Settings
+    s = Settings.new
+    all = s.parse(text)
+    # The theme first, wherever it stands: a colour of the user's own goes before it.
+    named = all.select { |l| l[1] == "theme" }
+    if !named.empty?
+      named = named[-1]
+      name = named[2]
+      own = yield name
+      twenty = own ? nil : theme(name)
+      if own
+        s.parse(own).each { |l| s.use(l, "#{name}.txt", true, named[0]) }
+      elsif twenty
+        s.repaint(twenty)
+      else
+        s.tell(FILE, named[0], "there is no theme \"#{name}\"")
+      end
+    end
+    all.each { |l| s.use(l, FILE, false) unless l[1] == "theme" }
+    # From the top of the file to its end, a theme's where it is chosen.
+    s.problems = s.told.sorted_by { |t| t[0] }.map { |t| t[1] }
+    s
+  end
+
+  # What the user's file has when iytty makes it.
+  pub def self.template : String
+    String.build do |io|
+      io << "# iytty's settings. They apply as soon as this file is saved.\n"
+      io << "# Take the # away from a line to change it. All of them are explained at\n"
+      io << "# https://github.com/Tuntii/iytty/blob/main/docs/settings.md\n"
+      KEYS.each do |key, usual, what|
+        io << "\n# " << what << '\n' unless what.empty?
+        io << '#' << key << " = " << usual << '\n'
+      end
+    end
+  end
+
+  # The lines that say something: their numbers, keys and values. One without a key is wrong.
+  def parse(text : String) : Array({Int32, String, String})
+    all = [] of {Int32, String, String}
+    text.split('\n').each_with_index do |line, i|
+      line = line.strip
+      next if line.empty? || line.starts_with?('#')
+      key, equals, value = line.partition("=")
+      key = key.strip
+      all << (equals.empty? || key.empty? ? {i + 1, "", line} : {i + 1, key, value.strip})
+    end
+    all
+  end
+
+  # at: where in the user's file it counts, if that is not its own line.
+  def use(l : {Int32, String, String}, file : String, only_colours : Bool, at : Int32? = nil) : Nil
+    n, key, value = l
+    return tell(file, n, "\"#{value}\" is not \"key = value\"", at) if key.empty?
+    return tell(file, n, "a theme has only colours, not \"#{key}\"", at) if only_colours && !place(key)
+    why = set(key, value)
+    return tell(file, n, why, at) if why
+    @lines[key] = n unless only_colours
+  end
+
+  def tell(file : String, line : Int32, what : String, at : Int32? = nil) : Nil
+    @told << {at || line, "#{file}, line #{line}: #{what}"}
+  end
+
+  def repaint(twenty : Array(UInt32)) : Nil
+    @colours = colours_of(twenty)
+  end
+
+  # Where in all colours that one is, if it is one.
+  def place(key : String) : Int32?
+    known = PLACES[key]?
+    return known if known
+    n = key.starts_with?("color") ? key[5, key.bytesize - 5].to_i? : nil
+    n && n >= 0 && n < 16 ? n : nil
+  end
+
+  # Why the value is no good for that key, or nil: it is, and is used.
+  def set(key : String, v : String) : String?
+    at = place(key)
+    return paint(key, at, v) if at
+    case key
+    when "background-opacity" then number(key, v, 0.0, 1.0) { |n| @opacity = n }
+    when "background-blur"    then choice(key, v, ["off", "on"]) { |i| @blur = i == 1 }
+    when "font"
+      names = v.split(',').map { |f| f.strip.strip('"') }.reject { |f| f.empty? }
+      return "font wants the name of a font" if names.empty?
+      @fonts = names
+      nil
+    when "font-size"        then number(key, v, MIN_POINTS, MAX_POINTS) { |n| @font_size = n }
+    when "font-weight"      then number(key, v, 100.0, 900.0) { |n| @weight = n.round.to_i }
+    when "font-weight-bold" then number(key, v, 100.0, 900.0) { |n| @bold_weight = n.round.to_i }
+    when "line-height"      then number(key, v, 0.8, 3.0) { |n| @line_height = n }
+    when "cursor-shape"
+      choice(key, v, ["block", "bar", "underline"]) { |i| @shape = [CursorShape::Block, CursorShape::Bar, CursorShape::Underline][i] }
+    when "cursor-blink" then choice(key, v, ["off", "on"]) { |i| @blink = i == 1 }
+    when "padding-x"    then number(key, v, 0.0, 200.0) { |n| @pad_x = n.round.to_i }
+    when "padding-top"    then number(key, v, 0.0, 200.0) { |n| @pad_top = n.round.to_i }
+    when "padding-bottom" then number(key, v, 0.0, 200.0) { |n| @pad_low = n.round.to_i }
+    when "columns"      then number(key, v, 10.0, 1000.0) { |n| @cols = n.round.to_i }
+    when "rows"         then number(key, v, 2.0, 500.0) { |n| @rows = n.round.to_i }
+    else                     "there is no setting \"#{key}\""
+    end
+  end
+
+  def paint(key : String, at : Int32, v : String) : String?
+    c = v == "none" && at >= SELECTED_TEXT ? NONE : colour(v)
+    return "#{key} wants #{COLOUR}#{at >= SELECTED_TEXT ? " or none" : ""}, not \"#{v}\"" unless c
+    @colours[at] = c
+    nil
+  end
+
+  # #rrggbb, or #rgb for the same digit twice; the # may be missing.
+  def colour(v : String) : UInt32?
+    d = v.starts_with?('#') ? v[1, v.bytesize - 1] : v
+    d = String.build { |io| d.each_char { |c| io << c << c } } if d.bytesize == 3
+    return nil if d.bytesize != 6 || d.starts_with?('-') || d.starts_with?('+')
+    n = d.to_i?(16)
+    n ? n.to_u32 : nil
+  end
+
+  def number(key : String, v : String, least : Float64, most : Float64, & : Float64 -> Nil) : String?
+    n = v.to_f?
+    # Not a number is neither.
+    return "#{key} wants a number from #{short(least)} to #{short(most)}, not \"#{v}\"" unless n && n >= least && n <= most
+    yield n
+    nil
+  end
+
+  def short(n : Float64) : String
+    n == n.round ? n.to_i.to_s : n.to_s
+  end
+
+  def choice(key : String, v : String, all : Array(String), & : Int32 -> Nil) : String?
+    i = all.index(v)
+    return "#{key} wants #{all[0, all.size - 1].join(", ")} or #{all[-1]}, not \"#{v}\"" unless i
+    yield i
+    nil
+  end
+end

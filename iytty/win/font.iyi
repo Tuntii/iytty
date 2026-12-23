@@ -12,15 +12,9 @@ import github.com/tuntii/kilim/kilim/win32::{com, slot, release, null, guid, poi
 import iytty/cell::*
 import iytty/clusters::{Clusters, cluster?}
 import iytty/ink::{Cover, Ink, Shades}
-import iytty/palette::{FOREGROUND}
+import iytty/palette::{TEXT}
+import iytty/settings::{Settings, FONTS, MIN_POINTS, MAX_POINTS}
 
-# The first family installed is used. Cascadia Mono comes with Windows 11 and Windows
-# Terminal, Consolas with every Windows.
-FAMILIES = ["Cascadia Mono", "Consolas"]
-# The font's size in points, at first and at least and most.
-POINTS     = 12
-MIN_POINTS =  6
-MAX_POINTS = 72
 # Of ASCII all but the space.
 LETTERS = 94
 # In pixels: larger ones are made one by one, as few of them are in view.
@@ -150,8 +144,11 @@ pub class Font
   getter stroke : Int32 = 1
   getter shades : Shades
 
+  # Whether one of the user's fonts is installed.
+  getter found : Bool = false
+
   # Smoothed as Windows is set to, unless told how, and how much of ClearType's colours to keep.
-  def initialize(dpi : UInt32, smoothing : Smoothing? = nil, level : Float32? = nil)
+  def initialize(@dpi : UInt32, @told : Smoothing? = nil, @told_level : Float32? = nil, s : Settings = Settings.new)
     @dwrite = @collection = @params = @format = @target = @brush = null
     @faces = [] of Void*
     @letters = [] of Ink?
@@ -162,14 +159,7 @@ pub class Font
     # IDWriteFactory::GetSystemFontCollection, ::CreateRenderingParams
     must(com(Proc(Void*, Void**, Int32, Int32), slot(@dwrite, 3)).call(@dwrite, pointerof(@collection), 0), "GetSystemFontCollection")
     must(com(Proc(Void*, Void**, Int32), slot(@dwrite, 10)).call(@dwrite, pointerof(@params)), "CreateRenderingParams")
-    # IDWriteRenderingParams: 3 GetGamma, 4 GetEnhancedContrast, 5 GetClearTypeLevel
-    @smoothing = smoothing || windows_smoothing
-    @level = level || param(5)
-    @grey = @smoothing.none? || @smoothing.grey?
-    @shades = Shades.new(param(3), @grey ? 1.0 : param(4).to_f64, @grey || @level == 0)
-    @family = pick_family
-    # Regular, bold, italic, bold italic: a face is @faces[bold + 2 * italic].
-    4.times { |i| @faces << face(i & 1 == 1 ? 700_u32 : 400_u32, i & 2 == 2 ? 2_u32 : 0_u32) }
+    @shades = smooth(s)
     @drawer = LibGlyphs::Drawer.new
     # E_NOINTERFACE: it is asked whether it is one of the later kinds.
     @drawer.query = ->(me : Void*, iid : Void*, to : Void**) { to.value = null; -2147467262 }
@@ -188,7 +178,35 @@ pub class Font
     @drawer.underline = ->(me : Void*, context : Void*, x : Float32, y : Float32, line : Void*, effect : Void*) { 0 }
     @drawer.strike = ->(me : Void*, context : Void*, x : Float32, y : Float32, line : Void*, effect : Void*) { 0 }
     @drawer.inline = ->(me : Void*, context : Void*, x : Float32, y : Float32, object : Void*, sideways : Int32, rtl : Int32, effect : Void*) { 0 }
-    scale(dpi)
+    use(s)
+  end
+
+  # How letters are put on their background from now on.
+  def smooth(s : Settings) : Shades
+    # ClearType covers red, green and blue differently, and what is not opaque has one number
+    # for the three.
+    @smoothing = s.opacity < 1 ? Smoothing::Grey : @told || windows_smoothing
+    # IDWriteRenderingParams: 3 GetGamma, 4 GetEnhancedContrast, 5 GetClearTypeLevel
+    @level = @told_level || param(5)
+    @grey = @smoothing.none? || @smoothing.grey?
+    Shades.new(param(3), @grey ? 1.0 : param(4).to_f64, @grey || @level == 0)
+  end
+
+  # The user's font and how it is drawn.
+  pub def use(s : Settings) : Nil
+    @shades = smooth(s) unless @faces.empty?
+    @family = pick_family(s.fonts)
+    @weight = s.weight.to_u32
+    @bold = s.bold_weight.to_u32
+    @faces.each { |f| release(f) }
+    @faces.clear
+    # Regular, bold, italic, bold italic: a face is @faces[bold + 2 * italic].
+    4.times { |i| @faces << face(i & 1 == 1 ? @bold : @weight, i & 2 == 2 ? 2_u32 : 0_u32) }
+    @points = @first = s.font_size
+    @line = s.line_height
+    @text = s.colours[TEXT]
+    tint
+    scale(@dpi)
   end
 
   def windows_smoothing : Smoothing
@@ -207,11 +225,12 @@ pub class Font
     com(Proc(Void*, Float32), slot(@params, n)).call(@params)
   end
 
-  def pick_family : String
-    FAMILIES.each do |f|
-      return f if family_index(f) >= 0
-    end
-    fail("no font: neither #{FAMILIES.join(" nor ")} is installed")
+  def pick_family(wanted : Array(String)) : String
+    @found = true
+    wanted.each { |f| return f if family_index(f) >= 0 }
+    @found = false
+    FONTS.each { |f| return f if family_index(f) >= 0 }
+    fail("no font: neither #{FONTS.join(" nor ")} is installed")
   end
 
   def family_index(name : String) : Int32
@@ -236,13 +255,13 @@ pub class Font
 
   # Makes the letters larger by so many points, or for 0 as large as at first.
   pub def zoom(points : Int32) : Nil
-    @points = points == 0 ? POINTS : (@points + points).clamp(MIN_POINTS, MAX_POINTS)
+    @points = points == 0 ? @first : (@points + points).clamp(MIN_POINTS, MAX_POINTS)
     scale(@dpi)
   end
 
   # Sizes everything for a display of that DPI.
   pub def scale(@dpi : UInt32) : Nil
-    @size = (@points * @dpi / 72_f32).round
+    @size = (@points * @dpi / 72).round.to_f32
     m = LibGlyphs::FontMetrics.new
     # IDWriteFontFace::GetMetrics, ::GetDesignGlyphMetrics
     com(Proc(Void*, LibGlyphs::FontMetrics*, Nil), slot(@faces[0], 8)).call(@faces[0], pointerof(m))
@@ -253,8 +272,10 @@ pub class Font
     must(com(Proc(Void*, UInt16*, UInt32, LibGlyphs::GlyphMetrics*, Int32, Int32), slot(@faces[0], 10)).call(@faces[0], pointerof(glyph), 1_u32, pointerof(g), 0), "GetDesignGlyphMetrics")
     unit = @size / m.units
     @cell_w = Math.max(1, (g.advance * unit).round.to_i)
-    @cell_h = Math.max(1, ((m.ascent + m.descent + m.line_gap) * unit).round.to_i)
-    @baseline = (m.ascent * unit + m.line_gap * unit / 2).round
+    own = (m.ascent + m.descent + m.line_gap) * unit
+    @cell_h = Math.max(1, (own * @line).round.to_i)
+    # What a line is higher than the font's own goes above and below alike.
+    @baseline = (m.ascent * unit + m.line_gap * unit / 2 + (own * @line - own) / 2).round.to_f32
     fill = LibGlyphs::Matrix.new
     fill.xx = @cell_w / (g.advance * unit)
     fill.yy = @cell_h / ((m.ascent + m.descent) * unit)
@@ -272,7 +293,7 @@ pub class Font
     # IDWriteFactory::CreateTextFormat, IDWriteTextFormat::SetWordWrapping(NO_WRAP),
     # ::SetTextAlignment(CENTER), ::SetParagraphAlignment(CENTER)
     create = com(Proc(Void*, UInt16*, Void*, UInt32, UInt32, UInt32, Float32, UInt16*, Void**, Int32), slot(@dwrite, 15))
-    must(create.call(@dwrite, family.to_unsafe, null, 400_u32, 0_u32, 5_u32, @size, locale.to_unsafe, pointerof(@format)), "CreateTextFormat")
+    must(create.call(@dwrite, family.to_unsafe, null, @weight, 0_u32, 5_u32, @size, locale.to_unsafe, pointerof(@format)), "CreateTextFormat")
     com(Proc(Void*, UInt32, Int32), slot(@format, 5)).call(@format, 1_u32)
     com(Proc(Void*, UInt32, Int32), slot(@format, 3)).call(@format, 2_u32)
     com(Proc(Void*, UInt32, Int32), slot(@format, 4)).call(@format, 2_u32)
@@ -411,7 +432,7 @@ pub class Font
     return Ink.new(0, 0, width, 0, Pointer(UInt8).new(0_u64)) if made.address == 0
     # IDWriteTextLayout::SetFontWeight, ::SetFontStyle, for a range: its start, then its length.
     all = n.to_u64 << 32
-    com(Proc(Void*, UInt32, UInt64, Int32), slot(made, 32)).call(made, 700_u32, all) if attr & BOLD != 0
+    com(Proc(Void*, UInt32, UInt64, Int32), slot(made, 32)).call(made, @bold, all) if attr & BOLD != 0
     com(Proc(Void*, UInt32, UInt64, Int32), slot(made, 33)).call(made, 2_u32, all) if attr & ITALIC != 0
     # Only two-cell emoji have their own colours; a narrow symbol takes the text's.
     @wide = attr & WIDE != 0
@@ -482,11 +503,26 @@ pub class Font
     com(Proc(Void*, LibD2D::RenderTargetProps*, Void**, Int32), slot(factory, 16)).call(factory, pointerof(props), pointerof(@target))
     release(factory)
     return false if @target.address == 0
-    c = LibD2D::ColorF.new
-    c.r = c.g = c.b = (FOREGROUND & 0xFF) / 255_f32
-    c.a = 1_f32
+    c = colour
     com(Proc(Void*, LibD2D::ColorF*, Void*, Void**, Int32), slot(@target, 8)).call(@target, pointerof(c), null, pointerof(@brush))
     @brush.address != 0
+  end
+
+  # The parts of an emoji that have no colour of their own take the text's.
+  def colour : LibD2D::ColorF
+    c = LibD2D::ColorF.new
+    c.r = (@text >> 16 & 0xFF) / 255_f32
+    c.g = (@text >> 8 & 0xFF) / 255_f32
+    c.b = (@text & 0xFF) / 255_f32
+    c.a = 1_f32
+    c
+  end
+
+  def tint : Nil
+    return if @brush.address == 0
+    c = colour
+    # ID2D1SolidColorBrush::SetColor
+    com(Proc(Void*, LibD2D::ColorF*, Nil), slot(@brush, 8)).call(@brush, pointerof(c))
   end
 
   @dwrite : Void*
@@ -504,7 +540,15 @@ pub class Font
   @faces : Array(Void*)
   @family : String = ""
   @dpi : UInt32 = 96_u32
-  @points : Int32 = POINTS
+  # The size now and the user's own.
+  @points : Float64 = 12.0
+  @first : Float64 = 12.0
+  @line : Float64 = 1.0
+  @weight : UInt32 = 400_u32
+  @bold : UInt32 = 700_u32
+  @text : UInt32 = 0_u32
+  @told : Smoothing?
+  @told_level : Float32?
   @size : Float32 = 0_f32
   @baseline : Float32 = 0_f32
   # From where a line or block is to where it fills its cell.

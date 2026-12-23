@@ -30,8 +30,8 @@
   <img src="assets/demo.gif" width="860" alt="iytty printing colours, scripts and emoji; its lines wrapping anew as the window narrows and widens; vim scrolled by the wheel and clicked; a file of 50,000 lines printed in under half a second and scrolled back">
 </p>
 
-One window, one shell, nothing to set up: a single file of 0.8 MB that needs nothing but
-Windows. There are no tabs, panes, settings, plugins or ligatures.
+One window, one shell, nothing that must be set up: a single file of 0.9 MB that needs nothing
+but Windows. There are no tabs, panes, plugins or ligatures.
 
 - **Resizing keeps your text.** Lines wrap anew, those in the scrollback too, the cursor
   stays at its character, and a taller window shows more of what scrolled away. 10,000 lines
@@ -44,6 +44,8 @@ Windows. There are no tabs, panes, settings, plugins or ligatures.
   letter is in the window 0.1 ms after its key.
 - **Colours and Unicode.** 16, 256 and 24-bit colours; bold, dim, italic, underline, strike
   and inverse; two-cell characters and colour emoji.
+- **Yours.** Colours, 13 themes and your own, a clear or blurred background, the font, the
+  cursor: one text file, and iytty changes as you save it.
 - **One language.** There is no C here: iyi calls the console driver, Direct2D and
   DirectWrite itself.
   The core knows no operating system, so its tests run on Linux as well.
@@ -65,6 +67,7 @@ so Windows may ask before it runs it the first time.
 | Paste | Ctrl+Shift+V, or right click without one |
 | Scroll | wheel, Shift+PageUp, Shift+PageDown |
 | Font size | Ctrl and + or -; Ctrl+0 for the first size |
+| Settings | Ctrl+, opens the file; [docs/settings.md](docs/settings.md) explains each |
 
 A word ends at blanks, quotes, brackets and `` ` , ; | ``, so a path, an address or `file.c:12`
 is one.
@@ -137,11 +140,12 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
   `screen.iyi` is the grid, `clusters.iyi` has the characters too long for one cell,
   `scrollback.iyi` is the packed history, `reflow.iyi` wraps rows to another width,
   `width.iyi` has the width of each character, `keys.iyi` what keys send, `palette.iyi` the
-  colours, `ink.iyi` puts letters on them, `command.iyi` finds what to run.
+  colours, `themes.iyi` those of the themes, `ink.iyi` puts letters on them, `settings.iyi`
+  reads the settings file, `command.iyi` finds what to run.
 - `iytty/win/`: `driver.iyi` exchanges messages with the console driver, `host.iyi` starts the
   shell and hands its calls to the core, `font.iyi` gets the letters from DirectWrite and
-  emoji from Direct2D, `renderer.iyi` puts frames together in memory, `window.iyi` is the
-  window and its one thread. `iytty.res` is `assets/iytty.ico` as the linker takes it, made
+  emoji from Direct2D, `renderer.iyi` puts frames together in memory, `store.iyi` finds
+  the settings file and notices when it changes, `window.iyi` is the window and its one thread. `iytty.res` is `assets/iytty.ico` as the linker takes it, made
   by `rc iytty.rc`.
 
 ## Measured
@@ -243,8 +247,10 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
 - Git for Windows' `cat` (its runtime 3.6.5) leaves out a character every 32 KB, in Windows'
   own console too.
 - There is no selection of a line by triple click and no scroll bar.
-- The font is Cascadia Mono, or Consolas where that is missing. Its size is 12 points again
-  the next time iytty starts.
+- What Ctrl and + or - changed is gone when iytty is closed; `font-size` in the settings
+  stays.
+- Behind a clear window, blur is Windows' own: on Windows 11 it may be a plain grey, when the
+  window is not in front, on battery, or where transparency effects are off.
 
 ## License
 

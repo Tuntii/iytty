@@ -72,3 +72,10 @@ expect_eq Array(Int32).new(9) { |i| k.bytes[i].to_i }, [25, 50, 125, 255, 255, 2
 c.add(Cover.new(3, 2, 2, 1, bytes([5, 6, 0, 1, 1, 1])))
 k = c.ink(-3, 6, 0, 3, 4)
 expect_eq({k.x, k.w, k.bytes[12], k.bytes[13], k.bytes[15]}, {-1, 6, 7_u8, 6_u8, 1_u8}, "two fonts: what covers more")
+
+# A frame that is not opaque: the more ink, the more opaque.
+s = Shades.new(1.8_f32, 1.0, true)
+expect_eq painted(s, 0xFFFFFFFF_u32, 0x40000000_u32, [0, 0, 0, 255, 255, 255]), [0x40000000_u32, 0xFFFFFFFF_u32], "clear: not covered and covered"
+half = painted(s, 0xFFFFFFFF_u32, 0x40000000_u32, [128, 128, 128])[0]
+expect half >> 24 > 0x60 && half >> 24 < 0xFF && half & 0xFF <= half >> 24, "half covered: 0x#{half.to_s(16)}"
+expect_eq painted(s, 0xFFFFFFFF_u32, 0x40000000_u32, [0, 0, 0, 0, 1, 2, 3, 255], true), [0x40000000_u32, 0xFF030201_u32], "clear: an emoji"

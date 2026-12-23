@@ -86,7 +86,7 @@ lib ::LibDriver
   fun NtOpenFile(handle : Void**, access : UInt32, attributes : ObjectAttributes*, io : UInt64*, share : UInt32, options : UInt32) : Int32
   fun NtSetSystemInformation(what : Int32, info : UInt32*, size : UInt32) : Int32
   # From here the types are those iyi's own library declares these functions with.
-  fun DeviceIoControl(handle : Void*, code : UInt32, input : Void*, input_size : UInt32, output : Void*, output_size : UInt32, returned : UInt32*, overlapped : Void*) : Int32
+  fun DeviceIoControl(handle : Void*, code : Int32, input : Void*, input_size : Int32, output : Void*, output_size : Int32, returned : Int32*, overlapped : Void*) : Int32
   fun CreateEventW(attributes : Void*, manual : Int32, initial : Int32, name : UInt16*) : Void*
   fun SetEvent(event : Void*) : Int32
   fun ResetEvent(event : Void*) : Int32
@@ -107,7 +107,7 @@ lib ::LibPause
 end
 {% end %}
 
-READ_IO      = 0x500006_u32
+READ_IO      = 0x500006
 COMPLETE_IO  = 0x50000B_u32
 READ_INPUT   = 0x50000F_u32
 WRITE_OUTPUT = 0x500013_u32
@@ -345,14 +345,14 @@ pub class Driver
     o = LibDriver::Overlapped.new
     o.event = @event
     @reading.value = o
-    size = complete.address == 0 ? 0_u32 : sizeof(LibDriver::Complete).to_u32
-    ok = LibDriver.DeviceIoControl(@server, READ_IO, complete, size, @buffer.as(Void*), BUFFER.to_u32, Pointer(UInt32).new(0_u64), @reading.as(Void*))
+    size = complete.address == 0 ? 0 : sizeof(LibDriver::Complete).to_i
+    ok = LibDriver.DeviceIoControl(@server, READ_IO, complete, size, @buffer.as(Void*), BUFFER, Pointer(Int32).new(0_u64), @reading.as(Void*))
     @ended = true if ok == 0 && LibDriver.GetLastError != ERROR_IO_PENDING
   end
 
   def control(code : UInt32, input : Void*, size : UInt32) : Bool
-    returned = 0_u32
-    LibDriver.DeviceIoControl(@server, code, input, size, null, 0_u32, pointerof(returned), null) != 0
+    returned = 0
+    LibDriver.DeviceIoControl(@server, code.unsafe_to_i32, input, size.to_i, null, 0, pointerof(returned), null) != 0
   end
 
   # Whether a program that waits for input has something to read.

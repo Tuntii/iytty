@@ -2,7 +2,7 @@
 
 module test/term_test
 
-import iytty/palette::{COLOURS, TEXT, BACK, POINTER}
+import iytty/palette::{COLOURS, TEXT, BACK, POINTER, colours_of}
 import iytty/term::{Term, CursorShape, MouseAct, MAX_TITLE}
 import iytty/cell::*
 import test/helper::*
@@ -235,3 +235,13 @@ feed(t, "\e[?2026l")
 expect !t.synchronized, "and ends"
 feed(t, "\e[?2026h\ec")
 expect !t.synchronized, "a reset ends it"
+
+# The user's colours and cursor. What a program set stays until it is reset.
+mine = colours_of(Array(UInt32).new(20) { |i| i.to_u32 + 0xF0F000 })
+t = term(5, 1, "\e]4;1;#123456\a\e[5 q")
+t.defaults(mine, CursorShape::Underline)
+expect_eq({t.palette[0], t.palette[1], t.palette[2], t.palette[BACK], t.cursor_shape}, {mine[0], 0x123456_u32, mine[2], mine[BACK], CursorShape::Bar}, "a program's own stay")
+feed(t, "\e]104;1\a\e[0 q\e[?996n")
+expect_eq({t.palette[1], t.cursor_shape, t.take_reply}, {mine[1], CursorShape::Underline, "\e[?997;2n"}, "back to the user's, which are light")
+feed(t, "\e]11;#000000\a\e[2 q\ec")
+expect_eq({t.palette[BACK], t.cursor_shape}, {mine[BACK], CursorShape::Underline}, "a reset")

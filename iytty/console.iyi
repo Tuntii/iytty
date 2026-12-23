@@ -15,7 +15,7 @@ import iytty/line::{Line, HISTORY}
 import iytty/macros::{Macros}
 import iytty/palette::{COLOURS, TEXT, BACK}
 import iytty/screen::{Screen}
-import iytty/term::{Term}
+import iytty/term::{Term, CursorShape}
 import iytty/width::{width}
 
 OK          = 0
@@ -150,6 +150,11 @@ pub class Console
     @active.term
   end
 
+  # The user's colours and cursor, for every screen (see `Term#defaults`).
+  pub def defaults(@colours : Array(UInt32), @shape : CursorShape) : Nil
+    @buffers.each { |b| b.term.defaults(@colours, @shape) }
+  end
+
   # ---- Programs and handles ----
 
   # A program starts using the console; the output handle it gets. Its input is INPUT.
@@ -175,6 +180,7 @@ pub class Console
     when 1 then return INPUT
     when 3
       b = Buffer.new(@buffers.max_by { |x| x.id }.id + 1, Term.new(term.cols, term.rows, 0, term.clusters))
+      b.term.defaults(@colours, @shape)
       @buffers << b
     when 2, 4
       # GENERIC_READ alone is the input.
@@ -1129,6 +1135,8 @@ pub class Console
   @main : Buffer
   @buffers : Array(Buffer)
   @waiting : Array(Waiting)
+  @colours : Array(UInt32) = COLOURS
+  @shape : CursorShape = CursorShape::Block
   # The line under way and the read it is for.
   @line : Line? = nil
   @reading : UInt64 = 0_u64

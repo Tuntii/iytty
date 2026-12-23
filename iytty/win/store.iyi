@@ -1,0 +1,120 @@
+# The user's settings file: %APPDATA%\iytty\settings.txt, and the themes next to it.
+
+@[Unsafe("watches a folder and opens a file through Windows")]
+module iytty/win/store
+
+import std/slice::{Slice}
+import github.com/tuntii/kilim/kilim/win32::{com, null, wide}
+import iytty/settings::{Settings, FILE, plain}
+
+@[Link("kernel32")]
+lib ::LibStore
+  fun CreateDirectoryW(path : UInt16*, security : Void*) : Int32
+  fun FindFirstChangeNotificationW(path : UInt16*, below : Int32, what : UInt32) : Void*
+  fun FindNextChangeNotification(watch : Void*) : Int32
+  fun LoadLibraryExA(name : UInt8*, file : Void*, flags : UInt32) : Void*
+  fun GetProcAddress(library : Void*, name : UInt8*) : Void*
+end
+
+# CreateFileW's answer when it has none.
+FAILED = 0xFFFFFFFFFFFFFFFF_u64
+# ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND
+MISSING = [2, 3]
+ERROR_FILE_EXISTS = 80
+# A larger file is not one of settings, in bytes.
+LARGEST = 65_536
+# FILE_NAME | SIZE | LAST_WRITE
+CHANGES = 0x19_u32
+# Only from Windows' own folder: LOAD_LIBRARY_SEARCH_SYSTEM32
+SYSTEM = 0x800_u32
+
+pub class Store
+  # What Windows signals when a file in the folder changes; nil without a folder.
+  getter watch : Void*? = nil
+  # A file that is there and could not be read.
+  getter bad : String? = nil
+
+  def initialize
+    home = Program.env("APPDATA")
+    @folder = home && !home.empty? ? "#{home}\\iytty" : ""
+    look
+  end
+
+  def look : Nil
+    return if @watch || @folder.empty?
+    w = LibStore.FindFirstChangeNotificationW(wide(@folder).to_unsafe, 1, CHANGES)
+    @watch = w unless w.address == FAILED
+  end
+
+  # From now on the next change is waited for.
+  pub def seen : Nil
+    w = @watch
+    LibStore.FindNextChangeNotification(w) if w
+  end
+
+  # The settings, or nil if nothing is different from the last time or a file is `bad`.
+  pub def read : Settings?
+    @bad = nil
+    all = file("#{@folder}\\#{FILE}") || ""
+    s = Settings.read(all) do |name|
+      # A name, not a path to anywhere.
+      own = name.empty? || name.includes?("\\") || name.includes?("/") || name.includes?(":") ? nil : file("#{@folder}\\themes\\#{name}.txt")
+      all += "\0#{own}"
+      own
+    end
+    return nil if @bad || all == @was
+    @was = all
+    s
+  end
+
+  # What is in a file; nil if there is none.
+  def file(path : String) : String?
+    return nil if @folder.empty?
+    # GENERIC_READ, while others read, write and delete it too; OPEN_EXISTING.
+    f = LibC.CreateFileW(wide(path).to_unsafe, -2147483648, 7, nil, 3, 0, null)
+    if f.address == FAILED
+      @bad = path unless MISSING.includes?(LibC.GetLastError)
+      return nil
+    end
+    b = Slice(UInt8).new(LARGEST, 0_u8)
+    n = 0
+    ok = LibC.ReadFile(f, b.to_unsafe.as(Void*), LARGEST, pointerof(n), null)
+    LibC.CloseHandle(f)
+    return plain(String.new(b[0, n])) if ok != 0 && n < LARGEST
+    @bad = path
+    nil
+  end
+
+  # Opens the file in the program the user has for text, and makes it first if there is none.
+  # What went wrong, or nil.
+  pub def open : String?
+    return "there is no %APPDATA%" if @folder.empty?
+    path = "#{@folder}\\#{FILE}"
+    LibStore.CreateDirectoryW(wide(@folder).to_unsafe, null)
+    look
+    # GENERIC_WRITE, CREATE_NEW: only if there is none.
+    f = LibC.CreateFileW(wide(path).to_unsafe, 1073741824, 0, nil, 1, 0, null)
+    if f.address != FAILED
+      text = Settings.template
+      n = 0
+      ok = LibC.WriteFile(f, text.to_unsafe.as(Void*), text.bytesize, pointerof(n), null)
+      LibC.CloseHandle(f)
+    end
+    return "#{path} cannot be written" if f.address == FAILED ? LibC.GetLastError != ERROR_FILE_EXISTS : ok == 0
+    # Loaded only here: they would make every start slower.
+    shell = LibStore.LoadLibraryExA("shell32.dll".to_unsafe, null, SYSTEM)
+    ole = LibStore.LoadLibraryExA("ole32.dll".to_unsafe, null, SYSTEM)
+    return "shell32.dll is missing" if shell.address == 0 || ole.address == 0
+    # Some programs are started through COM: COINIT_APARTMENTTHREADED | DISABLE_OLE1DDE
+    com(Proc(Void*, UInt32, Int32), LibStore.GetProcAddress(ole, "CoInitializeEx".to_unsafe)).call(null, 6_u32)
+    file = wide(path)
+    none = Pointer(UInt16).new(0_u64)
+    start = com(Proc(Void*, UInt16*, UInt16*, UInt16*, UInt16*, Int32, Void*), LibStore.GetProcAddress(shell, "ShellExecuteW".to_unsafe))
+    # SW_SHOWNORMAL; up to 32 it is an error.
+    start.call(null, none, file.to_unsafe, none, none, 1).address > 32 ? nil : "no program opens #{path}"
+  end
+
+  @folder : String
+  # The text of all files read last.
+  @was : String? = nil
+end

@@ -11,7 +11,7 @@ import std/text
 import std/unicode::{Unicode}
 import iytty/cell::*
 import iytty/clusters::{Clusters, cluster?}
-import iytty/palette::{COLOURS, TEXT}
+import iytty/palette::{COLOURS, TEXT, BACK, light?}
 import iytty/screen::{Screen, Saved, ASCII}
 import iytty/scrollback::{Scrollback}
 import iytty/utf8::{character, copy}
@@ -891,6 +891,15 @@ pub class Term
     move(s.x, s.y)
   end
 
+  # The user's colours and cursor. What a program changed stays, until it is reset.
+  pub def defaults(colours : Array(UInt32), shape : CursorShape) : Nil
+    colours.each_with_index { |c, i| @palette[i] = c if @palette[i] == @colours[i] }
+    @cursor_shape = shape if @cursor_shape == @shape
+    @colours = colours
+    @shape = shape
+    touch_all
+  end
+
   def reset : Nil
     soft_reset
     @s = @main
@@ -900,7 +909,7 @@ pub class Term
     @tabs = default_tabs
     @title = ""
     @titles.clear
-    @palette = COLOURS.dup
+    @palette = @colours.dup
     @main.saved = @alt.saved = Saved.new
     move(0, 0)
     erase_display(2)
@@ -915,7 +924,7 @@ pub class Term
     @sgr_mouse = @utf8_mouse = @focus_events = @key_records = @synchronized = false
     @tracking = 0
     @autowrap = @cursor_visible = true
-    @cursor_shape = CursorShape::Block
+    @cursor_shape = @shape
     @s.top = 0
     @s.bottom = rows - 1
   end
@@ -951,17 +960,17 @@ pub class Term
       (first..12).each { |n| swatch(TEXT + n - 10, "#{n}", words[n - first + 1]) if n - first + 1 < words.size }
     when "104"
       if words.size == 1
-        256.times { |n| @palette[n] = COLOURS[n] }
+        256.times { |n| @palette[n] = @colours[n] }
       else
         words.each_with_index do |w, i|
           n = w.to_i? || -1
-          @palette[n] = COLOURS[n] if i > 0 && n >= 0 && n < 256
+          @palette[n] = @colours[n] if i > 0 && n >= 0 && n < 256
         end
       end
       touch_all
     when "110", "111", "112"
       n = TEXT + words[0].to_i - 110
-      @palette[n] = COLOURS[n]
+      @palette[n] = @colours[n]
       touch_all
     when "52" then copied(words[2]) if words.size == 3
     end
@@ -1187,8 +1196,8 @@ pub class Term
       when 'J'.ord then erase_display(arg(0))
       when 'K'.ord then erase_line(arg(0))
       when 'W'.ord then @tabs = default_tabs if arg(0) == 5
-      # Whether the colours are dark (1) or light (2): they are always dark.
-      when 'n'.ord then @reply += "\e[?997;1n" if arg(0) == 996
+      # Whether the colours are dark (1) or light (2).
+      when 'n'.ord then @reply += "\e[?997;#{light?(@palette[BACK]) ? 2 : 1}n" if arg(0) == 996
       end
       return
     end
@@ -1251,7 +1260,7 @@ pub class Term
   end
 
   def shape(n : Int32) : Nil
-    @cursor_shape = n == 3 || n == 4 ? CursorShape::Underline : n == 5 || n == 6 ? CursorShape::Bar : CursorShape::Block
+    @cursor_shape = n == 0 ? @shape : n == 3 || n == 4 ? CursorShape::Underline : n == 5 || n == 6 ? CursorShape::Bar : CursorShape::Block
   end
 
   # As many as fill the screen are enough; more would only take time.
@@ -1458,6 +1467,9 @@ pub class Term
   # The one in use, where it is not plain ASCII: 0 (lines) or A (British).
   @set : UInt8 = 0_u8
   @titles : Array(String) = [] of String
+  # What `reset` goes back to.
+  @colours : Array(UInt32) = COLOURS
+  @shape : CursorShape = CursorShape::Block
   @copied : String? = nil
   @wanted : Tuple(Int32, Int32)? = nil
   # The cell of the last mouse event: a move within it is none.

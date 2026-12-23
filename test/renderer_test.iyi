@@ -8,11 +8,17 @@ module test/renderer_test
   import std/slice::{Slice}
   import github.com/tuntii/kilim/kilim/win32::{null, wide, WS_POPUP}
   import iytty/clusters::{Clusters}
-  import iytty/palette::{BACKGROUND, CURSOR}
+  import iytty/palette::{BACK, POINTER, COLOURS}
+  import iytty/settings::{Settings}
   import iytty/term::{Term, Place}
   import iytty/win/font::{Font, Smoothing}
   import iytty/win/renderer::{Renderer}
   import test/helper::*
+
+  @[SafeReach("only read")]
+  BACKGROUND = COLOURS[BACK] | 0xFF000000
+  @[SafeReach("only read")]
+  CURSOR = COLOURS[POINTER] | 0xFF000000
 
   # Never shown.
   def window : Void*
@@ -25,8 +31,8 @@ module test/renderer_test
     w = a.sheet.w
     (w * a.sheet.h).times do |i|
       next if a.sheet.pixels[i] == b.sheet.pixels[i]
-      x = i % w - a.padding
-      y = i // w - a.padding
+      x = i % w - a.pad_x
+      y = i // w - a.pad_y
       return "cell #{x // a.cell_w}, #{y // a.cell_h}, its pixel #{x % a.cell_w}, #{y % a.cell_h}: 0x#{a.sheet.pixels[i].to_s(16)}, not 0x#{b.sheet.pixels[i].to_s(16)}"
     end
     nil
@@ -35,12 +41,12 @@ module test/renderer_test
   # A frame of the text, 30 columns wide and 2 rows high.
   def frame(r : Renderer, s : String, focused : Bool = true) : Nil
     t = term(30, 2, "\e[?25l" + s)
-    r.resize(30 * r.cell_w + 2 * r.padding, 2 * r.cell_h + 2 * r.padding)
+    r.resize(30 * r.cell_w + 2 * r.pad_x, 2 * r.cell_h + r.pad_y + r.pad_low)
     r.draw(t, focused)
   end
 
   def pixel(r : Renderer, col : Int32, x : Int32, y : Int32) : UInt32
-    r.sheet.pixels[(r.padding + y) * r.sheet.w + r.padding + col * r.cell_w + x]
+    r.sheet.pixels[(r.pad_y + y) * r.sheet.w + r.pad_x + col * r.cell_w + x]
   end
 
   # The pixels of a cell in the first row.
@@ -54,9 +60,9 @@ module test/renderer_test
   empty = Array(UInt32).new(r.cell_w * r.cell_h, BACKGROUND)
 
   frame(r, "\e[38;2;1;2;3m█\e[48;2;4;5;6m \e[48;2;7;8;9m \e[m a")
-  expect_eq pixel(r, 0, *mid), 0x010203_u32, "covered: the text's colour"
-  expect_eq cell(r, 1), Array(UInt32).new(r.cell_w * r.cell_h, 0x040506_u32), "a space: its background"
-  expect_eq cell(r, 2), Array(UInt32).new(r.cell_w * r.cell_h, 0x070809_u32), "another background, the same text colour"
+  expect_eq pixel(r, 0, *mid), 0xFF010203_u32, "covered: the text's colour"
+  expect_eq cell(r, 1), Array(UInt32).new(r.cell_w * r.cell_h, 0xFF040506_u32), "a space: its background"
+  expect_eq cell(r, 2), Array(UInt32).new(r.cell_w * r.cell_h, 0xFF070809_u32), "another background, the same text colour"
   expect_eq cell(r, 3), empty, "no colours: the default background"
   expect cell(r, 4) != empty, "a letter has ink"
 
@@ -93,7 +99,7 @@ module test/renderer_test
       rows = [0, r2.cell_h // 2, r2.cell_h - 1].map { |y| Array(UInt32).new(r2.cell_w) { |x| pixel(r2, 0, x, y) } }
       expect_eq [rows[0], rows[2]], [rows[1], rows[1]], "#{at}: both ends of │"
       frame(r2, "\e[38;2;1;2;3m█")
-      expect_eq cell(r2, 0), Array(UInt32).new(r2.cell_w * r2.cell_h, 0x010203_u32), "#{at}: a block is full"
+      expect_eq cell(r2, 0), Array(UInt32).new(r2.cell_w * r2.cell_h, 0xFF010203_u32), "#{at}: a block is full"
       r2.zoom(0)
     end
   end
@@ -143,11 +149,78 @@ module test/renderer_test
 
   # Windows with room for no cell, for one and for some of them.
   t = term(30, 20, "\e[41m" + "abc" * 200)
-  [{1, 1}, {100, 1}, {1, 100}, {r.padding + r.cell_w, r.padding + r.cell_h}, {101, 57}].each do |w, h|
+  [{1, 1}, {100, 1}, {1, 100}, {r.pad_x + r.cell_w, r.pad_y + r.cell_h}, {101, 57}].each do |w, h|
     r.resize(w, h)
     r.draw(t, true)
-    (w * h).times { |i| expect_eq r.sheet.pixels[i], BACKGROUND, "#{w}x#{h}: the edge" if i % w < r.padding || i // w < r.padding }
+    (w * h).times { |i| expect_eq r.sheet.pixels[i], BACKGROUND, "#{w}x#{h}: the edge" if i % w < r.pad_x || i // w < r.pad_y }
   end
+
+  # What the user chose.
+  use = ->(text : String) { Settings.read(text) { |_| nil } }
+  s = use.call("background = #102030\nforeground = #ffffff\nbackground-opacity = 0.5\npadding-x = 3\npadding-top = 7\npadding-bottom = 5\nselection-background = #334455\nselection-foreground = #010203\ncursor-color = #445566\ncursor-text = #070809")
+  q = Renderer.new(window, 96_u32, Font.new(96_u32, s: s), s)
+  show = ->(text : String) do
+    t = Term.new(30, 2, 10)
+    t.defaults(s.colours, s.shape)
+    feed(t, text)
+    q.resize(30 * q.cell_w + 2 * q.pad_x, 2 * q.cell_h + q.pad_y + q.pad_low)
+    t
+  end
+  mid = {q.cell_w // 2, q.cell_h // 2}
+  expect_eq({q.pad_x, q.pad_y, q.pad_low}, {3, 7, 5}, "the space around the text")
+  t = show.call("\e[?25l \e[41m \e[m█\e[8mM\e[m😀")
+  q.draw(t, true)
+  # Half of 255 is 128: 0x10 becomes 8, 0x20 16 and 0x30 24.
+  expect_eq pixel(q, 0, *mid), 0x80081018_u32, "a clear background, multiplied by how opaque it is"
+  expect_eq q.sheet.pixels[0], 0x80081018_u32, "at the edge too"
+  expect_eq pixel(q, 1, *mid), 0xFFC50F1F_u32, "a program's own background is opaque"
+  expect_eq pixel(q, 2, *mid), 0xFFFFFFFF_u32, "so is text"
+  expect cell(q, 3).all? { |p| p == 0x80081018_u32 }, "hidden text leaves nothing"
+  expect cell(q, 4).any? { |p| p >> 24 == 0xFF }, "an emoji is opaque"
+  t.select(Place.new(t.top_line, 2), Place.new(t.top_line, 2))
+  q.draw(t, true)
+  expect_eq pixel(q, 2, *mid), 0xFF010203_u32, "selected text"
+  t = show.call("ab\e[H█\e[H")
+  q.draw(t, true)
+  expect_eq pixel(q, 0, *mid), 0xFF070809_u32, "text under the cursor"
+  q.draw(t, true, true)
+  expect_eq pixel(q, 0, *mid), 0xFFFFFFFF_u32, "the cursor is gone while it blinks"
+  t = show.call("")
+  q.draw(t, true)
+  expect_eq pixel(q, 0, *mid), 0xFF445566_u32, "the cursor"
+
+  # Lines for the user, over what is there and back.
+  t = show.call("\e[?25lab\r\ncd")
+  q.draw(t, true)
+  before = Array(UInt32).new(q.sheet.w * q.sheet.h) { |i| q.sheet.pixels[i] }
+  q.note = ["settings.txt, line 1: ü"]
+  q.draw(t, true)
+  low = (q.pad_y + q.cell_h) * q.sheet.w
+  expect_eq Array(UInt32).new(low) { |i| q.sheet.pixels[i] }, before[0, low], "the rows above a note stay"
+  expect_eq q.sheet.pixels[low + q.pad_x], 0xFFFFFFFF_u32, "a note is inverse"
+  q.note = ["1", "2", "3"]
+  q.draw(t, true)
+  q.note = [] of String
+  q.draw(t, true)
+  expect_eq Array(UInt32).new(before.size) { |i| q.sheet.pixels[i] }, before, "nothing of it is left"
+
+  # The font.
+  usual = Font.new(96_u32)
+  tall = Font.new(96_u32, s: use.call("line-height = 1.5"))
+  # Both heights are rounded.
+  expect tall.cell_w == usual.cell_w && (tall.cell_h - usual.cell_h * 1.5).abs <= 1, "higher lines: #{tall.cell_h} of #{usual.cell_h}"
+  expect_eq Font.new(96_u32, s: use.call("font-size = 24")).cell_h > usual.cell_h * 3 // 2, true, "a larger font"
+  expect_eq [Font.new(96_u32, s: use.call("font = No Such Font")).found, Font.new(96_u32, s: use.call("font = No Such Font, Consolas")).found], [false, true], "whether a font is there"
+  ink = ->(f : Font) do
+    i = f.ink('l'.ord.to_u32, 0_u32, Clusters.new)
+    Array(Int32).new(i.w * i.h * 3) { |n| i.bytes[n].to_i }.sum
+  end
+  expect ink.call(Font.new(96_u32, s: use.call("font = Consolas\nfont-weight = 700"))) > ink.call(Font.new(96_u32, s: use.call("font = Consolas"))), "heavier letters"
+  # Used again, a font is as if it were new.
+  usual.use(use.call("line-height = 1.5\nfont-size = 20"))
+  usual.zoom(3)
+  usual.use(Settings.new)
+  expect_eq({usual.cell_w, usual.cell_h}, {font.cell_w, font.cell_h}, "back to the first size")
 
   # At 150% letters go less often over their cells' edges.
   [96_u32, 144_u32].each do |dpi|
@@ -158,8 +231,8 @@ module test/renderer_test
     40.times do |seed|
       r = Dice.new((seed + 1).to_u64 &* 0x9E3779B97F4A7C15_u64 | 1_u64)
       t = Term.new(4 + r.below(30), 1 + r.below(8), 50)
-      w = t.cols * anew.cell_w + 2 * anew.padding
-      h = t.rows * anew.cell_h + 2 * anew.padding
+      w = t.cols * anew.cell_w + 2 * anew.pad_x
+      h = t.rows * anew.cell_h + anew.pad_y + anew.pad_low
       bit_by_bit.resize(w, h)
       focused = true
       40.times do |step|

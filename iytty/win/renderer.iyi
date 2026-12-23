@@ -6,13 +6,14 @@ module iytty/win/renderer
 
 import std/float
 import std/math::{Math}
+import std/slice::{Slice}
 import iytty/cell::*
 import iytty/clusters::{Clusters}
-import iytty/palette::{colours, BACK, POINTER, SELECTION}
-import iytty/term::{Term, CursorShape}
+import iytty/palette::{colours, BACK, POINTER, POINTER_TEXT, SELECTION, SELECTED_TEXT, NONE}
+import iytty/settings::{Settings}
+import iytty/term::{Term, CursorShape, MAX_COLS}
 import iytty/win/font::{Font, Sheet}
 
-PADDING = 6_f32
 SRCCOPY = 0x00CC0020_u32
 
 # Look#what is a character, from bit 21 on what its cell's attributes add to it (none of
@@ -24,6 +25,8 @@ LINES  = (UNDERLINE | STRIKE) << SHIFT
 BOX    = 1_u32 << 27
 BAR    = 2_u32 << 27
 FLOOR  = 3_u32 << 27
+# Above a colour's red. Windows heeds it once a window was not opaque, and from then on.
+OPAQUE = 0xFF000000_u32
 
 @[Link("gdi32")]
 lib ::LibGdi
@@ -46,12 +49,15 @@ struct Look
 end
 
 pub class Renderer
-  getter padding : Int32 = 0
+  # Between the window's sides and the text: left and right, above, and below.
+  getter pad_x : Int32 = 0
+  getter pad_y : Int32 = 0
+  getter pad_low : Int32 = 0
   # The frame.
   getter sheet : Sheet
 
-  def initialize(@hwnd : Void*, dpi : UInt32, @font : Font = Font.new(dpi))
-    @padding = (PADDING * dpi / 96).round.to_i
+  def initialize(@hwnd : Void*, @dpi : UInt32, @font : Font = Font.new(dpi), @s : Settings = Settings.new)
+    pad
     @sheet = Sheet.new(1, 1)
     @shown = Pointer(Look).new(0_u64)
     @reach = Pointer(UInt8).new(0_u64)
@@ -65,6 +71,34 @@ pub class Renderer
     @font.cell_h
   end
 
+  # Whether one of the user's fonts is installed.
+  pub def font? : Bool
+    @font.found
+  end
+
+  def pad : Nil
+    @pad_x, @pad_y, @pad_low = {@s.pad_x, @s.pad_top, @s.pad_low}.map { |n| (n * @dpi / 96.0).round.to_i }
+  end
+
+  pub def use(@s : Settings) : Nil
+    @font.use(@s)
+    pad
+    @all = true
+  end
+
+  # Lines for the user over the last rows, until there are none.
+  pub def note=(lines : Array(String)) : Nil
+    @note = lines.map do |l|
+      cells = l.chars.map { |c| Cell.new(c.ord.to_u32, INVERSE) }
+      Slice(Cell).new(MAX_COLS) { |x| x > 0 && x <= cells.size ? cells[x - 1] : Cell.new(0_u32, INVERSE) }
+    end
+    @all = true
+  end
+
+  pub def note? : Bool
+    !@note.empty?
+  end
+
   # Makes the font larger by so many points, or for 0 as large as at first.
   pub def zoom(points : Int32) : Nil
     @font.zoom(points)
@@ -72,9 +106,9 @@ pub class Renderer
   end
 
   # Sizes everything for a display of that DPI.
-  pub def scale(dpi : UInt32) : Nil
-    @font.scale(dpi)
-    @padding = (PADDING * dpi / 96).round.to_i
+  pub def scale(@dpi : UInt32) : Nil
+    @font.scale(@dpi)
+    pad
     @all = true
   end
 
@@ -85,13 +119,13 @@ pub class Renderer
     @all = true
   end
 
-  # Draws what changed since the last frame.
-  pub def draw(t : Term, focused : Bool) : Nil
+  # Draws what changed since the last frame. blink: the cursor is not to be seen now.
+  pub def draw(t : Term, focused : Bool, blink : Bool = false) : Nil
     begin_anew(t) if @all || @size != {t.cols, t.rows} || @back != t.palette[BACK] || @pointer != t.palette[POINTER]
     @left = @cols
     @top = @rows
     @right = @bottom = -1
-    at = t.cursor_row
+    at = blink ? nil : t.cursor_row
     @rows.times do |r|
       # The row the cursor was on and the one it is on may have changed no cell.
       draw_row(t, r, at == r, focused) if t.dirty?(r) || at == r || @cursor_was == r
@@ -102,7 +136,7 @@ pub class Renderer
       show
     elsif @bottom >= 0
       # In one piece: of several a display could show the first without the rest.
-      copy(@padding + @left * cell_w, @padding + @top * cell_h, (@right - @left + 1) * cell_w, (@bottom - @top + 1) * cell_h)
+      copy(@pad_x + @left * cell_w, @pad_y + @top * cell_h, (@right - @left + 1) * cell_w, (@bottom - @top + 1) * cell_h)
     end
     @all = false
   end
@@ -124,14 +158,22 @@ pub class Renderer
     @size = {t.cols, t.rows}
     @back = t.palette[BACK]
     @pointer = t.palette[POINTER]
+    @clear = @s.opacity < 1
+    @ground = @back | OPAQUE
+    if @clear
+      # 0 would mean that it is opaque.
+      a = Math.max((@s.opacity * 255).round.to_u32, 1_u32)
+      @ground = a << 24
+      {16, 8, 0}.each { |k| @ground |= (@back >> k & 0xFF) * a // 255 << k }
+    end
     # The window may be too small for them.
-    @cols = Math.min(t.cols, (@sheet.w - @padding) // cell_w)
-    @rows = Math.min(t.rows, (@sheet.h - @padding) // cell_h)
+    @cols = Math.min(t.cols, (@sheet.w - @pad_x) // cell_w)
+    @rows = Math.min(t.rows, (@sheet.h - @pad_y) // cell_h)
     n = Math.max(@cols, 0) * Math.max(@rows, 0)
     @shown = Pointer(Look).malloc(n.to_u64)
     @reach = Pointer(UInt8).malloc(n.to_u64)
-    n.times { |i| @shown[i] = Look.new(0_u32, 0_u32, @back) }
-    @font.shades.fill(@sheet.pixels, @sheet.w, @sheet.w, @sheet.h, @back)
+    n.times { |i| @shown[i] = Look.new(0_u32, 0_u32, @ground) }
+    @font.shades.fill(@sheet.pixels, @sheet.w, @sheet.w, @sheet.h, @ground)
     t.touch_all
     @all = true
   end
@@ -142,23 +184,43 @@ pub class Renderer
     shown = @shown + r * @cols
     from, to = t.selected(n) || {0, 0}
     at = cursor ? t.cursor_col : -2
+    if r >= @rows - @note.size
+      cells = @note[r - @rows]
+      from = to = 0
+      at = -2
+    end
+    pointer = @pointer | OPAQUE
     kind = !focused ? BOX : t.cursor_shape.block? ? 0_u32 : t.cursor_shape.bar? ? BAR : FLOOR
     first = @cols
     last = -1
     fg = bg = what = 0_u32
+    chosen = t.palette[SELECTION] | OPAQUE
     @cols.times do |x|
       c = cells[x]
-      fg, bg = colours(c, t.palette) unless x > 0 && c.same_look?(cells[x - 1])
+      unless x > 0 && c.same_look?(cells[x - 1])
+        fg, bg = colours(c, t.palette)
+        # What a program gave no background may let through what is behind the window.
+        bg = c.bg == 0 && c.attr & INVERSE == 0 ? @ground : bg | OPAQUE
+        fg |= OPAQUE
+      end
       tail = c.attr & TAIL != 0
       what = tail ? what | TAIL << SHIFT : c.cp | (c.attr & STYLE) << SHIFT
       over = fg
-      under = x >= from && x < to ? SELECTION : bg
+      under = bg
+      if x >= from && x < to
+        under = chosen
+        over = t.palette[SELECTED_TEXT] | OPAQUE unless t.palette[SELECTED_TEXT] == NONE
+      end
       # A two-cell character under the cursor is one block.
       if x == at || (tail && x == at + 1)
-        over, under = under, @pointer if kind == 0
+        if kind == 0
+          over = (t.palette[POINTER_TEXT] == NONE ? under : t.palette[POINTER_TEXT]) | OPAQUE
+          under = pointer
+        end
         what |= kind
       end
-      if what & LETTER <= 32
+      # Hidden text has its background's colour, which is not to be seen on a clear one.
+      if what & LETTER <= 32 || (@clear && c.attr & HIDDEN != 0)
         what &= LINES | FLOOR
         over = 0_u32 if what & LINES == 0
       end
@@ -175,7 +237,7 @@ pub class Renderer
   def paint(clusters : Clusters, r : Int32, a : Int32, b : Int32) : Nil
     shown = @shown + r * @cols
     reach = @reach + r * @cols
-    row = @sheet.pixels + (@padding + r * cell_h) * @sheet.w + @padding
+    row = @sheet.pixels + (@pad_y + r * cell_h) * @sheet.w + @pad_x
     (a..b).each { |x| reach[x] = cell(clusters, shown[x], row + x * cell_w) }
     # Ink that goes on over its cell's edge, into a cell of the same background.
     (Math.max(a - 1, 0)..Math.min(b + 1, @cols - 1)).each do |x|
@@ -226,23 +288,27 @@ pub class Renderer
     s = @font.stroke
     stride = @sheet.w
     shades = @font.shades
+    pointer = @pointer | OPAQUE
     tail = look.attr & TAIL != 0
     shades.fill(to + @font.underline_y * stride, stride, w, s, look.fg) if look.attr & UNDERLINE != 0
     shades.fill(to + @font.strike_y * stride, stride, w, s, look.fg) if look.attr & STRIKE != 0
     case look.what & FLOOR
     when BOX
-      shades.fill(to, stride, w, s, @pointer)
-      shades.fill(to + (h - s) * stride, stride, w, s, @pointer)
-      shades.fill(to, stride, s, h, @pointer) unless tail
-      shades.fill(to + (w - s), stride, s, h, @pointer) if tail || look.attr & WIDE == 0
+      shades.fill(to, stride, w, s, pointer)
+      shades.fill(to + (h - s) * stride, stride, w, s, pointer)
+      shades.fill(to, stride, s, h, pointer) unless tail
+      shades.fill(to + (w - s), stride, s, h, pointer) if tail || look.attr & WIDE == 0
     when BAR
-      shades.fill(to, stride, s, h, @pointer) unless tail
+      shades.fill(to, stride, s, h, pointer) unless tail
     when FLOOR
-      shades.fill(to + (h - s) * stride, stride, w, s, @pointer)
+      shades.fill(to + (h - s) * stride, stride, w, s, pointer)
     end
   end
 
   @font : Font
+  @s : Settings
+  @dpi : UInt32
+  @note : Array(Slice(Cell)) = [] of Slice(Cell)
   # The next frame draws the whole window.
   @all : Bool = true
   # The terminal's columns and rows, and those there is room for.
@@ -256,6 +322,9 @@ pub class Renderer
   # The background's and the cursor's colours in the last frame.
   @back : UInt32 = 0_u32
   @pointer : UInt32 = 0_u32
+  # The frame is not opaque, and what its background is then.
+  @clear : Bool = false
+  @ground : UInt32 = 0_u32
   # The cells changed since the last frame are within these.
   @left : Int32 = 0
   @right : Int32 = 0
