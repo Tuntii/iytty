@@ -128,8 +128,12 @@ module test/host_test
     if d.is_a?(ConsoleError)
       ["Windows #{windows}, iytty #{version}\n", "The driver does not open: status 0xc0000", "https://github.com/Tuntii/iytty/issues"].each { |s| expect d.message.includes?(s), "it says #{s}: #{d.message}" }
     end
-    # Programs that end as programs do, a window's too, which never asks for a console.
-    ["cmd.exe /c exit 3", "cmd.exe /c ping -n 2 127.0.0.1", "powershell.exe -NoProfile -Command exit", "rundll32.exe"].each do |c|
+    # Programs that end as programs do, a window's too, which never asks for a console, and
+    # Cygwin's, of whose end the driver may not tell.
+    ends = ["cmd.exe /c exit 3", "cmd.exe /c ping -n 2 127.0.0.1", "powershell.exe -NoProfile -Command exit", "rundll32.exe"]
+    cat = "C:/Program Files/Git/usr/bin/cat.exe"
+    5.times { ends << "\"#{cat}\" --version" } if File.exists?(cat)
+    ends.each do |c|
       h = start(c)
       start = Time.monotonic
       until h.ended || (Time.monotonic - start).total_seconds > 20

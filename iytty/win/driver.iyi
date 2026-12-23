@@ -129,11 +129,14 @@ pub CALL          = 7_u32
 pub RAW_FLUSH     = 8_u32
 
 ERROR_IO_PENDING = 997
+ERROR_PIPE_NOT_CONNECTED = 233
 # CreateProcessW's if it does not know the console it is given: ERROR_INVALID_FUNCTION, _HANDLE,
 # _GEN_FAILURE, _NOT_SUPPORTED and _INVALID_PARAMETER.
 NO_CONSOLE = [1, 6, 31, 50, 87]
 SERVER = "\\Device\\ConDrv\\Server"
-STATUS_PENDING   = 0x103_u64
+STATUS_PENDING = 0x103_u64
+# The same as ERROR_PIPE_NOT_CONNECTED, if it comes later.
+STATUS_PIPE_DISCONNECTED = 0xc00000b0_u32
 # The descriptor before a message, and room for it with a small write's text.
 pub HEAD = 40
 BUFFER = 16_384
@@ -167,6 +170,8 @@ pub class Driver
   getter event : Void*
   # No program holds the console any more.
   getter ended : Bool = false
+  # Why the last wait for one did not even begin, or 0.
+  getter error : Int32 = 0
 
   pub def self.open(name : String = SERVER) : Driver | ConsoleError
     server = null
@@ -289,6 +294,12 @@ pub class Driver
     @reading.value.status.unsafe_to_u32
   end
 
+  # Whether it ended as it should: no program is left. It need not have told of each one's end:
+  # of a program of Cygwin's that was alone it often does not.
+  pub def deserted? : Bool
+    @error == ERROR_PIPE_NOT_CONNECTED || status == STATUS_PIPE_DISCONNECTED
+  end
+
   # Stays awake for the next one: a program that calls once mostly calls again within
   # microseconds, sooner than this thread could be woken for it.
   pub def soon? : Bool
@@ -398,7 +409,11 @@ pub class Driver
     @reading.value = o
     size = complete.address == 0 ? 0 : sizeof(LibDriver::Complete).to_i
     ok = LibDriver.DeviceIoControl(@server, READ_IO, complete, size, @buffer.as(Void*), BUFFER, Pointer(Int32).new(0_u64), @reading.as(Void*))
-    @ended = true if ok == 0 && LibDriver.GetLastError != ERROR_IO_PENDING
+    return if ok != 0
+    e = LibDriver.GetLastError
+    return if e == ERROR_IO_PENDING
+    @error = e
+    @ended = true
   end
 
   def control(code : UInt32, input : Void*, size : UInt32) : Bool
