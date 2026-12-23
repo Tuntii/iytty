@@ -277,6 +277,19 @@ pub class Renderer
     @all = true
   end
 
+  # How large the window has to be on a display of that DPI to keep its columns and rows.
+  pub def sized(dpi : UInt32) : Tuple(Int32, Int32)
+    was = @dpi
+    cols = (@sheet.w - 2 * @pad_x) / cell_w
+    rows = (@sheet.h - @pad_y - @pad_low) / cell_h
+    scale(dpi)
+    lay
+    size = {(cols * cell_w).round.to_i + 2 * @pad_x, (rows * cell_h).round.to_i + @pad_y + @pad_low}
+    scale(was)
+    lay
+    size
+  end
+
   # The frame's, in pixels.
   pub def size : Tuple(Int32, Int32)
     {@sheet.w, @sheet.h}
