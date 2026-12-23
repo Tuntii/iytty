@@ -695,10 +695,10 @@ pub class Renderer
   @edge_in : UInt8* = Pointer(UInt8).new(0_u64)
   @edge_was : UInt32* = Pointer(UInt32).new(0_u64)
   @scrolled : View? = nil
-  @page : Page? = nil
+  getter page : Page? = nil
   # The terminal's font as large as that of the bar, while there is a page.
   @mono : Names? = nil
-  @find : Find? = nil
+  getter find : Find? = nil
   # Of a terminal that has the window for itself.
   @only : View = View.new
   # Where a link leads, its lines, and whether they are at the upper edge.
