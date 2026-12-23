@@ -4,6 +4,7 @@
 @[Unsafe("rows are written through a raw pointer once their bounds are checked: the parser's inner loop")]
 module iytty/screen
 
+import std/gc::{GC}
 import std/slice::{Slice, Bytes}
 import std/math::{Math}
 import iytty/cell::*
@@ -54,6 +55,13 @@ pub class Screen
     @used = Slice(Int32).new(@rows, 0)
     @wrapped = Slice(Bool).new(@rows, false)
     @dirty = Slice(Bool).new(@rows, true)
+  end
+
+  # Gives the cells' memory back now, as Scrollback does. Nobody may have a row of it still.
+  pub def free : Nil
+    GC.free(@cells.to_unsafe.as(Void*))
+    @cells = Slice(Cell).new(0, Cell.new)
+    @rows = 0
   end
 
   # Where row r is in @cells, in rows.
@@ -340,6 +348,7 @@ pub class Screen
     # Saved below the text: as far from the text's end as before.
     y, x = {@saved.y + lines.size - last - 1, @saved.x} if y < 0
     s.saved = @saved.at(Math.min(x, cols - 1), (y - over).clamp(0, rows - 1))
+    lines.each { |l| GC.free(l[0].to_unsafe.as(Void*)) }
     {s, last < @rows - 1 ? 0 : Math.max(rows - lines.size, 0)}
   end
 
