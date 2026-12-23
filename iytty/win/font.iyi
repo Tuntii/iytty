@@ -146,6 +146,8 @@ pub class Font
 
   # Whether one of the user's fonts is installed.
   getter found : Bool = false
+  # The font there is.
+  getter family : String = ""
 
   # Smoothed as Windows is set to, unless told how, and how much of ClearType's colours to keep.
   def initialize(@dpi : UInt32, @told : Smoothing? = nil, @told_level : Float32? = nil, s : Settings = Settings.new)
@@ -543,7 +545,6 @@ pub class Font
   @target : Void*
   @brush : Void*
   @faces : Array(Void*)
-  @family : String = ""
   @dpi : UInt32 = 96_u32
   # The size now and the user's own.
   @points : Float64 = 12.0

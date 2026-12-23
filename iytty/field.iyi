@@ -1,0 +1,90 @@
+# A line of text that is being typed.
+
+module iytty/field
+
+import std/text
+
+# The most characters of one.
+MOST = 1000
+
+pub class Field
+  # Where the next letter goes, in characters.
+  getter at : Int32
+  # All of it is selected: the next letter takes its place.
+  getter all : Bool
+
+  def initialize(text : String)
+    @chars = text.chars
+    @at = @chars.size
+    @all = !@chars.empty?
+  end
+
+  pub def text : String
+    @chars.join
+  end
+
+  # Of the text from there on so many characters.
+  pub def part(from : Int32, n : Int32) : String
+    @chars[from, n].join
+  end
+
+  pub def size : Int32
+    @chars.size
+  end
+
+  pub def select_all : Nil
+    @all = !@chars.empty?
+    @at = @chars.size
+  end
+
+  # False if the key does nothing here.
+  pub def key(vk : Int32) : Bool
+    case vk
+    when 0x25 then go(@all ? 0 : @at - 1)
+    when 0x27 then go(@all ? @chars.size : @at + 1)
+    when 0x24 then go(0)
+    when 0x23 then go(@chars.size)
+    when 0x08 then take(@at - 1)
+    when 0x2E then take(@at)
+    else           return false
+    end
+    true
+  end
+
+  def go(at : Int32) : Nil
+    @at = at.clamp(0, @chars.size)
+    @all = false
+  end
+
+  def take(i : Int32) : Nil
+    if @all
+      @chars.clear
+      go(0)
+    elsif i >= 0 && i < @chars.size
+      @chars = @chars[0, i] + @chars[i + 1, @chars.size - i - 1]
+      @at = i
+    end
+  end
+
+  # A character may come in two halves; one alone is none.
+  pub def type(unit : UInt16) : Nil
+    first = @half.to_i
+    @half = unit & 0xFC00 == 0xD800 ? unit : 0_u16
+    return if @half != 0
+    low = unit & 0xFC00 == 0xDC00
+    return if low && first == 0
+    put((low ? 0x10000 + ((first & 0x3FF) << 10) + (unit & 0x3FF).to_i : unit.to_i).chr.to_s)
+  end
+
+  pub def put(s : String) : Nil
+    take(0) if @all
+    s.each_char do |c|
+      next if c.ord < 32 || c.ord == 127 || @chars.size >= MOST
+      @chars = @chars[0, @at] + [c] + @chars[@at, @chars.size - @at]
+      @at += 1
+    end
+  end
+
+  @chars : Array(Char)
+  @half : UInt16 = 0_u16
+end

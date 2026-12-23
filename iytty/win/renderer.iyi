@@ -12,6 +12,7 @@ import iytty/cell::*
 import iytty/clusters::{Clusters}
 import iytty/find::{Find}
 import iytty/links::{authority}
+import iytty/page::{Page}
 import iytty/panes::{Rect}
 import iytty/palette::{colours, BACK, POINTER, POINTER_TEXT, SELECTION, SELECTED_TEXT, NONE}
 import iytty/question::{Area, Question}
@@ -97,9 +98,10 @@ pub class Renderer
     @font.cell_h
   end
 
-  # The font next to where the next letter goes: the find box's or the terminal's.
+  # The font next to where the next letter goes: the settings', the find box's or the terminal's.
   pub def like : Tuple(String, Int32)
-    @find ? @names.like : @font.like
+    m = @mono
+    m ? m.like : @find ? @names.like : @font.like
   end
 
   # Whether one of the user's fonts is installed.
@@ -145,6 +147,9 @@ pub class Renderer
 
   def names_anew : Nil
     @bar.use(@s, k)
+    m = @mono
+    m.close if m
+    @mono = nil
     @names.close
     @names = Names.new(@s.bar_font, @s.bar_font_size, @dpi)
   end
@@ -217,6 +222,14 @@ pub class Renderer
 
   # What is looked for, in the pane that has that terminal.
   pub def find=(@find : Find?) : Nil
+    @all = true
+  end
+
+  # What is there instead of the panes.
+  pub def page=(@page : Page?) : Nil
+    m = @mono
+    m.close if m && @page.nil?
+    @mono = nil if @page.nil?
     @all = true
   end
 
@@ -312,6 +325,8 @@ pub class Renderer
   # Draws what changed since the last frame. Keys go to the front one of them; blink: its
   # cursor is not to be seen now.
   pub def draw(all : Array(Tuple(View, Term)), front : Int32, focused : Bool, blink : Bool) : Nil
+    page = @page
+    return paint_page(page) if page
     # What changes may be under it.
     @all = true if @question || @address || @scrolled || @find
     whole = @all
@@ -328,6 +343,22 @@ pub class Renderer
     end
     paint_bar
     paint_told
+    paint_question
+    show
+    @all = false
+  end
+
+  def paint_page(p : Page) : Nil
+    @clear = @s.opacity < 1
+    high = @sheet.h - @bar.top - @bar.low
+    # Never clear, or it could not be read when it is to be set back: the bar shows how clear all is.
+    canvas.fill(0, @bar.top, @sheet.w, high, @s.colours[BACK] | OPAQUE)
+    names = @names
+    mono = @mono || Names.new(@font.family, @s.bar_font_size, @dpi)
+    @mono = mono
+    p.lay(k, @sheet.w, high, ->(s : String, m : Bool) { (m ? mono : names).width(s) })
+    p.draw(Canvas.new(@sheet.pixels + @bar.top * @sheet.w, @sheet.w, @sheet.w, high), ->(c : Canvas, s : String, x : Float64, y : Float64, w : Float64, colour : UInt32, m : Bool) { (m ? mono : names).draw(c, s, x, y, w, colour) })
+    paint_bar
     paint_question
     show
     @all = false
@@ -677,6 +708,9 @@ pub class Renderer
   @edge_in : UInt8* = Pointer(UInt8).new(0_u64)
   @edge_was : UInt32* = Pointer(UInt32).new(0_u64)
   @scrolled : View? = nil
+  @page : Page? = nil
+  # The terminal's font as large as that of the bar, while there is a page.
+  @mono : Names? = nil
   @find : Find? = nil
   # Of a terminal that has the window for itself.
   @only : View = View.new

@@ -74,7 +74,7 @@ pub ACTIONS = [
   {"key-font-larger", "ctrl+plus", ""},
   {"key-font-smaller", "ctrl+minus", ""},
   {"key-font-reset", "ctrl+0", ""},
-  {"key-settings", "ctrl+comma", "Opens this file."},
+  {"key-settings", "ctrl+comma", "Opens the settings, and there this file."},
 ]
 
 pub WITH_CTRL  = 1
@@ -83,10 +83,10 @@ pub WITH_SHIFT = 4
 
 # Keys that every keyboard has at a number of their own.
 @[SafeReach("only read")]
-NAMED = {"backspace" => 0x08, "tab" => 0x09, "enter" => 0x0D, "esc" => 0x1B, "space" => 0x20, "pageup" => 0x21, "pagedown" => 0x22, "end" => 0x23,
+pub NAMED = {"backspace" => 0x08, "tab" => 0x09, "enter" => 0x0D, "esc" => 0x1B, "space" => 0x20, "pageup" => 0x21, "pagedown" => 0x22, "end" => 0x23,
          "home" => 0x24, "left" => 0x25, "up" => 0x26, "right" => 0x27, "down" => 0x28, "insert" => 0x2D, "delete" => 0x2E}
 @[SafeReach("only read")]
-SIGNS = {"plus" => '+', "minus" => '-', "comma" => ',', "period" => '.'}
+pub SIGNS = {"plus" => '+', "minus" => '-', "comma" => ',', "period" => '.'}
 
 pub struct Chord
   # Of Ctrl, Alt and Shift those to hold.

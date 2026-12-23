@@ -1,0 +1,93 @@
+# A change leaves all else in the file as it was, byte by byte, and can be taken back.
+
+module test/edit_test
+
+import std/text
+import std/slice::{Bytes, Slice}
+import iytty/edit::*
+import iytty/settings::{Settings, KEYS, plain}
+import test/helper::*
+
+def bytes(all : Array(Int32)) : String
+  b = Slice(UInt8).new(all.size, 0_u8)
+  all.each_with_index { |n, i| b[i] = n.to_u8 }
+  String.new(b)
+end
+
+# In place, with its spaces, and the last line that is for it.
+[
+  {"font-size = 12\n", "font-size = 14\n"},
+  {"  font-size=12  \r\n# end", "  font-size=14  \r\n# end"},
+  {"font-size =\r\n", "font-size = 14\r\n"},
+  {"font-size =   abc", "font-size =   14"},
+  {"font-size = 9\nfont-size = 10\n# font-size = 11\n", "font-size = 9\nfont-size = 14\n# font-size = 11\n"},
+  {"font-size-x = 1\nxfont-size = 1\nfont-size = 1", "font-size-x = 1\nxfont-size = 1\nfont-size = 14"},
+  # A new line: below what the file says of it, or at the end.
+  {"", "font-size = 14\n"},
+  {"a = 1\n", "a = 1\nfont-size = 14\n"},
+  {"a = 1", "a = 1\nfont-size = 14"},
+  {"a = 1\r\nb", "a = 1\r\nb\r\nfont-size = 14"},
+  {"# In points.\n#font-size = 12\n\n# x\n", "# In points.\n#font-size = 12\nfont-size = 14\n\n# x\n"},
+  {"# font-size = 12", "# font-size = 12\nfont-size = 14"},
+].each do |c|
+  expect_eq changed(c[0], "font-size", "14"), c[1], "in #{c[0].inspect}"
+  expect_eq written(c[1], "font-size"), "14", "and is found again"
+end
+expect_eq changed("shell = a = b\n", "shell", "c = d"), "shell = c = d\n", "a value with an equals sign"
+expect_eq changed("a = 1\nfont-size = 9\n#\nfont-size = 10\nb = 2\n", "font-size", nil), "a = 1\n#\nb = 2\n", "without any line for it"
+expect_eq({written("a = 1\n#b = 2\nc", "b"), written("", "b"), written("a = 1\r\na =\r\n", "a")}, {nil, nil, ""}, "what is there")
+
+# What it had before comes back when the line goes.
+files = ["", "a", "a\n", "a\r\n", "a\nb", "a\r\nb", "\n\n", "# \xFF\xFE ansi\nş = ğ\n", Settings.template, Settings.template.gsub("\n", "\r\n")]
+files.each do |f|
+  KEYS.each { |k| expect_eq changed(changed(f, k[0], "x y"), k[0], nil), f, "#{k[0]} in a file of #{f.bytesize} bytes" }
+  expect_eq changed(f, "theme", nil), f, "nothing to take away"
+end
+
+# Many changes of a file somebody wrote: every other line is there, as it was and in its order.
+r = Dice.new(77_u64)
+mine = ["font-size", "theme", "color3", "key-copy"]
+40.times do |round|
+  f = String.build do |io|
+    r.below(30).times do
+      io << ["# a comment", "nonsense", "", "  ", "font-size = 1", "theme=nord", "#theme = x", " foo = bar ", "= 5", "color3 = #fff\t", "\u{1}\u{2}", "# key-copy = none", "ş = 漢"][r.below(13)]
+      io << (r.below(4) == 0 ? "\r\n" : "\n")
+    end
+  end
+  others = ->(t : String) { t.split('\n').map { |l| l.chomp('\r') }.reject { |l| mine.any? { |k| l.partition("=")[0].strip == k } } }
+  was = others.call(f)
+  now = f
+  10.times { now = changed(now, mine[r.below(4)], r.below(3) == 0 ? nil : "v#{r.below(9)}") }
+  expect_eq others.call(now), was, "round #{round}: #{f.inspect}"
+end
+
+# Taken back.
+a = "# mine\nfont-size = 9\n"
+b = changed(a, "font-size", "10")
+expect_eq undone(b, a, b), a, "as it was"
+expect_eq undone(b + "theme = nord\n", a, b), a + "theme = nord\n", "what somebody else wrote since stays"
+expect_eq undone("font-size = 11\n", a, b), "font-size = 11\n", "and what is another by now, too"
+c = changed(a, "theme", "nord")
+expect_eq undone("# new\n" + c, a, c), "# new\n" + a, "a line that was not there"
+d = changed(a, "font-size", nil)
+expect_eq written(undone(d + "# new\n", a, d), "font-size"), "9", "and one that was"
+
+# Encodings.
+def same?(raw : String, text : String, want : String?) : Bool
+  got = like(raw, text)
+  return want.nil? if got.nil?
+  w = Bytes.of(want || "")
+  got == Array(UInt8).new(w.size) { |i| w[i] }
+end
+
+expect same?("a = 1", "ş = 1", "ş = 1"), "UTF-8"
+expect same?("\u{FEFF}a = 1", "ş = 1", "\u{FEFF}ş = 1"), "with a mark"
+wide = bytes([0xFF, 0xFE, 0x61, 0, 0x5F, 1])
+expect_eq plain(wide), "aş", "UTF-16"
+expect same?(wide, "ş\n", bytes([0xFF, 0xFE, 0x5F, 1, 10, 0])), "is written as that"
+old = bytes([0x23, 0xFE, 0x0A, 0x61])
+expect same?(old, plain(old) + "\n", bytes([0x23, 0xFE, 0x0A, 0x61, 0x0A])), "bytes that are no letters in UTF-8 stay"
+[bytes([0xFF, 0xFE, 0x61, 0, 0x5F]), bytes([0xFF, 0xFE, 0, 0xD8, 0x61, 0])].each { |raw| expect same?(raw, plain(raw) + "x = 1", nil), "what cannot be read is not written over" }
+other = bytes([0xFE, 0xFF, 0, 0x61])
+expect same?(other, plain(other) + "x = 1", nil), "nor another encoding"
+puts "edit: ok"
