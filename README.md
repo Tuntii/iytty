@@ -61,11 +61,11 @@ so Windows may ask before it runs it the first time.
 
 ## Use
 
-`iytty` runs PowerShell. `iytty vim notes.txt` runs that instead.
+`iytty` runs PowerShell, or the shell in your settings. `iytty vim notes.txt` runs that instead.
 
 | | |
 |---|---|
-| New tab | Ctrl+Shift+T, or the +: PowerShell, in the folder of the tab in front |
+| New tab | Ctrl+Shift+T, or the +: your shell, in the folder of the tab in front |
 | Close a tab | its ×, or the middle button, or Ctrl+Shift+W in its only pane; the last one closes the window |
 | Another tab | Ctrl+Tab, Ctrl+Shift+Tab; the left Ctrl and Alt with 1 to 8, and 9 for the last |
 | Another pane | Alt+Shift+D where there is more room; Alt+Shift and + to the right, - below |
@@ -79,12 +79,13 @@ so Windows may ask before it runs it the first time.
 | Font size | Ctrl and + or -; Ctrl+0 for the first size |
 | Settings | Ctrl+, opens the file; [docs/settings.md](docs/settings.md) explains each |
 
+All of these keys can be [changed](docs/settings.md#keys).
+
 A word ends at blanks, quotes, brackets and `` ` , ; | ``, so a path, an address or `file.c:12`
 is one.
 
 Every other key goes to the program, Ctrl+C and Ctrl+V too; with only one tab or pane, those
-for another one as well. Shift+Enter is not Enter
-to a program that reads keys, as PowerShell does, or that asks for whole keys (mode 9001).
+for another one as well. Shift+Enter is not Enter to a program that reads keys, as PowerShell does, or that asks for whole keys (mode 9001).
 
 A program that asks for the mouse gets its clicks, drags and wheel; with Shift held they
 stay iytty's, as in the table. On the alternate screen of a program that does not ask, the
@@ -152,7 +153,7 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
   `scrollback.iyi` is the packed history, `reflow.iyi` wraps rows to another width,
   `width.iyi` has the width of each character, `keys.iyi` what keys send, `palette.iyi` the
   colours, `themes.iyi` those of the themes, `ink.iyi` puts letters on them, `settings.iyi`
-  reads the settings file, `command.iyi` finds what to run and what to call it. `bar.iyi` is
+  reads the settings file, `shortcuts.iyi` its keys, `command.iyi` finds what to run and what to call it. `bar.iyi` is
   the title bar, `panes.iyi` how a tab is divided, `shapes.iyi` draws round things, the heart too, and `mood.iyi` knows its face.
 - `iytty/win/`: `driver.iyi` exchanges messages with the console driver, `host.iyi` starts the
   shell and hands its calls to the core, `font.iyi` gets the letters from DirectWrite and

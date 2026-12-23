@@ -16,7 +16,8 @@ import iytty/console::{Console}
 import iytty/input::*
 import iytty/palette::{light?, BACK}
 import iytty/settings::{Settings, FILE}
-import iytty/keys::{font_step}
+import iytty/clusters::{Clusters}
+import iytty/shortcuts::{Action, WITH_CTRL, WITH_ALT, WITH_SHIFT}
 import iytty/term::{Term, Place, MouseAct, CursorShape}
 import iytty/win/driver::{ConsoleError}
 import iytty/win/host::{Host}
@@ -45,6 +46,8 @@ lib ::LibIytty
   fun SetTimer(hwnd : Void*, id : UInt64, ms : UInt32, callback : Void*) : UInt64
   fun KillTimer(hwnd : Void*, id : UInt64) : Int32
   fun VkKeyScanW(unit : UInt16) : Int16
+  fun MessageBeep(kind : UInt32) : Int32
+  fun FlashWindow(hwnd : Void*, on : Int32) : Int32
   fun GetSystemMetrics(index : Int32) : Int32
   fun GetSystemMetricsForDpi(index : Int32, dpi : UInt32) : Int32
   fun GetDpiForSystem : UInt32
@@ -128,6 +131,8 @@ FRAME_MS = 16.0
 SOON_MS = 1.0
 # Longest a program that draws a frame in parts is waited for.
 HOLD_MS = 100
+# Between two rings of the bell.
+QUIET_MS = 200.0
 # How long the settings' folder has to be still before they are read, in ms: editors write in
 # steps.
 STILL_MS = 60.0
@@ -221,19 +226,19 @@ def show_icon(hwnd : Void*, dpi : UInt32) : Nil
   end
 end
 
-# The arrow keys.
+# As the actions for panes are ordered.
 @[SafeReach("filled before the first call, then only read")]
-SIDES = {0x25 => Side::Left, 0x26 => Side::Up, 0x27 => Side::Right, 0x28 => Side::Down}
+SIDES = [Side::Left, Side::Right, Side::Up, Side::Down]
 
 pub class Window
-  # Opens a window with the command running in it.
+  # Opens a window with the command running in it, or the user's shell if that is empty.
   def initialize(command : String)
     @cls = wide("iytty")
     LibWin.SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
     @store = Store.new
     @s = @store.read || Settings.new
     # First, so that the program starts while the window is made.
-    h = Host.start(command, @s.cols, @s.rows)
+    h = command.empty? ? shell(@s.cols, @s.rows, start_folder, Clusters.new) : Host.start(command, @s.cols, @s.rows)
     fail(h.message) if h.is_a?(ConsoleError)
     inst = LibWin.GetModuleHandleW(Pointer(UInt16).new(0_u64))
     wc = LibWin::WndClassExW.new
@@ -281,8 +286,25 @@ pub class Window
     @shade_at = now + SHADOW_MS
   end
 
+  # The user's shell, or the usual one if that does not start.
+  def shell(cols : Int32, rows : Int32, folder : String?, clusters : Clusters) : Host | ConsoleError
+    h = Host.start(@s.shell, cols, rows, folder, clusters)
+    @no_shell = h.is_a?(ConsoleError) ? h.message : ""
+    h.is_a?(ConsoleError) && @s.shell != SHELL ? Host.start(SHELL, cols, rows, folder, clusters) : h
+  end
+
+  # The folder the user wants shells to start in; nil: none.
+  def start_folder : String?
+    f = @s.start_folder
+    return nil if f.empty?
+    home = Program.env("USERPROFILE")
+    f = "#{home}#{f[1, f.bytesize - 1]}" if home && (f == "~" || f.starts_with?("~\\"))
+    f
+  end
+
   # What a new console has to know of the user's keyboard and settings.
   def ready(h : Host) : Nil
+    h.console.history = @s.history
     h.console.input.slash = LibIytty.VkKeyScanW(0x2F_u16).to_i & 0xFF
     h.console.defaults(@s.colours, @s.shape)
   end
@@ -298,7 +320,10 @@ pub class Window
 
   # What the settings say, apart from what the renderer does of them.
   def follow : Nil
-    @tabs.all.each { |h| h.console.defaults(@s.colours, @s.shape) }
+    @tabs.all.each do |h|
+      h.console.defaults(@s.colours, @s.shape)
+      h.console.history = @s.history if h.console.history != @s.history
+    end
     dark = light?(@s.colours[BACK]) ? 0_i32 : 1_i32
     LibDwm.DwmSetWindowAttribute(@hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, pointerof(dark).as(Void*), 4_u32)
     glass
@@ -311,6 +336,15 @@ pub class Window
     wrong = ["#{bad} cannot be read"] if bad
     line = @s.lines["font"]?
     wrong = wrong + ["#{FILE}, line #{line}: none of these fonts is installed"] if line && !@renderer.font?
+    line = @s.lines["shell"]?
+    wrong = wrong + ["#{FILE}, line #{line}: #{@no_shell}"] if line && !@no_shell.empty?
+    line = @s.lines["start-folder"]?
+    folder = start_folder
+    # FILE_ATTRIBUTE_DIRECTORY; -1: there is nothing of that name.
+    if line && folder
+      kind = LibC.GetFileAttributesW(wide(folder).to_unsafe)
+      wrong = wrong + ["#{FILE}, line #{line}: there is no folder \"#{folder}\""] if kind == -1 || kind & 0x10 == 0
+    end
     wrong = wrong[0, NOTES] + ["and #{wrong.size - NOTES} more"] if wrong.size > NOTES
     @renderer.note = wrong
     @changed = true
@@ -426,6 +460,9 @@ pub class Window
     @tabs.all.each do |h|
       text = h.console.term.take_copied
       clip(text) if text
+      next unless h.console.term.bell
+      h.console.term.bell = false
+      ring
     end
     fit if @tabs.tab.panes.any? { |p| {p.host.console.term.cols, p.host.console.term.rows} != p.fits }
     if now >= blink_at
@@ -442,6 +479,16 @@ pub class Window
       term.synchronized = false
     end
     draw if @changed && now >= due
+  end
+
+  # A program rang. A file with thousands of bells is heard as a few.
+  def ring : Nil
+    return if now < @quiet_until
+    @quiet_until = now + QUIET_MS
+    # MB_OK: Windows' own sound, as the user has it.
+    LibIytty.MessageBeep(0_u32) if @s.sound
+    # Until the window comes to the front.
+    LibIytty.FlashWindow(@hwnd, 1) if @s.flash && !@focused
   end
 
   # When the next frame may be drawn.
@@ -810,7 +857,8 @@ pub class Window
   # A console for another shell, or nil.
   def one_more : Host?
     return nil unless @tabs.room?
-    h = Host.start(SHELL, term.cols, term.rows, host.folder, term.clusters)
+    h = shell(term.cols, term.rows, start_folder || host.folder, term.clusters)
+    follow
     if h.is_a?(ConsoleError)
       @renderer.note = [h.message]
       @changed = true
@@ -1071,71 +1119,49 @@ pub class Window
 
   # The keys that are iytty's own.
   def own(vk : Int32, alt : Bool) : Bool
-    shift = down?(VK_SHIFT)
+    return false if vk >= 0x10 && vk <= 0x12
     ctrl = down?(VK_CONTROL)
-    many = @tabs.tabs.size > 1
-    return true if alt && !ctrl && of_panes(vk, shift)
-    # The left keys: AltGr is Ctrl and the right Alt to Windows, and types characters. 9 is the
-    # last one, however many there are.
-    if alt && many && ctrl && !shift && !down?(VK_RMENU) && vk >= 0x31 && vk <= 0x39
-      show(vk == 0x39 ? @tabs.tabs.size - 1 : vk - 0x31)
-      return true
-    end
-    return false if alt
-    if ctrl && many && vk == 0x09
-      n = @tabs.tabs.size
-      show((@tabs.at + (shift ? n - 1 : 1)) % n)
-      return true
-    end
-    # By the keyboard's layout: + is Shift+4 on a Turkish one.
-    step = ctrl ? font_step(vk, shift, LibIytty.VkKeyScanW(0x2B_u16).to_i, LibIytty.VkKeyScanW(0x2D_u16).to_i) : nil
-    if step
-      @renderer.zoom(step)
+    # AltGr is Ctrl and the right Alt to Windows, and types characters.
+    return false if ctrl && down?(VK_RMENU)
+    mods = (ctrl ? WITH_CTRL : 0) | (alt ? WITH_ALT : 0) | (down?(VK_SHIFT) ? WITH_SHIFT : 0)
+    a = @s.action(vk, mods) { |sign| LibIytty.VkKeyScanW(sign.to_u16).to_i }
+    a ? act(a) : false
+  end
+
+  # False if there is nothing to do it to: the program gets the key then.
+  def act(a : Action) : Bool
+    n = @tabs.tabs.size
+    many = @tabs.tab.panes.size > 1
+    case a
+    when Action::Copy    then copy
+    when Action::Paste   then paste
+    when Action::NewTab  then another
+    when Action::Close   then close(host)
+    when Action::NextTab, Action::PreviousTab
+      return false if n == 1
+      show((@tabs.at + (a.next_tab? ? 1 : n - 1)) % n)
+    when Action::Split, Action::SplitRight, Action::SplitDown
+      split(a.split? ? nil : a.split_right?)
+    when Action::PaneLeft, Action::PaneRight, Action::PaneUp, Action::PaneDown
+      return false unless many
+      enter(@tabs.tab.tree.beside(SIDES[a.value - Action::PaneLeft.value]))
+    when Action::SizeLeft, Action::SizeRight, Action::SizeUp, Action::SizeDown
+      return false unless many
+      @tabs.tab.tree.push(SIDES[a.value - Action::SizeLeft.value], (PUSH * @renderer.k).to_i, (LEAST_PANE * @renderer.k).to_i)
       resize
-      return true
-    end
-    # Where the layout has the comma, as VkKeyScanW tells it: 0x100 is Shift.
-    if ctrl && vk | (shift ? 0x100 : 0) == LibIytty.VkKeyScanW(0x2C_u16).to_i
+    when Action::ScrollUp   then scroll(term.rows - 1)
+    when Action::ScrollDown then scroll(1 - term.rows)
+    when Action::FontLarger, Action::FontSmaller, Action::FontReset
+      @renderer.zoom(a.font_larger? ? 1 : a.font_smaller? ? -1 : 0)
+      resize
+    when Action::Settings
       why = @store.open
       @renderer.note = [why] if why
       @changed = true if why
-      return true
-    end
-    return false unless shift
-    if ctrl && vk == 0x43
-      copy
-    elsif ctrl && vk == 0x56
-      paste
-    elsif ctrl && vk == 0x54
-      another
-    elsif ctrl && vk == 0x57
-      close(host)
-    elsif !ctrl && (vk == VK_PRIOR || vk == VK_NEXT)
-      scroll(vk == VK_PRIOR ? term.rows - 1 : 1 - term.rows)
     else
-      return false
-    end
-    true
-  end
-
-  # With Alt: another pane, and the arrow keys once there are two.
-  def of_panes(vk : Int32, shift : Bool) : Bool
-    if shift
-      # Where the keyboard has + and -, with Shift or without.
-      step = font_step(vk, false, LibIytty.VkKeyScanW(0x2B_u16).to_i & 0xFF, LibIytty.VkKeyScanW(0x2D_u16).to_i & 0xFF)
-      if step == 1 || step == -1 || vk == 0x44
-        split(vk == 0x44 ? nil : step == 1)
-        return true
-      end
-    end
-    side = SIDES[vk]?
-    return false if side.nil? || @tabs.tab.panes.size == 1
-    tree = @tabs.tab.tree
-    if shift
-      tree.push(side, (PUSH * @renderer.k).to_i, (LEAST_PANE * @renderer.k).to_i)
-      resize
-    else
-      enter(tree.beside(side))
+      # A tab by its number; the last one, however many there are.
+      return false if n == 1
+      show(a.last_tab? ? n - 1 : a.value - Action::Tab1.value)
     end
     true
   end
@@ -1209,6 +1235,9 @@ pub class Window
   @shadow : Shadow? = nil
   # When there is to be one.
   @shade_at : Float64 = Float64::INFINITY
+  @quiet_until : Float64 = 0.0
+  # Why the user's shell did not start.
+  @no_shell : String = ""
   # user32's IsWindowArranged, where Windows has it.
   @arranged : Void* = null
   # The window's corners are cut off.

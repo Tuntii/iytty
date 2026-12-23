@@ -4,6 +4,7 @@ module test/settings_test
 
 import std/text
 import iytty/palette::*
+import iytty/shortcuts::{Action, WITH_CTRL, WITH_ALT, WITH_SHIFT}
 import iytty/settings::{Settings, KEYS, plain}
 import iytty/term::{CursorShape}
 import iytty/themes::{THEMES, theme}
@@ -84,6 +85,53 @@ expect_eq({s.colours[BACK], s.colours[1], s.colours[2], s.colours[3], s.font_siz
 expect_eq s.problems, ["mine.txt, line 3: a theme has only colours, not \"font-size\"", "mine.txt, line 4: color3 wants a colour as #rrggbb, not \"x\""], "and what is wrong with it"
 expect_eq read("theme = nord", "background = #111111").colours[BACK], 0x111111_u32, "it goes before one of iytty's of that name"
 
+# Keys.
+def does(s : Settings, key : Int32, held : Int32) : Action?
+  s.action(key, held) { |sign| sign == ','.ord ? 0xBC : sign == '+'.ord ? 0x1BB : 0xBD }
+end
+
+s = read("")
+expect_eq({does(s, 0x43, WITH_CTRL | WITH_SHIFT), does(s, 0x43, WITH_CTRL), does(s, 0xBC, WITH_CTRL), does(s, 0x25, WITH_ALT)}, {Action::Copy, nil, Action::Settings, Action::PaneLeft}, "without a file")
+s = read("key-new-tab = ctrl+shift+c, F2\nkey-paste = none\nkey-close = ctrl+\n")
+expect_eq({does(s, 0x43, WITH_CTRL | WITH_SHIFT), does(s, 0x71, 0), does(s, 0x54, WITH_CTRL | WITH_SHIFT)}, {Action::NewTab, Action::NewTab, nil}, "the user's keys go before those they had")
+expect_eq({does(s, 0x56, WITH_CTRL | WITH_SHIFT), does(s, 0x57, WITH_CTRL | WITH_SHIFT)}, {nil, Action::Close}, "none, and what stays as it was")
+expect_eq s.problems, ["settings.txt, line 3: key-close wants keys as ctrl+shift+c, or none, not \"ctrl+\""], "keys that are none"
+
+# Ctrl and the font: where a keyboard has + and -, as Windows tells it (Shift is 0x100).
+usual = Settings.new
+us = {0x1BB, 0xBD}
+turkish = {0x134, 0xBD}
+french = {0x1BB, 0x36}
+[
+  {us, 0xBB, false, Action::FontLarger, "= on a US keyboard"},
+  {us, 0xBB, true, Action::FontLarger, "+ on it"},
+  {us, 0xBD, false, Action::FontSmaller, "-"},
+  {us, 0xBD, true, nil, "Ctrl+_ is the program's: it undoes in bash"},
+  {us, 0x30, false, Action::FontReset, "0"},
+  {us, 0x34, true, nil, "$"},
+  {turkish, 0x34, true, Action::FontLarger, "+ on a Turkish keyboard"},
+  {turkish, 0x34, false, nil, "4"},
+  {turkish, 0xBD, false, Action::FontSmaller, "- on it"},
+  {turkish, 0x30, true, nil, "="},
+  {french, 0x36, false, Action::FontSmaller, "- on a French keyboard"},
+  {french, 0x36, true, nil, "6"},
+  {turkish, 0x6B, false, Action::FontLarger, "the number pad's +"},
+  {turkish, 0x6D, false, Action::FontSmaller, "its -"},
+  {turkish, 0x60, false, Action::FontReset, "its 0"},
+  { {-1, -1}, 0x41, false, nil, "a keyboard without them"},
+].each do |c|
+  plus, minus = c[0]
+  a = usual.action(c[1], c[2] ? WITH_CTRL | WITH_SHIFT : WITH_CTRL) { |sign| sign == '+'.ord ? plus : sign == '-'.ord ? minus : 0xBC }
+  expect_eq a, c[3], c[4]
+end
+
+# Shells.
+s = read("shell = wsl.exe ~ -d Debian\nstart-folder = \"C:\\a b\"\nhistory = 0\nbell = both")
+expect_eq({s.shell, s.start_folder, s.history, s.sound, s.flash}, {"wsl.exe ~ -d Debian", "C:\\a b", 0, true, true}, "all of it")
+s = read("bell = sound")
+expect_eq({s.sound, s.flash}, {true, false}, "a sound alone")
+["shell =", "history = -1", "history = all", "bell = on"].each { |l| wrong(l) }
+
 # As editors write files.
 expect_eq read(plain("\u{FEFF}rows = 40")).rows, 40, "UTF-8 with a mark"
 utf16 = String.build { |io| [0xFF, 0xFE].each { |b| io.write_byte(b.to_u8) }; "rows = 40\r\n# ş".each_char { |c| io.write_byte((c.ord & 0xFF).to_u8); io.write_byte((c.ord >> 8).to_u8) } }
@@ -98,6 +146,8 @@ s = read(all)
 usual = Settings.new
 expect_eq s.problems, [] of String, "its values are good"
 expect_eq({s.colours, s.opacity, s.blur, s.fonts, s.font_size, s.weight, s.bold_weight, s.line_height, s.shape}, {usual.colours, usual.opacity, usual.blur, usual.fonts, usual.font_size, usual.weight, usual.bold_weight, usual.line_height, usual.shape}, "and what they were")
+expect_eq({s.shell, s.start_folder, s.history, s.sound, s.flash}, {usual.shell, usual.start_folder, usual.history, usual.sound, usual.flash}, "of shells")
+expect s.keys.map { |k| k.map { |c| {c.held, c.key, c.sign} } } == usual.keys.map { |k| k.map { |c| {c.held, c.key, c.sign} } }, "of keys"
 expect_eq({s.blink, s.pad_x, s.pad_top, s.pad_low, s.cols, s.rows}, {usual.blink, usual.pad_x, usual.pad_top, usual.pad_low, usual.cols, usual.rows}, "all of them")
 
 # The document has every setting with what it is without the file.

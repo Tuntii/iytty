@@ -159,3 +159,68 @@ nobody. A shell that marks its commands (OSC 133) tells it of all of them.
 
 An open window keeps its size when the settings change. If the font or the space around it
 changes, more or fewer characters fit.
+
+## Shell
+
+| setting | without the file | |
+|---|---|---|
+| `shell` | `powershell.exe -NoLogo` | What runs in the first tab, if iytty is not told what to run, and in each tab and pane after it. It may have arguments: `wsl.exe -d Debian`, `"C:\Program Files\Git\bin\bash.exe" -i -l`. If it does not start, PowerShell does. |
+| `start-folder` | none | The folder shells start in; `~` is your own. Without it the first one starts where iytty does, and each other one in the folder of the pane you are in, as far as its shell tells. |
+| `history` | `10000` | How many lines above the screen each pane keeps at least, from 0 to 1000000. The oldest go 64 KB at a time, so there are often some more. |
+| `bell` | `flash` | What happens when a program rings the bell. `flash`: iytty flashes on the taskbar, unless it is in front. `sound`: Windows' own sound. `both`, or `off`. |
+
+`shell` and `start-folder` are for the next tab or pane; the rest is for open ones too.
+
+## Keys
+
+| setting | without the file | |
+|---|---|---|
+| `key-copy` | `ctrl+shift+c` | Copy what is selected. |
+| `key-paste` | `ctrl+shift+v` | Paste. |
+| `key-new-tab` | `ctrl+shift+t` | Another tab. |
+| `key-close` | `ctrl+shift+w` | Close the pane you are in, and with the last one its tab. |
+| `key-next-tab` | `ctrl+tab` | Go to the next tab, |
+| `key-previous-tab` | `ctrl+shift+tab` | and to the one before. |
+| `key-tab-1` | `ctrl+alt+1` | Go to a tab by its number, |
+| `key-tab-2` | `ctrl+alt+2` | |
+| `key-tab-3` | `ctrl+alt+3` | |
+| `key-tab-4` | `ctrl+alt+4` | |
+| `key-tab-5` | `ctrl+alt+5` | |
+| `key-tab-6` | `ctrl+alt+6` | |
+| `key-tab-7` | `ctrl+alt+7` | |
+| `key-tab-8` | `ctrl+alt+8` | |
+| `key-last-tab` | `ctrl+alt+9` | and to the last one. |
+| `key-split` | `alt+shift+d` | Another pane, where there is more room, |
+| `key-split-right` | `alt+shift+plus` | to the right, |
+| `key-split-down` | `alt+shift+minus` | or below. |
+| `key-pane-left` | `alt+left` | Go to the pane on that side. |
+| `key-pane-right` | `alt+right` | |
+| `key-pane-up` | `alt+up` | |
+| `key-pane-down` | `alt+down` | |
+| `key-size-left` | `alt+shift+left` | Move an edge of the pane. |
+| `key-size-right` | `alt+shift+right` | |
+| `key-size-up` | `alt+shift+up` | |
+| `key-size-down` | `alt+shift+down` | |
+| `key-scroll-up` | `shift+pageup` | Back a screen, |
+| `key-scroll-down` | `shift+pagedown` | and forward. |
+| `key-font-larger` | `ctrl+plus` | Larger text, |
+| `key-font-smaller` | `ctrl+minus` | smaller text, |
+| `key-font-reset` | `ctrl+0` | and as it was. |
+| `key-settings` | `ctrl+comma` | Open the settings file. |
+
+Keys are `ctrl`, `alt` and `shift`, in any order, and one more, with `+` between them. That is a
+letter, a digit, a sign, `f1` to `f24`, or one of `left`, `right`, `up`, `down`, `home`, `end`,
+`pageup`, `pagedown`, `insert`, `delete`, `tab`, `enter`, `space`, `backspace`, `esc`, `plus`,
+`minus`, `comma` and `period`. Several with commas between them all do it; `none`: nothing does.
+
+    key-new-tab = ctrl+t
+    key-copy = ctrl+shift+c, ctrl+insert
+    key-split = none
+
+- What you choose goes before what else had those keys. If you give two actions the same ones,
+  the upper one in the table has them.
+- A key that types has to have `ctrl` or `alt` with it. `ctrl+alt` is only for the Alt on the left,
+  as Ctrl and the right one is AltGr.
+- A program never sees iytty's keys, with two exceptions: those that go to other tabs while there
+  is one tab, and those that go to or size panes while there is one pane.
+- Alt+F4 and Alt+Space are Windows' own.

@@ -8,7 +8,9 @@ import std/slice::{Bytes}
 import std/text
 import std/unicode::{Unicode}
 import iytty/palette::*
+import iytty/command::{SHELL}
 import iytty/shapes::{blend, face?, face_characters}
+import iytty/shortcuts::{Action, ACTIONS, Chord, chords}
 import iytty/term::{CursorShape}
 import iytty/themes::{THEMES, theme}
 
@@ -82,7 +84,11 @@ pub KEYS = [
   {"pane-focus-color", "", "The line around the card you are in."},
   {"columns", "120", "The window's size when it opens, in characters."},
   {"rows", "30", ""},
-]
+  {"shell", SHELL, "What runs in the first tab, if iytty is not told what to, and in each other tab and pane."},
+  {"start-folder", "", "Where it starts; without this in the folder iytty is started in, and then in that of the pane you are in."},
+  {"history", "10000", "Lines kept above the screen of each pane, from 0 to 1000000."},
+  {"bell", "flash", "When a program rings: flash on the taskbar if you are elsewhere, sound, both or off."},
+] + ACTIONS
 
 # A file's text without the mark that some editors begin it with. PowerShell 5.1's `>` and
 # Notepad's "Unicode" write UTF-16.
@@ -124,6 +130,17 @@ pub class Settings
   getter inner_y : Int32 = 8
   getter gap : Int32 = 8
   getter pane_radius : Float64 = 10.0
+  getter shell : String = SHELL
+  # Empty: none.
+  getter start_folder : String = ""
+  getter history : Int32 = 10_000
+  getter flash : Bool = true
+  getter sound : Bool = false
+  # As `ACTIONS` lists them.
+  getter keys : Array(Array(Chord))
+  # Those of them that the user chose.
+  getter own_keys : Array(Int32) = [] of Int32
+
   # How strong text is in the panes behind; cards are told apart by their line already.
   pub def faint : Float64
     @faint || (@cards ? 1.0 : 0.75)
@@ -136,6 +153,20 @@ pub class Settings
   getter lines : Hash(String, Int32) = {} of String => Int32
 
   def initialize
+    @keys = ACTIONS.map { |a| chords(a[1]) || [] of Chord }
+  end
+
+  # What these keys do, or nil. The user's come first: what else had one of them loses it.
+  # The block answers where the keyboard has a sign, as VkKeyScanW does.
+  pub def action(key : Int32, held : Int32, & : Int32 -> Int32) : Action?
+    found = nil.as(Int32?)
+    @keys.each_with_index do |all, i|
+      next if found && !@own_keys.includes?(i)
+      next unless all.any? { |c| c.hit?(key, held, c.sign == 0 ? 0 : yield c.sign) }
+      return Action.new(i) if @own_keys.includes?(i)
+      found = i
+    end
+    found ? Action.new(found) : nil
   end
 
   # The block answers the text of the user's own theme of a name, or nil.
@@ -230,6 +261,14 @@ pub class Settings
       @bar[at] = c
       return nil
     end
+    at = ACTIONS.map { |a| a[0] }.index(key)
+    if at
+      all = chords(v)
+      return "#{key} wants keys as ctrl+shift+c, or none, not \"#{v}\"" unless all
+      @keys[at] = all
+      @own_keys << at
+      return nil
+    end
     case key
     when "background-opacity" then number(key, v, 0.0, 1.0) { |n| @opacity = n }
     when "background-blur"    then choice(key, v, ["off", "on"]) { |i| @blur = i == 1 }
@@ -270,6 +309,15 @@ pub class Settings
     when "pane-radius"     then number(key, v, 0.0, 40.0) { |n| @pane_radius = n }
     when "columns"      then number(key, v, 10.0, 1000.0) { |n| @cols = n.round.to_i }
     when "rows"         then number(key, v, 2.0, 500.0) { |n| @rows = n.round.to_i }
+    when "shell"
+      return "shell wants a program" if v.empty?
+      @shell = v
+      nil
+    when "start-folder"
+      @start_folder = v.strip('"')
+      nil
+    when "history"      then number(key, v, 0.0, 1_000_000.0) { |n| @history = n.round.to_i }
+    when "bell"         then choice(key, v, ["off", "flash", "sound", "both"]) { |i| @flash = i & 1 != 0; @sound = i & 2 != 0 }
     else                     "there is no setting \"#{key}\""
     end
   end

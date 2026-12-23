@@ -84,6 +84,8 @@ pub class Term
   property newline : Bool = false
   # A character in the last column moves the cursor on at once, not with the next one.
   property eager : Bool = false
+  # Whether a program rang the bell since this was last taken back.
+  property bell : Bool = false
   # Arrow keys send ESC O, not ESC [.
   getter app_cursor : Bool = false
   # Pasted text goes between ESC [200~ and ESC [201~.
@@ -176,6 +178,13 @@ pub class Term
     return if to == @view
     @view = to
     touch_all
+  end
+
+  # Keeps that many lines above the screen from now on.
+  pub def history=(lines : Int32) : Nil
+    surface if @deep
+    scroll_view(-@view)
+    @scrollback.max = lines
   end
 
   # ---- Selection ----
@@ -781,6 +790,7 @@ pub class Term
 
   def control(b : UInt8) : Nil
     case b
+    when 0x07 then @bell = true
     when 0x08
       move(@s.x - 1, @s.y)
     when 0x09

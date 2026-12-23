@@ -157,6 +157,13 @@ pub class Console
     @buffers.each { |b| b.term.defaults(@colours, @shape) }
   end
 
+  # The lines its first screen keeps; others have none.
+  getter history : Int32 = 10_000
+
+  pub def history=(@history : Int32) : Nil
+    @main.term.history = @history
+  end
+
   # ---- Programs and handles ----
 
   # A program starts using the console; the output handle it gets. Its input is INPUT.

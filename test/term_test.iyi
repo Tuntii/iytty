@@ -253,3 +253,30 @@ feed(t, "\e]104;1\a\e[0 q\e[?996n")
 expect_eq({t.palette[1], t.cursor_shape, t.take_reply}, {mine[1], CursorShape::Underline, "\e[?997;2n"}, "back to the user's, which are light")
 feed(t, "\e]11;#000000\a\e[2 q\ec")
 expect_eq({t.palette[BACK], t.cursor_shape}, {mine[BACK], CursorShape::Underline}, "a reset")
+
+# The bell, and how much is kept.
+t = term(10, 2)
+expect !t.bell, "silent"
+feed(t, "a\ab")
+expect_eq({t.bell, t.cursor_col}, {true, 2}, "a ring takes no room")
+t.bell = false
+feed(t, "\e]0;title\a")
+expect !t.bell, "the end of a title is none"
+# Long enough for several chunks.
+t = Term.new(100, 5, 10_000)
+long = "-" * 90
+5000.times { |i| feed(t, "\r\n#{i} #{long}") }
+expect t.scrollback.size > 4900, "all of them"
+t.scroll_view(3000)
+t.history = 100
+expect t.scrollback.size >= 100 && t.scrollback.size < 1500 && t.view == 0, "fewer: #{t.scrollback.size}"
+5000.times { |i| feed(t, "\r\n#{i} #{long}") }
+expect t.scrollback.size < 1500, "and no more after that: #{t.scrollback.size}"
+t.history = 0
+expect_eq t.scrollback.size, 0, "none"
+expect_eq line(t, t.top_line), "4995 #{long}", "the screen stays"
+feed(t, "\r\na\r\nb\r\nc")
+expect_eq t.scrollback.size, 0, "none after that"
+t.history = 100
+feed(t, "\r\nd\r\ne\r\nf")
+expect_eq t.scrollback.size, 3, "again"

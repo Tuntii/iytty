@@ -33,28 +33,3 @@ feed(t, "\e[?9001l")
 expect !t.key_records, "taken back"
 feed(t, "\e[?9001h\e[!p")
 expect !t.key_records, "a reset ends it"
-
-# Ctrl and the font: where a keyboard has + and -, as Windows tells it (Shift is 0x100).
-us = {0x1BB, 0xBD}
-turkish = {0x134, 0xBD}
-french = {0x1BB, 0x36}
-[
-  {us, 0xBB, false, 1, "= on a US keyboard"},
-  {us, 0xBB, true, 1, "+ on it"},
-  {us, 0xBD, false, -1, "-"},
-  {us, 0xBD, true, nil, "Ctrl+_ is the program's: it undoes in bash"},
-  {us, 0x30, false, 0, "0"},
-  {us, 0x34, true, nil, "$"},
-  {turkish, 0x34, true, 1, "+ on a Turkish keyboard"},
-  {turkish, 0x34, false, nil, "4"},
-  {turkish, 0xBD, false, -1, "- on it"},
-  {turkish, 0x30, true, nil, "="},
-  {french, 0x36, false, -1, "- on a French keyboard"},
-  {french, 0x36, true, nil, "6"},
-  {turkish, 0x6B, false, 1, "the number pad's +"},
-  {turkish, 0x6D, false, -1, "its -"},
-  {turkish, 0x60, false, 0, "its 0"},
-  { {-1, -1}, 0x41, false, nil, "a keyboard without them"},
-].each do |c|
-  expect_eq font_step(c[1], c[2], c[0][0], c[0][1]), c[3], c[4]
-end
