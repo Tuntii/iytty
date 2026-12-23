@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.svg" width="128" alt="">
+</p>
+
 <h1 align="center">iytty</h1>
 
 <p align="center">
@@ -26,7 +30,7 @@
   <img src="assets/demo.gif" width="860" alt="iytty printing colours, scripts and emoji; its lines wrapping anew as the window narrows and widens; vim scrolled by the wheel and clicked; a file of 50,000 lines printed in under half a second and scrolled back">
 </p>
 
-One window, one shell, nothing to set up: a single file of 0.7 MB that needs nothing but
+One window, one shell, nothing to set up: a single file of 0.8 MB that needs nothing but
 Windows. There are no tabs, panes, settings, plugins or ligatures.
 
 - **Resizing keeps your text.** Lines wrap anew, those in the scrollback too, the cursor
@@ -117,6 +121,8 @@ On Linux, this writes `iytty.obj` and prints the command that links it on Window
 
     iyi build --release --cross-compile --target x86_64-windows-msvc iytty.iyi -o iytty
 
+That command also names `iytty/win/iytty.res`, the icon, where it is on Linux.
+
 Releases are built the first way, by [CI](.github/workflows/ci.yml), and so was the program
 that the numbers below are from.
 
@@ -135,7 +141,8 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
 - `iytty/win/`: `driver.iyi` exchanges messages with the console driver, `host.iyi` starts the
   shell and hands its calls to the core, `font.iyi` gets the letters from DirectWrite and
   emoji from Direct2D, `renderer.iyi` puts frames together in memory, `window.iyi` is the
-  window and its one thread.
+  window and its one thread. `iytty.res` is `assets/iytty.ico` as the linker takes it, made
+  by `rc iytty.rc`.
 
 ## Measured
 

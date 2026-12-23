@@ -1,0 +1,2 @@
+// The program's icon. After a change of iytty.ico: rc /nologo iytty.rc
+1 ICON "../../assets/iytty.ico"

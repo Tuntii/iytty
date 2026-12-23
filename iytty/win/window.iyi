@@ -22,6 +22,7 @@ import iytty/win/renderer::{Renderer}
 # come with Windows, so these functions of it are linked in, before iyi asks for the DLL.
 @[Link(ldflags: "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup")]
 @[Link(ldflags: "/INCLUDE:__C_specific_handler /INCLUDE:__current_exception /INCLUDE:__current_exception_context /INCLUDE:__std_type_info_destroy_list libvcruntime.lib")]
+@[Link(ldflags: "\"#{__DIR__}/iytty.res\"")]
 @[Link("user32")]
 lib ::LibIytty
   fun SetWindowTextW(hwnd : Void*, text : UInt16*) : Int32
@@ -29,6 +30,10 @@ lib ::LibIytty
   fun KillTimer(hwnd : Void*, id : UInt64) : Int32
   fun VkKeyScanW(unit : UInt16) : Int16
   fun GetSystemMetrics(index : Int32) : Int32
+  fun GetSystemMetricsForDpi(index : Int32, dpi : UInt32) : Int32
+  fun GetDpiForSystem : UInt32
+  fun DestroyIcon(icon : Void*) : Int32
+  fun LoadImageW(instance : Void*, name : UInt16*, type : UInt32, width : Int32, height : Int32, flags : UInt32) : Void*
   fun IsZoomed(hwnd : Void*) : Int32
 end
 
@@ -94,12 +99,30 @@ WM_TIMER         = 0x0113_u32
 WM_ENTERSIZEMOVE = 0x0231_u32
 WM_EXITSIZEMOVE  = 0x0232_u32
 IDC_IBEAM        = 32513_u64
+WM_SETICON       = 0x0080_u32
+IMAGE_ICON       = 1_u32
+SM_CXICON        = 11
+SM_CXSMICON      = 49
 
 # A key the input method took; its text comes as characters.
 VK_PROCESSKEY = 0xE5
 # Held keys as Windows' key records tell them, by the key's number. Locks count when on.
 HELD = {0xA5 => RIGHT_ALT, 0xA4 => LEFT_ALT, 0xA3 => RIGHT_CTRL, 0xA2 => LEFT_CTRL, 0x10 => SHIFT}
 LOCKS = {0x90 => 0x20_u32, 0x91 => 0x40_u32, 0x14 => 0x80_u32}
+
+# The program's icon (iytty.rc) as large as Windows shows it at a scale.
+def icon(metric : Int32, dpi : UInt32) : Void*
+  n = LibIytty.GetSystemMetricsForDpi(metric, dpi)
+  LibIytty.LoadImageW(LibWin.GetModuleHandleW(Pointer(UInt16).new(0_u64)), Pointer(UInt16).new(1_u64), IMAGE_ICON, n, n, 0_u32)
+end
+
+# Windows would stretch the class's icon on a display of another scale than the main one.
+def show_icon(hwnd : Void*, dpi : UInt32) : Nil
+  {SM_CXSMICON, SM_CXICON}.each_with_index do |metric, i|
+    old = LibWin.SendMessageW(hwnd, WM_SETICON, i.to_u64, icon(metric, dpi).address.unsafe_to_i64)
+    LibIytty.DestroyIcon(Pointer(Void).new(old.unsafe_to_u64))
+  end
+end
 
 pub class Window
   # Opens a window with the command running in it.
@@ -121,12 +144,16 @@ pub class Window
     end
     wc.instance = inst
     wc.cursor = LibWin.LoadCursorW(null, IDC_IBEAM)
+    dpi = LibIytty.GetDpiForSystem
+    wc.icon = icon(SM_CXICON, dpi)
+    wc.icon_sm = icon(SM_CXSMICON, dpi)
     wc.class_name = @cls.to_unsafe
     fail("RegisterClassExW: error #{LibWin.GetLastError}") if LibWin.RegisterClassExW(pointerof(wc)) == 0
     @hwnd = LibWin.CreateWindowExW(0_u32, @cls.to_unsafe, @cls.to_unsafe, WS_OVERLAPPEDWINDOW,
       CW_USEDEFAULT, CW_USEDEFAULT, 800, 600, null, null, inst, null)
     fail("CreateWindowExW: error #{LibWin.GetLastError}") if @hwnd.address == 0
     dpi = LibWin.GetDpiForWindow(@hwnd)
+    show_icon(@hwnd, dpi)
     @renderer = Renderer.new(@hwnd, dpi)
     h = Host.start(command, COLS, ROWS)
     fail(h.message) if h.is_a?(ConsoleError)
@@ -291,6 +318,7 @@ pub class Window
       return 0_i64
     when WM_DPICHANGED
       @renderer.scale((wp & 0xFFFF).to_u32)
+      show_icon(@hwnd, (wp & 0xFFFF).to_u32)
       r = Pointer(LibWin::RectI).new(lp.unsafe_to_u64).value
       LibWin.SetWindowPos(@hwnd, null, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE)
       resize
