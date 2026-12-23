@@ -259,6 +259,11 @@ pub class Font
     scale(@dpi)
   end
 
+  # The font's name and how high it is, for what others draw between the letters.
+  pub def like : Tuple(String, Int32)
+    {@family, @size.round.to_i}
+  end
+
   # Sizes everything for a display of that DPI.
   pub def scale(@dpi : UInt32) : Nil
     @size = (@points * @dpi / 72).round.to_f32

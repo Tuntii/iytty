@@ -4,6 +4,8 @@ import std/float
 import std/math::{Math}
 import std/time::{Time}
 import iytty/find::{Find}
+import iytty/panes::{Rect}
+import iytty/settings::{Settings}
 import iytty/term::{Term, Place}
 import test/helper::*
 
@@ -109,6 +111,14 @@ f.offer("one")
 f.accept(true)
 f.paste(" two")
 expect_eq f.text, "one two", "unless it was accepted"
+
+# Where the next letter goes, for its own cursor and for input methods.
+f = Find.new(term(80, 24, "x"))
+{ {"", 455.0}, {"ab", 469.0}, {"x" * 100, 686.0} }.each do |c|
+  f.text = c[0]
+  f.lay(Settings.new, 1.0, Rect.new(0, 0, 800, 400)) { |s| 7 * s.size }
+  expect_eq({f.caret.x, f.caret.y, f.caret.h}, {c[1], 18.0, 16.0}, "after #{c[0].size} letters")
+end
 
 # In the scrollback, also while more comes and the oldest lines go.
 t = term(80, 24, (0...3000).map { |i| "line #{i} of many" }.join("\r\n"), 1000)

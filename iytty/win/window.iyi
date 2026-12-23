@@ -101,6 +101,23 @@ lib ::LibGlass
   fun CreateRectRgn(left : Int32, top : Int32, right : Int32, bottom : Int32) : Void*
 end
 
+# For input methods, with which Chinese, Japanese and Korean are typed.
+@[Link("imm32")]
+@[Link("user32")]
+lib ::LibTyping
+  # LOGFONTW
+  struct Letters
+    h : Int32
+    more : Int32[6]
+    face : UInt16[32]
+  end
+
+  fun ImmSetCompositionFontW(context : Void*, font : Letters*) : Int32
+  fun CreateCaret(hwnd : Void*, picture : Void*, w : Int32, h : Int32) : Int32
+  fun SetCaretPos(x : Int32, y : Int32) : Int32
+  fun DestroyCaret : Int32
+end
+
 @[Link("kernel32")]
 lib ::LibClock
   fun CreateWaitableTimerExW(attributes : Void*, name : UInt16*, flags : Int32, access : Int32) : Void*
@@ -182,6 +199,8 @@ WM_DEADCHAR      = 0x0103_u32
 WM_SYSKEYUP      = 0x0105_u32
 WM_SYSCHAR       = 0x0106_u32
 WM_SYSDEADCHAR   = 0x0107_u32
+WM_IME_STARTCOMPOSITION = 0x010D_u32
+WM_IME_ENDCOMPOSITION   = 0x010E_u32
 WM_TIMER         = 0x0113_u32
 WM_ENTERSIZEMOVE = 0x0231_u32
 WM_EXITSIZEMOVE  = 0x0232_u32
@@ -567,6 +586,10 @@ pub class Window
     @renderer.scrolled = slid
     @renderer.draw(panes.map { |p| {p.view, p.host.console.term} }, front, @focused && @find.nil?, @blink)
     @changed = false
+    if @typing_at && @typing_at != letter_at
+      @typing_at = letter_at
+      show_typing
+    end
     took = now - start
     # A lone change is drawn at once, and what else a program does for the same key soon after.
     # While more keep coming, there is a frame for each the display shows. Programs wait
@@ -661,6 +684,13 @@ pub class Window
       # Not from a key: an input method, or another program.
       typed(Input.pressed(wp.unsafe_to_u16))
       return 0_i64
+    when WM_IME_STARTCOMPOSITION
+      newest unless @find
+      @typing_at = letter_at
+      show_typing
+    when WM_IME_ENDCOMPOSITION
+      @typing_at = nil
+      LibTyping.DestroyCaret
     when WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN
       press(msg == WM_LBUTTONDOWN ? 0 : msg == WM_MBUTTONDOWN ? 1 : 2, wp, lp, false)
       return 0_i64
@@ -1507,6 +1537,55 @@ pub class Window
     console.key(r)
   end
 
+  # Where the next letter goes, and how wide and high it is there.
+  def letter_at : Tuple(Int32, Int32, Int32, Int32)
+    f = @find
+    if f
+      c = f.caret
+      return {c.x.to_i, c.y.to_i, c.w.to_i, c.h.to_i}
+    end
+    v = @tabs.tab.front.view
+    w = @renderer.cell_w
+    h = @renderer.cell_h
+    {v.x + term.cursor_col * w, v.y + Math.min(term.screen.y + term.view, term.rows - 1) * h, w, h}
+  end
+
+  # Tells the input method where that is. It would show its boxes in the display's corner.
+  def show_typing : Nil
+    at = @typing_at
+    return unless at
+    x, y, w, h = at
+    context = LibImm.ImmGetContext(@hwnd)
+    return if context.address == 0
+    place = LibImm::CompositionForm.new
+    # CFS_POINT
+    place.style = 2_u32
+    place.x = x
+    place.y = y
+    LibImm.ImmSetCompositionWindow(context, pointerof(place))
+    offer = LibImm::CandidateForm.new
+    # CFS_EXCLUDE: anywhere next to the letter, not over it.
+    offer.style = 0x80_u32
+    offer.x = x
+    offer.y = y
+    offer.left = x
+    offer.top = y
+    offer.right = x + w
+    offer.bottom = y + h
+    LibImm.ImmSetCandidateWindow(context, pointerof(offer))
+    font = LibTyping::Letters.new
+    name, high = @renderer.like
+    font.h = -high
+    face = StaticArray(UInt16, 32).new(0_u16)
+    wide(name).each_with_index { |u, i| face[i] = u if i < 31 }
+    font.face = face
+    LibTyping.ImmSetCompositionFontW(context, pointerof(font))
+    LibImm.ImmReleaseContext(@hwnd, context)
+    # Some go by Windows' own cursor instead. It is not shown.
+    LibTyping.CreateCaret(@hwnd, null, 1, h)
+    LibTyping.SetCaretPos(x, y)
+  end
+
   # Typing shows the newest line.
   def newest : Nil
     return if term.view == 0
@@ -1619,6 +1698,8 @@ pub class Window
   @blink : Bool = false
   # Where a selection under way began.
   @anchor : Place? = nil
+  # Where the letter goes that an input method is making, while it is.
+  @typing_at : Tuple(Int32, Int32, Int32, Int32)? = nil
   # What is selected as a whole, by how many clicks it began with.
   @by : By = By::Cell
   # When and where the last double click was.

@@ -37,11 +37,16 @@ SHAPED = 0x250
 
 pub class Names
   # In points, for a display of that DPI.
-  def initialize(face : String, points : Float64, dpi : UInt32)
+  def initialize(@face : String, points : Float64, dpi : UInt32)
     @high = (points * dpi / 72).round.to_i
-    @font = LibNames.CreateFontW(-@high, 0, 0, 0, FW_NORMAL, 0_u32, 0_u32, 0_u32, DEFAULT_CHARSET, 0_u32, 0_u32, ANTIALIASED_QUALITY, 0_u32, wide(face).to_unsafe)
+    @font = LibNames.CreateFontW(-@high, 0, 0, 0, FW_NORMAL, 0_u32, 0_u32, 0_u32, DEFAULT_CHARSET, 0_u32, 0_u32, ANTIALIASED_QUALITY, 0_u32, wide(@face).to_unsafe)
     @sheet = Sheet.new(@high * 30, @high * 2)
     ready
+  end
+
+  # The font's name and how high it is, for what others draw between the letters.
+  pub def like : Tuple(String, Int32)
+    {@face, @high}
   end
 
   def ready : Nil
