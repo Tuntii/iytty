@@ -70,8 +70,11 @@ pub def in_bar(b : Bar, ids : Array(UInt64)) : Array(Thing)
     all << Thing.new(TABS, WINDOW, Kind::Tabs, "Tabs", Area.new(x, tabs[0].y, tabs[-1].x + tabs[-1].w - x, tabs[0].h))
   end
   tabs.each do |s|
-    l = b.labels[s.tab]
-    t = Thing.new(ids[s.tab], TABS, Kind::Tab, called(l), Area.new(s.x, s.y, s.w, s.h))
+    l = b.labels[s.tab]?
+    id = ids[s.tab]?
+    # Closed since the bar was laid out.
+    next unless l && id
+    t = Thing.new(id, TABS, Kind::Tab, called(l), Area.new(s.x, s.y, s.w, s.h))
     t.on = s.tab == b.front
     t.place = {s.tab + 1, tabs.size}
     all << t

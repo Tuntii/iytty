@@ -33,6 +33,7 @@ expect_eq told(all), ["0>1 Tabs Tabs", "1>1000 Tab build, poise, failed 1/3", "1
                       "1>6 Tab settings 3/3", "6>7 Button Close settings", "0>2 Button New tab", "0>3 Button Minimize", "0>4 Button Maximize", "0>5 Button Close"], "the bar"
 expect all.all? { |t| t.at.w > 0 && t.at.h > 0 }, "each is somewhere"
 expect_eq all[0].at.w, all[1].at.w * 3, "the list is as wide as its tabs"
+expect_eq in_bar(b, [1000_u64]).count { |t| t.kind.tab? }, 1, "tabs that are closed, but still drawn, are not there"
 b.lay(260, 638)
 expect in_bar(b, [1000_u64, 2000_u64, PAGE]).none? { |t| t.id == 1001 }, "a narrow tab has no button"
 b.labels = [Label.new]
