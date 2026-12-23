@@ -93,6 +93,10 @@ jobs:
           $said = "$(try\iytty.exe --version | Out-String)".Trim()
           $said
           if ($said -ne 'iytty 1234.5.6-try') { throw 'not its version' }
+          $v = (Get-Item try\iytty.exe).VersionInfo
+          $shown = "$($v.ProductName) $($v.ProductVersion) $($v.FileVersion) $($v.FileVersionRaw) $($v.ProductVersionRaw), $($v.FileDescription), $($v.CompanyName), $($v.LegalCopyright)"
+          $shown
+          if ($shown -cne 'iytty 1234.5.6-try 1234.5.6-try 1234.5.6.0 1234.5.6.0, iytty, Tuntii, Copyright 2026 Tuntii. Apache License 2.0') { throw 'not its properties' }
       - uses: actions/upload-artifact@v7
         if: matrix.os == 'windows-2025'
         with:
