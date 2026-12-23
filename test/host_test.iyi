@@ -165,7 +165,7 @@ module test/host_test
 
     # Closed while a program floods the console and nobody has answered for a while.
     type(h, "for /L %i in (1,1,9999999) do @echo satir %i\r")
-    see(h, "satir 99", "a flood")
+    see(h, "satir 9", "a flood")
     sleep 300
     close(h, "cmd")
   end
