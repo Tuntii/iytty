@@ -119,7 +119,6 @@ pub class Host
     # Cygwin's shells wait for keys in a way of their own that no call tells of.
     waits = asks || @console.term.alternate? || (!@asked && @console.clients.all? { |c| c.app == app })
     @mood.see(!waits, front, now)
-    @label.mark = @mood.mark
     @name_at = now + CALM_MS if waits && !@waited
     @waited = waits
     if now >= @name_at || @console.term.title != @titled

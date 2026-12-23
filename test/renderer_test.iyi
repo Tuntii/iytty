@@ -9,10 +9,12 @@ module test/renderer_test
   import github.com/tuntii/kilim/kilim/win32::{null, wide, WS_POPUP}
   import iytty/clusters::{Clusters}
   import iytty/palette::{BACK, POINTER, COLOURS}
+  import iytty/panes::{Panes}
   import iytty/settings::{Settings}
   import iytty/term::{Term, Place}
   import iytty/win/font::{Font, Smoothing}
-  import iytty/win/renderer::{Renderer}
+  import iytty/win/renderer::{Renderer, wrap}
+  import iytty/win/view::{View}
   import test/helper::*
 
   @[SafeReach("only read")]
@@ -193,7 +195,7 @@ module test/renderer_test
   t = show.call("\e[?25lab\r\ncd")
   q.draw(t, true)
   before = Array(UInt32).new(q.sheet.w * q.sheet.h) { |i| q.sheet.pixels[i] }
-  q.note = ["settings.txt, line 1: ü"]
+  q.note = ["ü"]
   q.draw(t, true)
   low = (q.pad_y + q.cell_h) * q.sheet.w
   expect_eq Array(UInt32).new(low) { |i| q.sheet.pixels[i] }, before[0, low], "the rows above a note stay"
@@ -203,6 +205,10 @@ module test/renderer_test
   q.note = [] of String
   q.draw(t, true)
   expect_eq Array(UInt32).new(before.size) { |i| q.sheet.pixels[i] }, before, "nothing of it is left"
+
+  expect_eq wrap("settings.txt, line 1: ü", 40), ["settings.txt, line 1: ü"], "a note that fits"
+  expect_eq wrap("settings.txt, line 1: ü", 13), ["settings.txt,", "line 1: ü"], "one that does not, between words"
+  expect_eq wrap("ab cdefgh", 4), ["ab", "cdef", "gh"], "a word that does not"
 
   # The font.
   usual = Font.new(96_u32)
@@ -221,6 +227,42 @@ module test/renderer_test
   usual.zoom(3)
   usual.use(Settings.new)
   expect_eq({usual.cell_w, usual.cell_h}, {font.cell_w, font.cell_h}, "back to the first size")
+
+  # Two panes: only the one that keys go to has all of its colours and a full cursor.
+  def panes(s : Settings, front : Int32, beside : Bool = true) : Tuple(Renderer, Array(View))
+    r = Renderer.new(window, 96_u32, Font.new(96_u32, s: s), s)
+    r.resize(500, 200)
+    tree = Panes.new
+    tree.split(beside)
+    tree.lay(r.area, r.gap)
+    r.cuts = tree.cuts.map { |c| tree.between(c) }
+    views = [View.new, View.new]
+    all = views.map_with_index do |v, i|
+      cols, rows = r.seat(v, tree.rects[i])
+      {v, term(cols, rows, "\e[38;2;200;100;50m█\e[48;2;0;0;200m \e[m")}
+    end
+    r.draw(all, front, true, false)
+    {r, views}
+  end
+
+  at = ->(r : Renderer, x : Int32, y : Int32) { r.sheet.pixels[y * r.sheet.w + x] }
+  r, views = panes(Settings.new, 1)
+  a, b = views
+  expect_eq({a.room.x, a.room.w, b.room.x, b.room.w}, {0, 250, 251, 249}, "a line is between them")
+  expect_eq at.call(r, 250, 100), 0xFF2B2B2B_u32, "the line"
+  expect_eq({a.x, b.x}, {16, 265}, "less room next to it than at the window's side")
+  expect_eq at.call(r, b.x + 1, b.y + 1), 0xFFC86432_u32, "its own colours"
+  expect_eq at.call(r, a.x + 1, a.y + 1), 0xFF994E28_u32, "three quarters of them"
+  expect_eq at.call(r, a.x + r.cell_w + 1, a.y + 1), 0xFF030399_u32, "of a background too"
+  expect_eq at.call(r, b.x + 2 * r.cell_w + 3, b.y + 5), CURSOR, "a full cursor"
+  expect_eq at.call(r, a.x + 2 * r.cell_w + 3, a.y + 5), BACKGROUND, "an empty one"
+  r, views = panes(use.call("pane-style = card\npane-gap = 10\npane-radius = 12"), 0)
+  a, b = views
+  expect_eq({a.room.x, a.room.w, b.room.x, a.room.h}, {10, 235, 255, 190}, "cards have room around them")
+  behind = at.call(r, 2, 100)
+  expect behind != BACKGROUND, "which has another colour"
+  expect_eq({at.call(r, a.room.x, a.room.y), at.call(r, b.room.x, b.room.y)}, {behind, behind}, "round corners")
+  expect_eq({at.call(r, a.room.x, 100), at.call(r, b.room.x, 100)}, {0xFF6A6A6A_u32, BACKGROUND}, "a line around the one in front")
 
   # At 150% letters go less often over their cells' edges.
   [96_u32, 144_u32].each do |dpi|
@@ -261,6 +303,44 @@ module test/renderer_test
         d = difference(bit_by_bit, anew)
         expect d.nil?, "dpi #{dpi}, seed #{seed}, step #{step}: #{d}"
       end
+    end
+  end
+
+  # Two panes, each drawn only where it changed.
+  font = Font.new(96_u32)
+  20.times do |seed|
+    r = Dice.new((seed + 1).to_u64 &* 0x9E3779B97F4A7C15_u64 | 1_u64)
+    both = [Renderer.new(window, 96_u32, font), Renderer.new(window, 96_u32, font)]
+    tree = Panes.new
+    tree.split(r.below(2) == 0)
+    terms = [Term.new(1, 1, 50), Term.new(1, 1, 50)]
+    all = both.map do |x|
+      x.resize(300, 260)
+      tree.lay(x.area, x.gap)
+      x.cuts = tree.cuts.map { |c| tree.between(c) }
+      terms.map_with_index do |t, i|
+        v = View.new
+        cols, rows = x.seat(v, tree.rects[i])
+        t.resize(cols, rows)
+        {v, t}
+      end
+    end
+    front = 0
+    30.times do |step|
+      if r.below(8) == 0
+        front = 1 - front
+        both[0].anew
+      end
+      2.times do |i|
+        next if r.below(3) == 0
+        data = noise(r, 40)
+        terms[i].feed(Slice(UInt8).new(data.size) { |k| data[k] })
+      end
+      both[0].draw(all[0], front, true, false)
+      both[1].anew
+      both[1].draw(all[1], front, true, false)
+      d = difference(both[0], both[1])
+      expect d.nil?, "two panes, seed #{seed}, step #{step}: #{d}"
     end
   end
 {% end %}

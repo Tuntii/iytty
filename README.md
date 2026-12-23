@@ -30,8 +30,8 @@
   <img src="assets/demo.gif" width="860" alt="iytty printing colours, scripts and emoji; its lines wrapping anew as the window narrows and widens; vim scrolled by the wheel and clicked; a file of 50,000 lines printed in under half a second and scrolled back">
 </p>
 
-Tabs, and nothing that must be set up: a single file of 0.9 MB that needs nothing but Windows.
-There are no panes, plugins or ligatures.
+Tabs, panes, and nothing that must be set up: a single file of 1 MB that needs nothing but
+Windows. There are no plugins or ligatures.
 
 - **Resizing keeps your text.** Lines wrap anew, those in the scrollback too, the cursor
   stays at its character, and a taller window shows more of what scrolled away. 10,000 lines
@@ -66,8 +66,12 @@ so Windows may ask before it runs it the first time.
 | | |
 |---|---|
 | New tab | Ctrl+Shift+T, or the +: PowerShell, in the folder of the tab in front |
-| Close a tab | Ctrl+Shift+W, the ×, or the middle button; the last one closes the window |
+| Close a tab | its ×, or the middle button, or Ctrl+Shift+W in its only pane; the last one closes the window |
 | Another tab | Ctrl+Tab, Ctrl+Shift+Tab; the left Ctrl and Alt with 1 to 8, and 9 for the last |
+| Another pane | Alt+Shift+D where there is more room; Alt+Shift and + to the right, - below |
+| Go to a pane | Alt and the arrow keys, or click it |
+| Size a pane | Alt+Shift and the arrow keys, or drag its edge |
+| Close a pane | Ctrl+Shift+W, or end its shell |
 | Select | drag; double click for a word, and drag on for more of them |
 | Copy | Ctrl+Shift+C, or right click with a selection |
 | Paste | Ctrl+Shift+V, or right click without one |
@@ -78,8 +82,8 @@ so Windows may ask before it runs it the first time.
 A word ends at blanks, quotes, brackets and `` ` , ; | ``, so a path, an address or `file.c:12`
 is one.
 
-Every other key goes to the program, Ctrl+C and Ctrl+V too; with only one tab, those for
-another tab as well. Shift+Enter is not Enter
+Every other key goes to the program, Ctrl+C and Ctrl+V too; with only one tab or pane, those
+for another one as well. Shift+Enter is not Enter
 to a program that reads keys, as PowerShell does, or that asks for whole keys (mode 9001).
 
 A program that asks for the mouse gets its clicks, drags and wheel; with Shift held they
@@ -149,12 +153,12 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
   `width.iyi` has the width of each character, `keys.iyi` what keys send, `palette.iyi` the
   colours, `themes.iyi` those of the themes, `ink.iyi` puts letters on them, `settings.iyi`
   reads the settings file, `command.iyi` finds what to run and what to call it. `bar.iyi` is
-  the title bar, `shapes.iyi` draws round things, the heart too, and `mood.iyi` knows its face.
+  the title bar, `panes.iyi` how a tab is divided, `shapes.iyi` draws round things, the heart too, and `mood.iyi` knows its face.
 - `iytty/win/`: `driver.iyi` exchanges messages with the console driver, `host.iyi` starts the
   shell and hands its calls to the core, `font.iyi` gets the letters from DirectWrite and
   emoji from Direct2D, `names.iyi` writes the names in the bar, `renderer.iyi` puts frames
   together in memory, `shadow.iyi` is the window's shadow, `store.iyi` finds the settings file
-  and notices when it changes, `tabs.iyi` answers the shells of all tabs by turns,
+  and notices when it changes, `tabs.iyi` answers the shells of all panes by turns, `view.iyi` is what the frame has of one,
   `window.iyi` is the window and its one thread. `iytty.res` is `assets/iytty.ico` as the
   linker takes it, made by `rc iytty.rc`.
 
@@ -237,8 +241,9 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
 
 ## Limits
 
-- There are 30 tabs at most, and they cannot be moved or dragged to another window.
-- A tab closes without asking, whatever runs in it.
+- There are 30 panes at most, in all tabs. Tabs cannot be moved, nor panes to another tab.
+- A program in a window with panes cannot size it.
+- A tab or a pane closes without asking, whatever runs in it.
 - PowerShell does not tell Windows which folder it is in; iytty reads it off its usual prompt,
   `PS C:\Users>`. With another prompt its tab shows no folder, and a new tab opens where the
   shell was started, unless the prompt tells of it (OSC 9;9).

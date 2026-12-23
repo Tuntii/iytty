@@ -26,7 +26,7 @@ PLACES = {"background" => BACK, "foreground" => TEXT, "cursor-color" => POINTER,
           "selection-foreground" => SELECTED_TEXT, "cursor-text" => POINTER_TEXT}
 
 # The colours of the title bar; without one it comes from the background and the text.
-BAR = ["title-background", "title-foreground", "tab-background", "tab-foreground", "border-color", "heart-color"]
+BAR = ["title-background", "title-foreground", "tab-background", "tab-foreground", "border-color", "heart-color", "pane-border-color", "pane-focus-color"]
 HEART = 0xF0323C_u32
 
 # Every setting in the order the file made for the user has them: its name, what it is
@@ -72,6 +72,14 @@ pub KEYS = [
   {"heart-idle", "^_^", "Its face at the prompt: an eye, a mouth and an eye, each one of #{face_characters}"},
   {"heart-busy", ">_<", "Its face while a command runs; off: as at the prompt."},
   {"heart-failed", "T_T", "Its face when a command failed, until the next one; off: as at the prompt."},
+  {"pane-style", "line", "card: panes are cards with round corners, and that is so with only one, too."},
+  {"pane-text", "0.75", "How strong the text is in the panes you are not in, from 0.2 to 1; 1 for cards, if this is not set."},
+  {"pane-padding-x", "14", "Between a pane's edge and its text, next to another pane."},
+  {"pane-padding-y", "8", "The same above and below."},
+  {"pane-border-color", "", "The line between two panes."},
+  {"pane-gap", "8", "Between two cards, in pixels at 100% scale, from 0 to 60."},
+  {"pane-radius", "10", "How round cards are, from 0 to 40."},
+  {"pane-focus-color", "", "The line around the card you are in."},
   {"columns", "120", "The window's size when it opens, in characters."},
   {"rows", "30", ""},
 ]
@@ -111,6 +119,16 @@ pub class Settings
   getter heart : Bool = true
   # At the prompt, at work and after a failure.
   getter faces : Array(String) = ["^_^", ">_<", "T_T"]
+  getter cards : Bool = false
+  getter inner_x : Int32 = 14
+  getter inner_y : Int32 = 8
+  getter gap : Int32 = 8
+  getter pane_radius : Float64 = 10.0
+  # How strong text is in the panes behind; cards are told apart by their line already.
+  pub def faint : Float64
+    @faint || (@cards ? 1.0 : 0.75)
+  end
+
   # What was wrong, a line of text for each.
   property problems : Array(String) = [] of String
   getter told : Array({Int32, String}) = [] of {Int32, String}
@@ -146,7 +164,7 @@ pub class Settings
   end
 
   pub def bar : BarColours
-    BarColours.new(@bar, @colours[BACK], @colours[TEXT])
+    BarColours.new(@bar, @colours[BACK], @colours[TEXT], @cards)
   end
 
   # What the user's file has when iytty makes it.
@@ -244,6 +262,12 @@ pub class Settings
     when "heart-idle"      then face(key, v, 0)
     when "heart-busy"      then face(key, v, 1)
     when "heart-failed"    then face(key, v, 2)
+    when "pane-style"      then choice(key, v, ["line", "card"]) { |i| @cards = i == 1 }
+    when "pane-text"       then number(key, v, 0.2, 1.0) { |n| @faint = n }
+    when "pane-padding-x"  then number(key, v, 0.0, 200.0) { |n| @inner_x = n.round.to_i }
+    when "pane-padding-y"  then number(key, v, 0.0, 200.0) { |n| @inner_y = n.round.to_i }
+    when "pane-gap"        then number(key, v, 0.0, 60.0) { |n| @gap = n.round.to_i }
+    when "pane-radius"     then number(key, v, 0.0, 40.0) { |n| @pane_radius = n }
     when "columns"      then number(key, v, 10.0, 1000.0) { |n| @cols = n.round.to_i }
     when "rows"         then number(key, v, 2.0, 500.0) { |n| @rows = n.round.to_i }
     else                     "there is no setting \"#{key}\""
@@ -291,11 +315,12 @@ pub class Settings
     nil
   end
 
+  @faint : Float64? = nil
   # As `BAR` lists them, where the user has some.
-  @bar : Array(UInt32?) = Array(UInt32?).new(6, nil)
+  @bar : Array(UInt32?) = Array(UInt32?).new(8, nil)
 end
 
-# The colours of the title bar and of the window's edge, all opaque.
+# The colours of the title bar, of the window's edge and of what is between panes, all opaque.
 pub struct BarColours
   getter ground : UInt32
   # The tabs behind, and the folder in a tab.
@@ -311,11 +336,15 @@ pub struct BarColours
   getter heart : UInt32
   getter inside : UInt32
   getter eyes : UInt32
+  # Between two panes, and around the card that keys go to.
+  getter line : UInt32
+  getter focus : UInt32
 
-  def initialize(own : Array(UInt32?), back : UInt32, fg : UInt32)
+  def initialize(own : Array(UInt32?), back : UInt32, fg : UInt32, cards : Bool = false)
     back |= NONE
     fg |= NONE
-    @ground = (own[0] || back) | NONE
+    # Cards are to be seen on it.
+    @ground = (own[0] || (cards ? blend(back, fg, 20_u32) : back)) | NONE
     @text = (own[1] || blend(@ground, fg, 174_u32)) | NONE
     @faint = blend(@ground, @text, 224_u32)
     @tab = (own[2] || blend(@ground, fg, 34_u32)) | NONE
@@ -325,6 +354,8 @@ pub struct BarColours
     @edge = (own[4] || blend(@ground, fg, 61_u32)) | NONE
     @heart = (own[5] || HEART) | NONE
     @inside = blend(@ground, @heart, 20_u32)
+    @line = (own[6] || blend(back, fg, 41_u32)) | NONE
+    @focus = (own[7] || blend(back, fg, 125_u32)) | NONE
     @eyes = light?(@inside) ? @tab_text : 0xFFFFFFFF_u32
   end
 end

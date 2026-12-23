@@ -51,6 +51,25 @@ pub class Canvas
     each(x, y, x + w, y + h, colour) { |px, py| away(px, py, x, y, w, h, radius) }
   end
 
+  # A large one: only its corners are looked at pixel by pixel. around: what is outside of them.
+  pub def card(x : Int32, y : Int32, w : Int32, h : Int32, radius : Float64, colour : UInt32, around : UInt32, line : UInt32? = nil, wide : Int32 = 1) : Nil
+    fill(x, y, w, h, line || colour)
+    fill(x + wide, y + wide, w - 2 * wide, h - 2 * wide, colour) if line
+    n = Math.min(radius.ceil.to_i, Math.min(w, h) // 2)
+    n.times do |j|
+      n.times do |i|
+        far = away(i + 0.5, j + 0.5, 0.0, 0.0, w.to_f64, h.to_f64, radius)
+        {i, w - 1 - i}.each do |c|
+          {j, h - 1 - j}.each do |r|
+            put(x + c, y + r, 255_u32, colour)
+            put(x + c, y + r, cover((far + wide / 2.0).abs - wide / 2.0), line) if line
+            put(x + c, y + r, 255_u32 - cover(far), around)
+          end
+        end
+      end
+    end
+  end
+
   # Only the edge of it, that wide, on the inside.
   pub def ring(x : Float64, y : Float64, w : Float64, h : Float64, radius : Float64, wide : Float64, colour : UInt32) : Nil
     each(x, y, x + w, y + h, colour) { |px, py| (away(px, py, x, y, w, h, radius) + wide / 2).abs - wide / 2 }

@@ -1,0 +1,62 @@
+# Panes are where they should be, and so are their neighbours.
+module test/panes_test
+
+import iytty/panes::*
+import test/helper::*
+
+def places(p : Panes) : String
+  p.rects.map { |n, r| "#{n}: #{r.x} #{r.y} #{r.w} #{r.h}" }.join(", ")
+end
+
+ROOM = Rect.new(0, 46, 101, 61)
+p = Panes.new
+p.lay(ROOM, 1)
+expect_eq({p.size, places(p)}, {1, "0: 0 46 101 61"}, "one has it all")
+expect_eq({p.beside(Side::Left), p.beside(Side::Down), p.cut_at(50, 50, 3).nil?}, {nil, nil, true}, "and no neighbours")
+p.push(Side::Left, 10, 5)
+p.remove(0)
+expect_eq p.size, 1, "the last one stays"
+
+# The first on the left; on the right the second above the third.
+expect_eq p.split(true), 1, "a second"
+expect_eq p.split(false), 2, "a third, of the second"
+p.lay(ROOM, 1)
+expect_eq places(p), "0: 0 46 50 61, 1: 51 46 50 30, 2: 51 77 50 30", "three"
+expect_eq({p.front, p.beside(Side::Up), p.beside(Side::Left), p.beside(Side::Right), p.beside(Side::Down)}, {2, 1, 0, nil, nil}, "next to the third")
+p.front = 0
+expect_eq({p.beside(Side::Right), p.beside(Side::Up)}, {1, nil}, "to the right: the upper one, as the middle is at a cut")
+expect_eq({p.at(10, 60), p.at(60, 50), p.at(60, 100), p.at(50, 60), p.at(60, 10)}, {0, 1, 2, nil, nil}, "what is where")
+
+# Cuts.
+found = p.cut_at(52, 60, 3)
+expect(!found.nil? && found.level, "the upright cut")
+found = p.cut_at(80, 78, 3)
+expect(!found.nil? && !found.level, "the other one")
+p.push(Side::Right, 10, 5)
+p.lay(ROOM, 1)
+expect_eq places(p), "0: 0 46 60 61, 1: 61 46 40 30, 2: 61 77 40 30", "the first one's right edge moved"
+p.push(Side::Left, 10, 5)
+p.lay(ROOM, 1)
+expect_eq p.rects[0].w, 50, "it has no other edge: that to the left is the window's"
+p.front = 2
+p.push(Side::Down, 10, 5)
+p.lay(ROOM, 1)
+expect_eq places(p), "0: 0 46 50 61, 1: 51 46 50 40, 2: 51 87 50 20", "down with the third's upper edge"
+p.push(Side::Down, 100, 12)
+p.lay(ROOM, 1)
+expect_eq p.rects[2].h, 12, "not below the least"
+expect_eq({p.room?(false, 12), p.room?(false, 5), p.room?(true, 12), p.room?(true, 25)}, {false, true, true, false}, "room for another cut")
+
+# Taken away.
+p.remove(0)
+p.lay(ROOM, 1)
+expect_eq places(p), "1: 0 46 101 48, 2: 0 95 101 12", "the two others get its room"
+expect_eq p.front, 2, "the front one stays"
+expect_eq p.split(true), 3, "numbers are not used again"
+p.remove(3)
+expect_eq({p.front, p.size}, {2, 2}, "its neighbour is in front")
+p.remove(2)
+p.lay(ROOM, 1)
+expect_eq({p.front, places(p)}, {1, "1: 0 46 101 61"}, "one again")
+p.lay(Rect.new(0, 0, 0, 0), 8)
+expect_eq places(p), "1: 0 0 0 0", "no room at all"

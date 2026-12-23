@@ -134,6 +134,19 @@ Whether a command failed is known of programs that `cmd` and PowerShell start: t
 another number than 0. What is part of the shell itself, such as `dir` or `Get-Item`, tells
 nobody. A shell that marks its commands (OSC 133) tells it of all of them.
 
+## Panes
+
+| setting | without the file | |
+|---|---|---|
+| `pane-style` | `line` | `line`: a thin line is between two panes. `card`: each pane is a card with round corners on the colour of the title bar, a lone one too. |
+| `pane-text` | `0.75` | How strong text is in the panes that keys do not go to, from 0.2 to 1. For cards it is `1` without the file: a line is around the one you are in. |
+| `pane-padding-x` | `14` | Between a pane's edge and its text where another pane or a card's edge is, from 0 to 200, in pixels of a display at 100%. |
+| `pane-padding-y` | `8` | The same above and below. |
+| `pane-border-color` | the theme's | The line between two panes. |
+| `pane-gap` | `8` | Between two cards, and around them, from 0 to 60. |
+| `pane-radius` | `10` | How round cards are, from 0 to 40. |
+| `pane-focus-color` | the theme's | The line around the card that keys go to. |
+
 ## Window
 
 | setting | without the file | |

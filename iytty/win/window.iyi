@@ -10,6 +10,7 @@ import std/math::{Math}
 import std/time::{Time}
 import github.com/tuntii/kilim/kilim/win32::*
 import iytty/bar::{Part}
+import iytty/panes::{Node, Side}
 import iytty/command::{SHELL}
 import iytty/console::{Console}
 import iytty/input::*
@@ -23,7 +24,7 @@ import iytty/win/font::{fail, Font}
 import iytty/win/renderer::{Renderer}
 import iytty/win/shadow::{Shadow}
 import iytty/win/store::{Store}
-import iytty/win/tabs::{Tabs, CLOSING_MS}
+import iytty/win/tabs::{Tabs, Pane, CLOSING_MS}
 
 # A program with a window and no console. The compiler's runtime (vcruntime140.dll) does not
 # come with Windows, so these functions of it are linked in, before iyi asks for the DLL.
@@ -137,6 +138,11 @@ GRIP = 6
 # The smallest window, likewise.
 LEAST_W = 280
 LEAST_H = 120
+# The least a pane keeps when it is cut or an edge moves, how near to an edge the mouse takes it,
+# and how far the keys move it, likewise.
+LEAST_PANE = 64
+NEAR       =  3
+PUSH       = 24
 # So many lines of what is wrong with them are shown.
 NOTES = 3
 # Longest stretch of answering programs before keys and the screen get their turn.
@@ -187,6 +193,9 @@ SWP_NOSIZE       = 0x0001_u32
 SWP_FRAMECHANGED = 0x0020_u32
 IDC_ARROW        = 32512_u64
 IDC_IBEAM        = 32513_u64
+IDC_SIZEWE       = 32644_u64
+IDC_SIZENS       = 32645_u64
+VK_RMENU         = 0xA5
 WM_SETICON       = 0x0080_u32
 IMAGE_ICON       = 1_u32
 SM_CXICON        = 11
@@ -211,6 +220,10 @@ def show_icon(hwnd : Void*, dpi : UInt32) : Nil
     LibIytty.DestroyIcon(Pointer(Void).new(old.unsafe_to_u64))
   end
 end
+
+# The arrow keys.
+@[SafeReach("filled before the first call, then only read")]
+SIDES = {0x25 => Side::Left, 0x26 => Side::Up, 0x27 => Side::Right, 0x28 => Side::Down}
 
 pub class Window
   # Opens a window with the command running in it.
@@ -248,7 +261,6 @@ pub class Window
     dpi = LibWin.GetDpiForWindow(@hwnd)
     show_icon(@hwnd, dpi)
     @renderer = Renderer.new(@hwnd, dpi, Font.new(dpi, s: @s), @s)
-    @size = {@s.cols, @s.rows}
     @tabs = Tabs.new(h.as(Host))
     ready(h.as(Host))
     h.as(Host).console.window = @hwnd.address
@@ -354,11 +366,10 @@ pub class Window
     shade
   end
 
-  # Makes the window as large as the terminal. One that fills the display stays, and the
-  # terminal gets its size back.
+  # Makes the window as large as the terminal. One that fills the display stays, and one with
+  # panes, and the terminal gets its size back.
   def fit : Nil
-    @size = {term.cols, term.rows}
-    return resize if LibIytty.IsZoomed(@hwnd) != 0
+    return resize if LibIytty.IsZoomed(@hwnd) != 0 || @tabs.tab.panes.size > 1
     # Windows' own frame is gone, so the window is as large as what is in it.
     LibWin.SetWindowPos(@hwnd, null, 0, 0, term.cols * @renderer.cell_w + 2 * @renderer.pad_x, term.rows * @renderer.cell_h + @renderer.pad_y + @renderer.pad_low,
       SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
@@ -416,7 +427,7 @@ pub class Window
       text = h.console.term.take_copied
       clip(text) if text
     end
-    fit if {term.cols, term.rows} != @size
+    fit if @tabs.tab.panes.any? { |p| {p.host.console.term.cols, p.host.console.term.rows} != p.fits }
     if now >= blink_at
       @blink = !@blink
       @blink_from = now
@@ -440,7 +451,7 @@ pub class Window
 
   # Programs call for many things that change nothing on the screen.
   def stale? : Bool
-    @changed || look != @seen || term.changed?
+    @changed || look != @seen || @tabs.tab.panes.any? { |p| p.host.console.term.changed? }
   end
 
   def look : Tuple(Int32, Int32, CursorShape)
@@ -464,7 +475,10 @@ pub class Window
     end
     @seen = look
     start = now
-    @renderer.draw(term, @focused, @blink)
+    panes = @tabs.tab.panes
+    front = 0
+    panes.each_with_index { |p, i| front = i if p.number == @tabs.tab.tree.front }
+    @renderer.draw(panes.map { |p| {p.view, p.host.console.term} }, front, @focused, @blink)
     @changed = false
     took = now - start
     # A lone change is drawn at once, and what else a program does for the same key soon after.
@@ -596,11 +610,16 @@ pub class Window
     # SM_CXFULLSCREEN, SM_CYFULLSCREEN: what a window that fills the main display has inside
     # Windows' frame. We have what its title takes, SM_CYCAPTION, too.
     high = LibIytty.GetSystemMetrics(17) + LibIytty.GetSystemMetrics(4)
-    console.largest = {Math.max((LibIytty.GetSystemMetrics(16) - px) // @renderer.cell_w, 1), Math.max((high - py) // @renderer.cell_h, 1)}
-    size = {(r.right - px) // @renderer.cell_w, (r.bottom - py) // @renderer.cell_h}
-    if size != @size
-      @size = size
-      console.resize(size[0], size[1])
+    largest = {Math.max((LibIytty.GetSystemMetrics(16) - px) // @renderer.cell_w, 1), Math.max((high - py) // @renderer.cell_h, 1)}
+    tab = @tabs.tab
+    tab.tree.lay(@renderer.area, @renderer.gap)
+    @renderer.cuts = tab.tree.cuts.map { |c| tab.tree.between(c) }
+    tab.panes.each do |p|
+      c = p.host.console
+      size = @renderer.seat(p.view, tab.tree.rects[p.number])
+      c.largest = tab.panes.size > 1 ? size : largest
+      c.resize(size[0], size[1]) if size != {c.term.cols, c.term.rows}
+      p.fits = {c.term.cols, c.term.rows}
     end
     draw
   end
@@ -669,8 +688,10 @@ pub class Window
       shade
       0_i64
     when WM_SETCURSOR
-      return nil unless @over_bar && lp & 0xFFFF == HTCLIENT
-      LibWin.SetCursor(LibWin.LoadCursorW(null, IDC_ARROW))
+      return nil unless lp & 0xFFFF == HTCLIENT
+      cut = @over_cut
+      return nil unless @over_bar || cut
+      LibWin.SetCursor(LibWin.LoadCursorW(null, @over_bar || !cut ? IDC_ARROW : cut.level ? IDC_SIZEWE : IDC_SIZENS))
       1_i64
     when WM_MOUSELEAVE, WM_NCMOUSELEAVE
       # That it left one of the two may come after it moved in the other.
@@ -702,6 +723,7 @@ pub class Window
     p.y = y
     LibWin.ScreenToClient(@hwnd, pointerof(p))
     @over_bar = false
+    @over_cut = nil
     w = @renderer.sheet.w
     h = @renderer.sheet.h
     if LibIytty.IsZoomed(@hwnd) == 0
@@ -714,7 +736,10 @@ pub class Window
       return HTLEFT - 1 + 3 * above + side if side > 0 || above > 0
     end
     part = @renderer.bar.at(p.x, p.y)
-    return HTCLIENT unless part
+    unless part
+      @over_cut = @tabs.tab.tree.cut_at(p.x, p.y, (NEAR * @renderer.k).to_i)
+      return HTCLIENT
+    end
     @over_bar = true
     part[0].bar? ? HTCAPTION : part[0].maximize? ? HTMAXBUTTON : HTCLIENT
   end
@@ -741,7 +766,11 @@ pub class Window
   # Tells the bar of all tabs and the heart, and shows it.
   def name_tabs : Nil
     b = @renderer.bar
-    b.labels = @tabs.all.map { |h| h.label }
+    b.labels = @tabs.tabs.map do |t|
+      l = t.front.host.label
+      l.mark = t.mark
+      l
+    end
     b.front = @tabs.at
     b.face = host.mood.face
     # It came or went: the text has another size.
@@ -751,28 +780,59 @@ pub class Window
   def look_at_tabs : Nil
     t = now
     different = false
-    @tabs.all.each_with_index { |h, i| different = true if h.look(i == @tabs.at, t) }
+    # All panes of the tab in front are seen.
+    @tabs.tabs.each_with_index { |tab, i| tab.panes.each { |p| different = true if p.host.look(i == @tabs.at, t) } }
     name_tabs if different
   end
 
   # Another tab, in the folder of the one in front.
   def another : Nil
-    return unless @tabs.room?
-    h = Host.start(SHELL, term.cols, term.rows, host.folder, term.clusters)
-    if h.is_a?(ConsoleError)
-      @renderer.note = [h.message]
-      @changed = true
-      return
-    end
-    console.focus(false)
-    h.stand_in
-    ready(h)
+    h = one_more
+    return unless h
     @tabs.add(h)
     shown
   end
 
+  # Another pane, to the right of the one keys go to or below it; nil: wherever there is more
+  # room.
+  def split(level : Bool?) : Nil
+    tree = @tabs.tab.tree
+    r = tree.rects[tree.front]?
+    return unless r
+    level = r.w > r.h if level.nil?
+    return unless tree.room?(level, (LEAST_PANE * @renderer.k).to_i)
+    h = one_more
+    return unless h
+    @tabs.split(h, level)
+    shown
+  end
+
+  # A console for another shell, or nil.
+  def one_more : Host?
+    return nil unless @tabs.room?
+    h = Host.start(SHELL, term.cols, term.rows, host.folder, term.clusters)
+    if h.is_a?(ConsoleError)
+      @renderer.note = [h.message]
+      @changed = true
+      return nil
+    end
+    console.focus(false)
+    h.stand_in
+    ready(h)
+    h
+  end
+
+  # Keys go to that pane from now on.
+  def enter(pane : Int32?) : Nil
+    tree = @tabs.tab.tree
+    return if pane.nil? || pane == tree.front
+    console.focus(false)
+    tree.front = pane
+    shown
+  end
+
   def show(i : Int32) : Nil
-    return if i == @tabs.at || i >= @tabs.all.size
+    return if i == @tabs.at || i >= @tabs.tabs.size
     console.focus(false)
     @tabs.show(i)
     shown
@@ -780,11 +840,17 @@ pub class Window
 
   # The last one takes the window with it.
   def close(h : Host) : Nil
-    return unless @tabs.index(h)
+    i = @tabs.index(h)
+    return unless i
     return @quit = true if @tabs.all.size == 1
-    front = h.object_id == host.object_id
+    seen = i == @tabs.at
     @tabs.close(h)
-    front ? shown : name_tabs
+    seen ? shown : name_tabs
+  end
+
+  # With all its panes.
+  def close_tab(i : Int32) : Nil
+    @tabs.tabs[i].panes.map { |p| p.host }.each { |h| close(h) }
   end
 
   # Another one is in front.
@@ -794,7 +860,6 @@ pub class Window
     @held = 0
     @mouse_at = {-1, -1}
     @held_until = 0.0
-    @size = {term.cols, term.rows}
     @changed = true
     @renderer.anew
     host.look(true, now)
@@ -804,7 +869,7 @@ pub class Window
 
   def press_bar(part : Tuple(Part, Int32), button : Int32) : Nil
     if part[0].tab? && button < 2
-      button == 0 ? show(part[1]) : close(@tabs.all[part[1]])
+      button == 0 ? show(part[1]) : close_tab(part[1])
     elsif button == 0
       @pressed = part
       LibWin.SetCapture(@hwnd)
@@ -818,7 +883,7 @@ pub class Window
     return unless over == part
     case part[0]
     when Part::Plus     then another
-    when Part::Close    then close(@tabs.all[part[1]]) if part[1] < @tabs.all.size
+    when Part::Close    then close_tab(part[1]) if part[1] < @tabs.tabs.size
     when Part::Minimize then LibWin.ShowWindow(@hwnd, SW_MINIMIZE)
     when Part::Exit     then @quit = true
     end
@@ -833,8 +898,8 @@ pub class Window
 
   # The column and row of the view at a point of the window.
   def cell(x : Int32, y : Int32) : Tuple(Int32, Int32)
-    {((x - @renderer.pad_x) // @renderer.cell_w).clamp(0, term.cols - 1),
-     ((y - @renderer.pad_y) // @renderer.cell_h).clamp(0, term.rows - 1)}
+    v = @tabs.tab.front.view
+    {((x - v.x) // @renderer.cell_w).clamp(0, term.cols - 1), ((y - v.y) // @renderer.cell_h).clamp(0, term.rows - 1)}
   end
 
   def place(lp : Int64) : Place
@@ -863,6 +928,14 @@ pub class Window
   def press(button : Int32, wp : UInt64, lp : Int64, twice : Bool) : Nil
     part = @renderer.bar.at(lo16(lp), hi16(lp))
     return press_bar(part, button) if part
+    cut = @over_cut
+    if cut
+      return if button != 0
+      @dragged = cut
+      LibWin.SetCapture(@hwnd)
+      return
+    end
+    enter(@tabs.tab.tree.at(lo16(lp), hi16(lp)))
     if wp & MK_SHIFT == 0 && tell(MouseAct::Press, button, wp, lo16(lp), hi16(lp), twice)
       @held |= 1 << button
       term.deselect
@@ -882,6 +955,11 @@ pub class Window
   def release(button : Int32, wp : UInt64, lp : Int64) : Nil
     pressed = @pressed
     return release_bar(pressed, @renderer.bar.at(lo16(lp), hi16(lp))) if pressed && button == 0
+    if @dragged && button == 0
+      @dragged = nil
+      LibWin.ReleaseCapture
+      return
+    end
     if @held & 1 << button != 0
       @held &= ~(1 << button)
       tell(MouseAct::Release, button, wp, lo16(lp), hi16(lp))
@@ -892,7 +970,14 @@ pub class Window
   end
 
   def moved(wp : UInt64, lp : Int64) : Nil
+    cut = @dragged
+    if cut
+      @tabs.tab.tree.drag(cut, cut.level ? lo16(lp) : hi16(lp), (LEAST_PANE * @renderer.k).to_i)
+      return resize
+    end
     return if @over_bar && @anchor.nil? && @held == 0
+    # What moves over another pane is not for the program in this one.
+    return if @anchor.nil? && @held == 0 && @tabs.tab.tree.at(lo16(lp), hi16(lp)) != @tabs.tab.tree.front
     if @anchor
       drag(lp) if wp & MK_LBUTTON != 0
     elsif @held != 0 || wp & MK_SHIFT == 0
@@ -904,6 +989,20 @@ pub class Window
   # A program that wants the mouse gets a press per notch. The alternate screen has
   # nothing to scroll back to, so a program there gets arrow keys, one a line.
   def wheel(wp : UInt64, lp : Int64) : Nil
+    p = LibWin::Point.new
+    p.x = lo16(lp)
+    p.y = hi16(lp)
+    # Only the wheel's place is on the display, not in the window.
+    LibWin.ScreenToClient(@hwnd, pointerof(p))
+    # A pane is scrolled where the mouse is, and keys go on to where they went.
+    tree = @tabs.tab.tree
+    was = tree.front
+    tree.front = tree.at(p.x, p.y) || was
+    turn(wp, p.x, p.y)
+    tree.front = was
+  end
+
+  def turn(wp : UInt64, x : Int32, y : Int32) : Nil
     ours = wp & MK_SHIFT != 0
     told = !ours && (console.mouse_sequences? || console.mouse?)
     step = told ? NOTCH : NOTCH // WHEEL_LINES
@@ -911,12 +1010,7 @@ pub class Window
     n = @wheel // step
     @wheel = @wheel % step
     if told
-      p = LibWin::Point.new
-      p.x = lo16(lp)
-      p.y = hi16(lp)
-      # Only the wheel's place is on the display, not in the window.
-      LibWin.ScreenToClient(@hwnd, pointerof(p))
-      n.abs.times { tell(MouseAct::Press, n > 0 ? 64 : 65, wp, p.x, p.y) }
+      n.abs.times { tell(MouseAct::Press, n > 0 ? 64 : 65, wp, x, y) }
     elsif !ours && term.alternate?
       vk = n > 0 ? 0x26 : 0x28
       n.abs.times { {true, false}.each { |down| console.key(Record.key(down, vk, n > 0 ? 0x48 : 0x50, 0_u16, ENHANCED)) } }
@@ -930,8 +1024,9 @@ pub class Window
     return unless a
     # Past the edge, the view follows.
     y = hi16(lp)
-    scroll(1) if y < @renderer.bar.top
-    scroll(-1) if y >= @renderer.sheet.h - @renderer.bar.low
+    r = @tabs.tab.front.view.room
+    scroll(1) if y < r.y
+    scroll(-1) if y >= r.y + r.h
     e = place(lp)
     return if e == a && term.selection.nil?
     @by_word ? term.select_words(a, e) : term.select(a, e)
@@ -978,16 +1073,17 @@ pub class Window
   def own(vk : Int32, alt : Bool) : Bool
     shift = down?(VK_SHIFT)
     ctrl = down?(VK_CONTROL)
-    many = @tabs.all.size > 1
+    many = @tabs.tabs.size > 1
+    return true if alt && !ctrl && of_panes(vk, shift)
     # The left keys: AltGr is Ctrl and the right Alt to Windows, and types characters. 9 is the
     # last one, however many there are.
-    if alt && many && ctrl && !shift && !down?(0xA5) && vk >= 0x31 && vk <= 0x39
-      show(vk == 0x39 ? @tabs.all.size - 1 : vk - 0x31)
+    if alt && many && ctrl && !shift && !down?(VK_RMENU) && vk >= 0x31 && vk <= 0x39
+      show(vk == 0x39 ? @tabs.tabs.size - 1 : vk - 0x31)
       return true
     end
     return false if alt
     if ctrl && many && vk == 0x09
-      n = @tabs.all.size
+      n = @tabs.tabs.size
       show((@tabs.at + (shift ? n - 1 : 1)) % n)
       return true
     end
@@ -1018,6 +1114,28 @@ pub class Window
       scroll(vk == VK_PRIOR ? term.rows - 1 : 1 - term.rows)
     else
       return false
+    end
+    true
+  end
+
+  # With Alt: another pane, and the arrow keys once there are two.
+  def of_panes(vk : Int32, shift : Bool) : Bool
+    if shift
+      # Where the keyboard has + and -, with Shift or without.
+      step = font_step(vk, false, LibIytty.VkKeyScanW(0x2B_u16).to_i & 0xFF, LibIytty.VkKeyScanW(0x2D_u16).to_i & 0xFF)
+      if step == 1 || step == -1 || vk == 0x44
+        split(vk == 0x44 ? nil : step == 1)
+        return true
+      end
+    end
+    side = SIDES[vk]?
+    return false if side.nil? || @tabs.tab.panes.size == 1
+    tree = @tabs.tab.tree
+    if shift
+      tree.push(side, (PUSH * @renderer.k).to_i, (LEAST_PANE * @renderer.k).to_i)
+      resize
+    else
+      enter(tree.beside(side))
     end
     true
   end
@@ -1098,6 +1216,9 @@ pub class Window
   # The mouse is over the bar, and pressed that part of it.
   @over_bar : Bool = false
   @pressed : Tuple(Part, Int32)? = nil
+  # What is between two panes there, and what of that is dragged.
+  @over_cut : Node? = nil
+  @dragged : Node? = nil
   # How Windows is to tell that it leaves the window; 0: it was not asked to.
   @tracked : UInt32 = 0_u32
   @quit : Bool = false
@@ -1110,7 +1231,6 @@ pub class Window
   @timer : Void*
   @focused : Bool = true
   @title : String = ""
-  @size : Tuple(Int32, Int32) = {0, 0}
   @store : Store
   @s : Settings
   # When the settings are to be read again.

@@ -1,0 +1,50 @@
+# A terminal's place in the frame, and what the frame has of it.
+
+@[Unsafe("holds arrays of cells through pointers")]
+module iytty/win/view
+
+import iytty/panes::{Rect}
+
+# From this bit on `Look#what` has what its cell's attributes add to the character.
+pub SHIFT = 21
+
+# All that a cell's pixels depend on.
+pub struct Look
+  # A two-cell character's right half has the character and style of its left, and TAIL.
+  getter what : UInt32
+  getter fg : UInt32
+  getter bg : UInt32
+
+  def initialize(@what : UInt32, @fg : UInt32, @bg : UInt32)
+  end
+
+  pub def attr : UInt32
+    @what >> SHIFT
+  end
+end
+
+pub class View
+  # Its pane, and where in the frame its text begins.
+  property room : Rect = Rect.new(0, 0, 0, 0)
+  property x : Int32 = 0
+  property y : Int32 = 0
+  # The terminal's columns and rows, and those there is room for.
+  property size : Tuple(Int32, Int32) = {0, 0}
+  property cols : Int32 = 0
+  property rows : Int32 = 0
+  # Of every cell in the frame its look, and where its ink goes over its edges.
+  property shown : Look* = Pointer(Look).new(0_u64)
+  property reach : UInt8* = Pointer(UInt8).new(0_u64)
+  property cursor_was : Int32? = nil
+  # The background's and the cursor's colours in the last frame.
+  property back : UInt32 = 0_u32
+  property pointer : UInt32 = 0_u32
+  # The background as clear as it is wanted, and the cursor's colour as strong as the text.
+  property ground : UInt32 = 0_u32
+  property mark : UInt32 = 0_u32
+  # The cells changed since the last frame are within these.
+  property left : Int32 = 0
+  property right : Int32 = 0
+  property top : Int32 = 0
+  property bottom : Int32 = 0
+end
