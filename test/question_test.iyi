@@ -1,0 +1,71 @@
+# The question's box is inside of the window at every size, and keys and the mouse answer it.
+
+@[Unsafe("draws into memory through a pointer")]
+module test/question_test
+
+import iytty/question::*
+import iytty/settings::{Settings}
+import iytty/shapes::{Canvas}
+import test/helper::*
+
+RED = 0xFFF0323C_u32
+
+def question(said : Array(String) = ["ping is still running."]) : Question
+  Question.new("Close this tab?", said, "Close", ->{ nil })
+end
+
+def lay(q : Question, w : Int32, h : Int32, k : Float64 = 1.0, text : String = "") : Question
+  q.lay(Settings.read(text) { |n| nil }, k, w, h) { |s| (s.size * 7 * k).to_i }
+  q
+end
+
+{1.0, 1.25, 1.5, 2.0, 3.0}.each do |k|
+  { {280, 120}, {400, 200}, {1112, 638}, {3840, 2160} }.each do |size|
+    {0, 1, 5}.each do |n|
+      {"", "heart = off", "tab-radius = 40\ntitle-height = 24"}.each do |text|
+        w = (size[0] * k).to_i
+        h = (size[1] * k).to_i
+        q = lay(question(["a line that is much longer than any box may be wide, " * 3] * n), w, h, k, text)
+        at = "#{size} at #{k}, #{n} lines, #{text.inspect}"
+        b = q.box
+        expect b.x >= 0 && b.y >= 0 && b.x + b.w <= w && b.y + b.h <= h, "#{at}: #{b}"
+        expect q.buttons.all? { |o| o.x >= b.x && o.x + o.w <= b.x + b.w && o.y >= b.y && o.y + o.h <= b.y + b.h }, "#{at}: the buttons are in it"
+        expect q.buttons[0].x + q.buttons[0].w <= q.buttons[1].x, "#{at}: next to each other"
+        2.times { |i| expect_eq q.over((q.buttons[i].x + 2).to_i, (q.buttons[i].y + 2).to_i), i, "#{at}: button #{i}" }
+        expect_eq q.over(b.x.to_i + 2, b.y.to_i + 2), nil, "#{at}: no button"
+      end
+    end
+  end
+end
+expect_eq({lay(question(["a"] * 5), 280, 120).shown, lay(question(["a"] * 5), 600, 400).shown}, {0, 5}, "as many lines as there is room for")
+
+# Keys: Enter, Space, Esc, Tab, Left, a letter.
+q = question
+expect_eq({q.key(0x0D), q.key(0x20), q.key(0x1B), q.key(0x41)}, {true, true, false, nil}, "closing is what Enter does")
+q.key(0x09)
+expect_eq({q.at, q.key(0x0D), q.key(0x1B)}, {1, false, false}, "Tab goes to the other")
+q.key(0x25)
+expect_eq({q.at, q.key(0x0D)}, {0, true}, "and an arrow back")
+
+# What is drawn, and that the button of Enter is the red one.
+lay(q, 600, 300)
+c = Canvas.new(Pointer(UInt32).malloc(600_u64 * 300), 600, 600, 300)
+{0, 1}.each do |at|
+  q.at = at
+  said = [] of String
+  q.draw(c) { |s, x, y, w, colour| said << s }
+  expect_eq said, ["Close this tab?", "ping is still running.", "Close", "Cancel"], "its text"
+  red = q.buttons.map { |b| c.pixels[(b.y + 4).to_i * 600 + (b.x + b.w / 2).to_i] == RED }
+  expect_eq red, [at == 0, at == 1], "the red one, #{at}"
+end
+expect_eq c.pixels[0], 0_u32, "nothing next to it"
+
+expect_eq [["ping"], ["ping", "vim"], ["a", "b", "c", "d"], ["a", "b", "c", "d", "e"]].map { |n| still(n) },
+  ["ping is still running.", "ping and vim are still running.", "a, b, c and d are still running.", "a, b, c and 2 more are still running."], "their names"
+
+# What is pasted.
+{ {"dir", 1}, {"dir\r\n", 1}, {"dir\n\n\n", 1}, {"a\r\nb", 2}, {"a\rb\r", 2}, {"a\n\nb\n", 3}, {"\r\n\r\nx", 3}, {"\n", 1} }.each { |text, n| expect_eq lines(text), n, "the lines of #{text.inspect}" }
+said = "Each ends with Enter, which may run it."
+expect_eq first_lines("cd ş\t\r\n\e[31mdir\r\n", 2), [said, "cd ş", "[31mdir", ""], "two of them"
+expect_eq first_lines("a\n\nb\nc\nd", 5), [said, "a", "", "b", "and 2 more"], "more of them"
+expect_eq first_lines("ğ" * 5000 + "\nb", 2), [said, "ğ" * 120, "b"], "a long one"

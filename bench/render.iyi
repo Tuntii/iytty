@@ -28,8 +28,8 @@ def run(cols : Int32, rows : Int32) : Nil
   cls = wide("STATIC")
   hwnd = LibWin.CreateWindowExW(0_u32, cls.to_unsafe, cls.to_unsafe, WS_POPUP, 0, 0, 100, 100, null, null, null, null)
   r = Renderer.new(hwnd, 96_u32)
-  w = cols * r.cell_w + 2 * r.padding
-  h = rows * r.cell_h + 2 * r.padding
+  w = cols * r.cell_w + 2 * r.pad_x
+  h = rows * r.cell_h + r.pad_y + r.pad_low
   LibWin.SetWindowPos(hwnd, null, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
   # SW_SHOWNA: visible, but the keyboard stays where it is.
   LibWin.ShowWindow(hwnd, 8)

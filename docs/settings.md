@@ -1,0 +1,251 @@
+# Settings
+
+iytty needs no settings. To change something, press **Ctrl+,** (Ctrl and the comma): the file
+`%APPDATA%\iytty\settings.txt` opens in your text editor. The first time, iytty makes it, with
+every setting in it and what that is now.
+
+Each line is a setting:
+
+    # A line that begins with # is a comment.
+    theme = nord
+    font = JetBrains Mono, Consolas
+    font-size = 11.5
+    background-opacity = 0.9
+
+**Save the file and iytty changes at once**, in every window; nothing has to be started again.
+
+A line that iytty cannot use changes nothing: what it would have set stays as it is without the
+file, and the bottom of the window says what is wrong and where, for example
+`settings.txt, line 4: font-size wants a number from 6 to 72, not "abc"`. The next key takes
+the message away. If a setting is there twice, the last one counts. A comment needs a line of
+its own.
+
+## Colours
+
+| setting | without the file | |
+|---|---|---|
+| `theme` | `iytty` | All colours at once: one of those below, or [your own](#a-theme-of-your-own). |
+| `background` | the theme's | |
+| `foreground` | the theme's | Text for which a program chose no colour. |
+| `cursor-color` | the theme's | |
+| `cursor-text-color` | `none` | The character under a block cursor. `none`: it takes the colour of its background. |
+| `selection-background` | the theme's | |
+| `selection-foreground` | `none` | Selected text. `none`: it keeps its colour. |
+| `find-background` | the theme's | Behind what is [found](#finding-text). The one you are at looks as if it were selected. |
+| `color0` to `color15` | the theme's | The sixteen colours programs choose from: black, red, green, yellow, blue, magenta, cyan, white, and the same eight bright. |
+
+A colour is written as `#rrggbb`, or `#rgb` for short. One that you set goes before the theme's,
+wherever its line is.
+
+A program may change colours for itself (OSC 4 and 10 to 12). Those stay until it resets them,
+whatever the file says.
+
+The themes that come with iytty:
+
+- dark: `iytty`, `catppuccin-mocha`, `dracula`, `gruvbox-dark`, `nord`, `one-half-dark`,
+  `solarized-dark`, `tokyo-night`
+- light: `iytty-light`, `catppuccin-latte`, `gruvbox-light`, `one-half-light`,
+  `solarized-light`
+
+### A theme of your own
+
+Put a file into the folder `themes` next to the settings, say
+`%APPDATA%\iytty\themes\mine.txt`, and write `theme = mine`. It has the settings of the table
+above, without `theme`, and those of [the bar](#title-bar-and-tabs). What it leaves out is as in the theme `iytty`. A theme of yours goes
+before one of iytty's with the same name. It is read again when you save it, too.
+
+## Transparency
+
+| setting | without the file | |
+|---|---|---|
+| `background-opacity` | `1` | From 0, clear, to 1. |
+| `background-blur` | `off` | `on`: what is behind the window is blurred. It needs an opacity below 1. |
+
+Only the background is clear. Text, the cursor, the selection and backgrounds that a program
+sets stay opaque, so text is as easy to read as before.
+
+With an opacity below 1, letters are smoothed in grey: ClearType, which smooths in colours,
+needs to know what is behind a letter. Drawing takes as long as before.
+
+The blur is Windows' own and not the same everywhere. Windows 10 blurs what is behind. Windows
+11 (22H2 and later) uses its "acrylic", which is stronger and becomes a plain grey when the window is not in front, when a laptop saves power, or where
+transparency effects are off in Windows' settings.
+
+## Text
+
+| setting | without the file | |
+|---|---|---|
+| `font` | `Cascadia Mono, Consolas` | The first of these that is installed. It should be monospaced: every character gets the same width. |
+| `font-size` | `12` | In points, from 6 to 72; 10.5 works too. Letters are whole pixels high. |
+| `font-weight` | `400` | From 100, thin, to 900. If the font does not have it, the nearest it has. |
+| `font-weight-bold` | `700` | The same for bold text. |
+| `line-height` | `1` | Times what the font asks for, from 0.8 to 3. |
+
+Ctrl and + or - change the size of one window until the settings change or it closes; Ctrl+0
+takes it back to `font-size`.
+
+## Cursor
+
+| setting | without the file | |
+|---|---|---|
+| `cursor-shape` | `block` | `block`, `bar` or `underline`. A program may ask for another: vim does. |
+| `cursor-blink` | `off` | `on`: as fast as Windows is set to. While you type, and in a window you are not in, it does not blink. |
+
+## Title bar and tabs
+
+The bar has the heart, the tabs or the name of the only one, and the window's buttons. Its
+colours come from the theme: these are for those who want others.
+
+| setting | without the file | |
+|---|---|---|
+| `title-background` | the theme's | |
+| `title-foreground` | the theme's | The names of the tabs behind. |
+| `tab-background` | the theme's | The tab in front. |
+| `tab-foreground` | the theme's | |
+| `window-border-color` | the theme's | The line around the window. |
+| `title-bar` | `always` | `auto`: there is a bar only while there are two tabs or more. Without one, Alt+Space, then M and the arrow keys move the window, and Alt+F4 closes it. |
+| `title-height` | `46` | From 24 to 100, in pixels of a display at 100%. |
+| `title-font` | `Segoe UI` | |
+| `title-font-size` | `9.75` | In points, from 6 to 32. |
+| `tab-position` | `top` | `bottom`: they have a bar of their own below the text. |
+| `window-radius` | `12` | How round the window's corners are, from 0 to 40, in pixels of a display at 100%. A window that fills the display or half of it has none. |
+| `tab-radius` | `15` | The same for the tabs, from 0 to 40. |
+
+A tab is called what its program calls itself. A shell at its prompt is called by its name and
+the folder it is in.
+
+### The heart
+
+| setting | without the file | |
+|---|---|---|
+| `heart` | `on` | `off`: there is none in the bar. A tab behind still gets its small one. |
+| `heart-color` | `#f0323c` | |
+| `heart-idle` | `^_^` | Its face while the shell waits for a command. |
+| `heart-busy` | `>_<` | Its face while a command runs, from 0.3 seconds on. |
+| `heart-failed` | `T_T` | Its face after a command that failed, until the next one. |
+
+A face is an eye, a mouth and an eye, each one of these: `^ > < T _ - . o O x u n w = |`.
+`heart-busy = off` and `heart-failed = off` leave that face out: the heart stays as at the
+prompt.
+
+A tab behind gets a small heart when its command is done, and a broken one when it failed. It
+is gone once you look at the tab.
+
+Whether a command failed is known of programs that `cmd` and PowerShell start: they end with
+another number than 0. What is part of the shell itself, such as `dir` or `Get-Item`, tells
+nobody. A shell that marks its commands (OSC 133) tells it of all of them.
+
+## Panes
+
+| setting | without the file | |
+|---|---|---|
+| `pane-style` | `line` | `line`: a thin line is between two panes. `card`: each pane is a card with round corners on the colour of the title bar, a lone one too. |
+| `pane-unfocused-opacity` | `0.75` | How strong text is in the panes that keys do not go to, from 0.2 to 1. For cards it is `1` without the file: a line is around the one you are in. |
+| `pane-padding-x` | `14` | Between a pane's edge and its text where another pane or a card's edge is, from 0 to 200, in pixels of a display at 100%. |
+| `pane-padding-y` | `8` | The same above and below. |
+| `pane-border-color` | the theme's | The line between two panes. |
+| `pane-gap` | `8` | Between two cards, and around them, from 0 to 60. |
+| `pane-radius` | `10` | How round cards are, from 0 to 40. |
+| `pane-focused-border-color` | the theme's | The line around the card that keys go to. |
+
+## Window
+
+| setting | without the file | |
+|---|---|---|
+| `window-padding-x` | `16` | Between the text and the left and right side, from 0 to 200, in pixels of a display at 100%. |
+| `window-padding-top` | `6` | The same above. |
+| `window-padding-bottom` | `16` | The same below. It becomes more when no further line fits. |
+| `window-columns` | `120` | How many characters wide a new window is, from 10 to 1000. |
+| `window-rows` | `30` | How many lines high, from 2 to 500. |
+| `scroll-bar` | `auto` | `auto`: a pane has a thin one at its right side while you scroll, and for a second after that or as long as the mouse is over it. It can be dragged, and a click beside it brings it there. `off`: never. |
+| `scroll-bar-width` | `6` | From 2 to 30, in pixels of a display at 100%. |
+| `scroll-bar-color` | the theme's | |
+
+An open window keeps its size when the settings change. If the font or the space around it
+changes, more or fewer characters fit.
+
+## Shell
+
+| setting | without the file | |
+|---|---|---|
+| `shell` | `powershell.exe -NoLogo` | What runs in the first tab, if iytty is not told what to run, and in each tab and pane after it. It may have arguments: `wsl.exe -d Debian`, `"C:\Program Files\Git\bin\bash.exe" -i -l`. One that is not in `PATH` needs its full path. If it does not start, PowerShell does. |
+| `start-folder` | none | The folder shells start in; `~` is your own. Without it the first one starts where iytty does, and each other one in the folder of the pane you are in, as far as its shell tells. |
+| `history` | `10000` | How many lines above the screen each pane keeps at least, from 0 to 1000000. The oldest go 64 KB at a time, so there are often some more. |
+| `bell` | `flash` | What happens when a program rings the bell. `flash`: iytty flashes on the taskbar, unless it is in front. `sound`: Windows' own sound. `flash, sound` for both, or `off`. |
+| `confirm-close` | `on` | Before a pane, a tab or the window closes, iytty asks if a program would be cut off by that: one that a shell started, a command of the shell's own that takes long, or what iytty was told to run if that is no shell. A shell at its prompt closes at once. `off`: everything does. |
+| `confirm-paste` | `on` | Before several lines are pasted, iytty shows them and asks: the program takes the end of each for Enter, so a shell runs them. It does not ask where a program told it that it can tell a paste from typing (bracketed paste), as vim and bash do. `off`: it never asks. |
+
+`shell` and `start-folder` are for the next tab or pane; the rest is for open ones too.
+
+## Keys
+
+| setting | without the file | |
+|---|---|---|
+| `key-copy` | `ctrl+shift+c` | Copy what is selected. |
+| `key-paste` | `ctrl+shift+v` | Paste. |
+| `key-new-tab` | `ctrl+shift+t` | Another tab. |
+| `key-close-pane` | `ctrl+shift+w` | Close the pane you are in, and with the last one its tab. |
+| `key-next-tab` | `ctrl+tab` | Go to the next tab, |
+| `key-previous-tab` | `ctrl+shift+tab` | and to the one before. |
+| `key-tab-1` | `ctrl+alt+1` | Go to a tab by its number, |
+| `key-tab-2` | `ctrl+alt+2` | |
+| `key-tab-3` | `ctrl+alt+3` | |
+| `key-tab-4` | `ctrl+alt+4` | |
+| `key-tab-5` | `ctrl+alt+5` | |
+| `key-tab-6` | `ctrl+alt+6` | |
+| `key-tab-7` | `ctrl+alt+7` | |
+| `key-tab-8` | `ctrl+alt+8` | |
+| `key-last-tab` | `ctrl+alt+9` | and to the last one. |
+| `key-split` | `alt+shift+d` | Another pane, where there is more room, |
+| `key-split-right` | `alt+shift+plus` | to the right, |
+| `key-split-down` | `alt+shift+minus` | or below. |
+| `key-pane-left` | `alt+left` | Go to the pane on that side. |
+| `key-pane-right` | `alt+right` | |
+| `key-pane-up` | `alt+up` | |
+| `key-pane-down` | `alt+down` | |
+| `key-resize-left` | `alt+shift+left` | Move an edge of the pane. |
+| `key-resize-right` | `alt+shift+right` | |
+| `key-resize-up` | `alt+shift+up` | |
+| `key-resize-down` | `alt+shift+down` | |
+| `key-scroll-page-up` | `shift+pageup` | Back a screen, |
+| `key-scroll-page-down` | `shift+pagedown` | and forward. |
+| `key-find` | `ctrl+shift+f` | [Find](#finding-text) text. |
+| `key-font-larger` | `ctrl+plus` | Larger text, |
+| `key-font-smaller` | `ctrl+minus` | smaller text, |
+| `key-font-reset` | `ctrl+0` | and as it was. |
+| `key-settings` | `ctrl+comma` | Open the settings file. |
+
+### Finding text
+
+Ctrl+Shift+F opens a box in the corner of the pane you are in. What you type there is looked for
+in all its lines, those above the screen too, from the newest back:
+
+- Enter or the up arrow goes on to older ones, Shift+Enter or the down arrow back to newer ones.
+  After the last one comes the first.
+- Large and small letters are the same, and ı and i are two letters: `ışık` finds IŞIK, `istanbul`
+  finds İSTANBUL and ISTANBUL, and `sık` does not find sik.
+- Microsoft's Chinese input method keeps Ctrl+Shift+F for itself. `key-find` can be another.
+- It is found over the ends of rows, where a line goes on in the next.
+- What you have selected is in the box already, until you type something else. Ctrl+V pastes into
+  the box.
+- Esc or a click into the text closes the box. The one found last stays selected: Ctrl+Shift+C
+  copies it, and typing takes you back to the newest line.
+
+### How keys are written
+
+Keys are `ctrl`, `alt` and `shift`, in any order, and one more, with `+` between them. That is a
+letter, a digit, a sign, `f1` to `f24`, or one of `left`, `right`, `up`, `down`, `home`, `end`,
+`pageup`, `pagedown`, `insert`, `delete`, `tab`, `enter`, `space`, `backspace`, `esc`, `plus`,
+`minus`, `comma` and `period`. Several with commas between them all do it; `none`: nothing does.
+
+    key-new-tab = ctrl+t
+    key-copy = ctrl+shift+c, ctrl+insert
+    key-split = none
+
+- What you choose goes before what else had those keys. If you give two actions the same ones,
+  the upper one in the table has them.
+- A key that types has to have `ctrl` or `alt` with it. `ctrl+alt` is only for the Alt on the left,
+  as Ctrl and the right one is AltGr.
+- A program never sees iytty's keys, with two exceptions: those that go to other tabs while there
+  is one tab, and those that go to or size panes while there is one pane.
+- Alt+F4 and Alt+Space are Windows' own.

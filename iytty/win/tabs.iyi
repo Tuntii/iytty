@@ -1,0 +1,184 @@
+# The consoles of one window, each with a program of its own, answered by turns on one
+# thread: the one in front first.
+
+@[Unsafe("hands the handles that the window waits for to Windows")]
+module iytty/win/tabs
+
+import std/enumerable
+import std/math::{Math}
+import std/time::{Time}
+import github.com/tuntii/kilim/kilim/win32::{null}
+import iytty/mood::{Mark}
+import iytty/panes::{Panes}
+import iytty/win/host::{Host}
+import iytty/win/view::{View}
+
+# How many there may be: Windows waits for 63 things at once, which are two for each, the
+# window's timer and the settings' folder.
+pub MOST = 30
+# How long, in ms, the ones behind are answered in a round, all together: a flood there must
+# not keep the front one waiting.
+BEHIND_MS = 2.0
+# How often, in ms, programs that are to end are looked after.
+pub CLOSING_MS = 50
+
+# A console and its place in the window.
+pub class Pane
+  getter number : Int32
+  getter host : Host
+  getter view : View = View.new
+  # The columns and rows it got; a program that wants others changes the terminal's.
+  property fits : Tuple(Int32, Int32) = {0, 0}
+
+  def initialize(@number : Int32, @host : Host)
+  end
+end
+
+pub class Tab
+  getter tree : Panes = Panes.new
+  property panes : Array(Pane)
+
+  def initialize(first : Host)
+    @panes = [Pane.new(0, first)]
+  end
+
+  # The one keys go to.
+  pub def front : Pane
+    @panes.find { |p| p.number == @tree.front } || @panes[0]
+  end
+
+  # What happened in its panes while it was behind; a failure counts more.
+  pub def mark : Mark
+    all = @panes.map { |p| p.host.mood.mark }
+    all.find { |m| m.broken? } || all.find { |m| m.done? } || Mark::None
+  end
+end
+
+pub class Tabs
+  # From left to right.
+  getter tabs : Array(Tab)
+  # The one in front.
+  getter at : Int32 = 0
+  # The consoles of all of them.
+  getter all : Array(Host)
+
+  def initialize(first : Host)
+    @tabs = [Tab.new(first)]
+    @all = [first]
+    @closing = [] of Host
+    @waits = [] of Void*
+  end
+
+  pub def tab : Tab
+    @tabs[@at]
+  end
+
+  # The one keys go to.
+  pub def front : Host
+    tab.front.host
+  end
+
+  pub def room? : Bool
+    @all.size + @closing.size < MOST
+  end
+
+  # Puts another one last, and in front of the others.
+  pub def add(h : Host) : Nil
+    @tabs << Tab.new(h)
+    @at = @tabs.size - 1
+    gather
+  end
+
+  # Puts another one next to the one keys go to, or below it.
+  pub def split(h : Host, level : Bool) : Nil
+    tab.panes << Pane.new(tab.tree.split(level), h)
+    gather
+  end
+
+  pub def show(i : Int32) : Nil
+    @at = i.clamp(0, @tabs.size - 1)
+  end
+
+  # Takes one away; its programs have some time to end. Its neighbour gets its room. Of a tab
+  # it was the last of, the one to the right comes in front, or else the one to the left.
+  pub def close(h : Host) : Nil
+    i = index(h)
+    return unless i
+    h.begin_close
+    @closing << h
+    t = @tabs[i]
+    if t.panes.size > 1
+      t.panes.each { |p| t.tree.remove(p.number) if p.host.object_id == h.object_id }
+      t.panes = t.panes.reject { |p| p.host.object_id == h.object_id }
+    else
+      @tabs = @tabs.reject { |x| x.object_id == t.object_id }
+      @at -= 1 if i < @at || @at == @tabs.size
+    end
+    gather
+  end
+
+  # The tab it is in, or nil: it is closing.
+  pub def index(h : Host) : Int32?
+    @tabs.each_with_index { |t, i| return i if t.panes.any? { |p| p.host.object_id == h.object_id } }
+    nil
+  end
+
+  def gather : Nil
+    @all = @tabs.flat_map { |t| t.panes.map { |p| p.host } }
+  end
+
+  pub def closing? : Bool
+    !@closing.empty?
+  end
+
+  # Closes them all and waits for that, but not longer than that many ms.
+  pub def close_all(ms : Float64 = Float64::INFINITY) : Nil
+    until @all.empty?
+      close(@all[0])
+    end
+    from = Time.monotonic
+    work(0.0)
+    while closing? && (Time.monotonic - from).total_milliseconds < ms
+      @closing[0].wait(5)
+      work(0.0)
+    end
+  end
+
+  # Answers programs, those of the front one for about that long.
+  pub def work(ms : Float64) : Nil
+    unless @all.empty?
+      front.settle
+      front.work(ms)
+    end
+    n = @all.size + @closing.size
+    start = Time.monotonic
+    left = BEHIND_MS
+    # From where the last round stopped, or the first could take all the time there is.
+    n.times do
+      break if left <= 0
+      @turn = (@turn + 1) % n
+      h = @turn < @all.size ? @all[@turn] : @closing[@turn - @all.size]
+      next if !@all.empty? && h.object_id == front.object_id
+      h.work(left)
+      left = BEHIND_MS - (Time.monotonic - start).total_milliseconds
+    end
+    @closing = @closing.reject { |h| h.closed? } if closing?
+  end
+
+  # What wakes the window: first the programs iytty was started for, one for each of `all`,
+  # then the timer and the calls of all consoles, and last the settings' folder, if any.
+  pub def waits(timer : Void*, folder : Void*? = nil) : Array(Void*)
+    @waits.clear
+    @all.each { |h| @waits << h.process }
+    @waits << timer
+    @all.each { |h| @waits << h.event unless h.ended }
+    @closing.each { |h| @waits << h.event unless h.ended }
+    @waits << folder if folder
+    @waits
+  end
+
+  @closing : Array(Host)
+  @waits : Array(Void*)
+  # Whose turn it was last among those behind.
+  @turn : Int32 = 0
+end

@@ -1,0 +1,79 @@
+# Shapes have the edges they should, and the heart its faces.
+
+@[Unsafe("reads and writes pixels through pointers")]
+module test/shapes_test
+
+import iytty/shapes::*
+import test/helper::*
+
+RED   = 0xFFF0323C_u32
+BLACK = 0xFF000000_u32
+WHITE = 0xFFFFFFFF_u32
+
+def canvas(w : Int32, h : Int32, colour : UInt32 = BLACK) : Canvas
+  c = Canvas.new(Pointer(UInt32).malloc((w * h).to_u64), w, w, h)
+  c.fill(0, 0, w, h, colour)
+  c
+end
+
+def at(c : Canvas, x : Int32, y : Int32) : UInt32
+  c.pixels[y * c.stride + x]
+end
+
+def count(c : Canvas, colour : UInt32) : Int32
+  n = 0
+  (c.w * c.h).times { |i| n += 1 if c.pixels[i] == colour }
+  n
+end
+
+expect_eq [0_u32, 128_u32, 255_u32].map { |m| blend(0xFF000000_u32, 0xFFFFFFFF_u32, m) }, [0xFF000000_u32, 0xFF808080_u32, 0xFFFFFFFF_u32], "nothing, half and all of a colour"
+expect_eq blend(0_u32, 0xFFFFFFFF_u32, 64_u32), 0x40404040_u32, "on what is clear"
+
+c = canvas(40, 40)
+c.round(10.0, 10.0, 20.0, 20.0, 0.0, WHITE)
+expect_eq({count(c, WHITE), count(c, BLACK), at(c, 10, 10), at(c, 29, 29), at(c, 9, 10), at(c, 30, 29)}, {400, 1200, WHITE, WHITE, BLACK, BLACK}, "a square has whole pixels")
+c = canvas(40, 40)
+c.round(10.0, 10.0, 20.0, 20.0, 10.0, WHITE)
+part = 0.0
+1600.times { |i| part += (c.pixels[i] & 0xFF) / 255.0 }
+expect (part - 314.16).abs < 2, "a circle covers #{part} pixels"
+expect_eq at(c, 10, 10), BLACK, "its corner is empty"
+20.times { |i| expect_eq at(c, 10 + i, 12), at(c, 29 - i, 12), "both sides are alike" }
+c = canvas(40, 40)
+c.ring(10.0, 10.0, 20.0, 20.0, 0.0, 1.0, WHITE)
+expect_eq count(c, WHITE), 76, "an edge of one pixel"
+c = canvas(40, 40)
+c.lines([[{5.0, 20.5}, {35.0, 20.5}]], 1.0, WHITE)
+expect_eq({at(c, 20, 20), at(c, 20, 19), at(c, 20, 21)}, {WHITE, BLACK, BLACK}, "a thin line is one pixel high")
+# Out of the frame nothing is written: there would be a crash or other pixels.
+c = canvas(8, 8)
+c.round(-20.0, -20.0, 60.0, 60.0, 5.0, WHITE)
+expect_eq count(c, WHITE), 64, "larger than the frame"
+c.lines([[{-9.0, -9.0}, {30.0, 4.0}]], 3.0, RED)
+c.heart(-10.0, -10.0, 26.0, "^_^", RED, BLACK, WHITE)
+c.fill(-5, -5, 100, 100, BLACK)
+expect_eq count(c, BLACK), 64, "filled"
+
+# The heart, at the sizes there are at 100 to 300%.
+[26.0, 39.0, 52.0, 78.0].each do |size|
+  faces = ["^_^", ">_<", "T_T", "owo", "-.-"].map do |f|
+    c = canvas(size.to_i, size.to_i)
+    c.heart(0.0, 0.0, size, f, RED, 0xFF1E0C11_u32, WHITE)
+    n = size.to_i
+    expect_eq({at(c, 0, 0), at(c, n - 1, n - 1), at(c, n // 2, 0)}, {BLACK, BLACK, BLACK}, "#{f}, #{size}: around it is nothing")
+    expect count(c, RED) > n * n // 12 && count(c, WHITE) > n * n // 80, "#{f}, #{size}: red #{count(c, RED)}, white #{count(c, WHITE)}"
+    # Its two halves are alike, and so are these faces but for a little rounding.
+    n.times do |y|
+      (n // 2).times { |x| expect ((at(c, x, y) & 0xFF).to_i - (at(c, n - 1 - x, y) & 0xFF).to_i).abs < 60, "#{f}, #{size}: #{x}, #{y}" } unless f == ">_<"
+    end
+    Array(UInt32).new(n * n) { |i| c.pixels[i] }
+  end
+  faces.each_with_index { |a, i| faces.each_with_index { |b, k| expect i == k || a != b, "#{size}: faces #{i} and #{k} look alike" } }
+end
+whole = canvas(12, 12)
+whole.small_heart(0.0, 0.0, 12.0, RED, false, BLACK)
+broken = canvas(12, 12)
+broken.small_heart(0.0, 0.0, 12.0, RED, true, BLACK)
+expect count(whole, RED) > count(broken, RED) + 5, "a broken heart has a crack"
+
+expect_eq ["^_^", "T_T", "owo", "^_", "^__^", "@_@", "", "çüş"].map { |s| face?(s) }, [true, true, true, false, false, false, false, false], "what can be drawn"

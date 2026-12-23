@@ -1,0 +1,99 @@
+# The bar's parts are where they are drawn, at every size.
+
+@[Unsafe("reads pixels through pointers")]
+module test/bar_test
+
+import iytty/bar::*
+import iytty/mood::{Face, Mark}
+import iytty/settings::{Settings}
+import iytty/shapes::{Canvas}
+import test/helper::*
+
+BLACK = 0xFF0C0C0C_u32
+
+def bar(text : String, names : Array(String), w : Int32 = 1112, k : Float64 = 1.0, front : Int32 = 0) : Bar
+  b = Bar.new(Settings.read(text) { |n| nil }, k)
+  b.labels = names.map do |n|
+    l = Label.new
+    l.name = n
+    l.folder = "poise"
+    l.name_w = (n.size * 7 * k).to_i
+    l.folder_w = (35 * k).to_i
+    l
+  end
+  b.front = front
+  b.lay(w, 638)
+  b
+end
+
+def spot(b : Bar, part : Part, tab : Int32 = 0) : Spot
+  s = b.spots.find { |o| o.part == part && o.tab == tab }
+  expect false, "there is no #{part} #{tab}" unless s
+  s.as(Spot)
+end
+
+def middle(b : Bar, part : Part, tab : Int32 = 0) : Tuple(Part, Int32)?
+  s = spot(b, part, tab)
+  b.at((s.x + s.w / 2).to_i, (s.y + s.h / 2).to_i)
+end
+
+def drawn(b : Bar, w : Int32, h : Int32 = 638) : Tuple(Canvas, Array(String))
+  c = Canvas.new(Pointer(UInt32).malloc((w * h).to_u64), w, w, h)
+  said = [] of String
+  b.draw(c, BLACK) { |s, x, y, room, colour| said << "#{s} #{x.round.to_i} #{room.round.to_i}" }
+  {c, said}
+end
+
+# One: its name next to the heart, and no tab around it.
+b = bar("", ["cmd"])
+expect_eq({b.top, b.low, b.spots.size}, {46, 0, 4}, "the window's three buttons and the plus")
+expect_eq drawn(b, 1112)[1], ["cmd 51 21", "poise 79 35"], "the name and the folder"
+expect_eq({b.at(60, 20), b.at(600, 45), b.at(600, 46)}, {({Part::Bar, 0}), ({Part::Bar, 0}), nil}, "the name moves the window, and the text is not the bar's")
+expect_eq({b.at(1111, 0), b.at(1111, 45)}, {({Part::Exit, 0}), ({Part::Exit, 0})}, "the corner closes the window")
+
+# Several.
+[1.0, 1.25, 1.5, 2.0, 3.0].each do |k|
+  w = (1112 * k).to_i
+  {1, 2, 4, 9, 30}.each do |n|
+    b = bar("", (1..n).map { |i| "powershell" }.to_a, w, k, n - 1)
+    {Part::Exit, Part::Maximize, Part::Minimize, Part::Plus}.each { |p| expect_eq middle(b, p), {p, 0}, "#{n} at #{k}: #{p}" }
+    n.times { |i| expect_eq b.at((spot(b, Part::Tab, i).x + 5 * k).to_i, 20), {Part::Tab, i}, "#{n} at #{k}: tab #{i}" } if n > 1
+    expect_eq middle(b, Part::Close, n - 1), {Part::Close, n - 1}, "#{n} at #{k}: the one in front can be closed" if n > 1 && n < 30
+    b.spots.each { |o| expect o.x >= 0 && o.x + o.w <= w + 0.01 && o.y >= 0, "#{n} at #{k}: #{o.part} is in the window" }
+    plus = spot(b, Part::Plus)
+    expect plus.x + plus.w <= spot(b, Part::Minimize).x, "#{n} at #{k}: the plus is next to the buttons, not on them"
+    drawn(b, w)
+  end
+end
+# Windows as small as they come, and smaller.
+[1, 40, 150, 300].each { |w| [1, 3].each { |n| drawn(bar("", (1..n).map { |i| "cmd" }.to_a, w), w, 638) } }
+
+b = bar("", ["cmd", "vim", "bash"], front: 1)
+c, said = drawn(b, 1112)
+expect_eq c.pixels[20 * 1112 + 260], 0xFF262626_u32, "the tab in front is lighter"
+expect_eq c.pixels[20 * 1112 + 60], BLACK, "the others are not"
+expect_eq said.size, 6, "each has its name and folder: #{said}"
+b.labels[2].mark = Mark::Done
+c, said = drawn(b, 1112)
+red = 0
+(451...647).each { |x| 46.times { |y| red += 1 if c.pixels[y * 1112 + x] == 0xFFF0323C_u32 } }
+expect red > 40, "a small heart: #{red}"
+
+# As the settings say.
+b = bar("tab-position = bottom", ["cmd", "vim"], front: 1)
+expect_eq({b.top, b.low}, {46, 46}, "tabs at the bottom")
+expect_eq({b.at(100, 620), b.at(100, 20), b.at(100, 300)}, {({Part::Tab, 0}), ({Part::Bar, 0}), nil}, "are there")
+expect_eq drawn(b, 1112)[1][0], "vim 51 21", "and the bar has the name of the one in front"
+b = bar("title-bar = auto", ["cmd"])
+expect_eq({b.top, b.low, b.at(5, 5)}, {0, 0, nil}, "no bar for one")
+expect_eq bar("title-bar = auto\ntitle-height = 30", ["cmd", "vim"]).top, 30, "but for two"
+expect_eq drawn(bar("heart = off", ["cmd"]), 1112)[1][0], "cmd 14 21", "without the heart its place is the name's"
+b = bar("heart-busy = off\nheart-color = #00ff00", ["cmd"])
+quiet = drawn(b, 1112)[0]
+b.face = Face::Busy
+busy = drawn(b, 1112)[0]
+expect_eq((0...46 * 1112).map { |i| quiet.pixels[i] != busy.pixels[i] ? 1 : 0 }.sum, 0, "a face that is off")
+expect_eq((0...46 * 1112).map { |i| quiet.pixels[i] == 0xFFF0323C_u32 ? 1 : 0 }.sum, 0, "the heart's own colour")
+b.face = Face::Failed
+failed = drawn(b, 1112)[0]
+expect((0...46 * 1112).map { |i| quiet.pixels[i] != failed.pixels[i] ? 1 : 0 }.sum > 5, "and one that is not")

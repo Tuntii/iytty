@@ -1,0 +1,55 @@
+# What stays the same in 1.x
+
+From 1.0 on, until there is a 2.0, what works for you goes on working after an update. This page
+says what that is.
+
+## The settings file
+
+- **Every name in [settings.md](settings.md)** stays, and so do the values it takes and what they
+  mean. New settings and new values may come.
+- **The keys without the file** stay, all those in [the table](settings.md#keys). An action that
+  is new may take keys that went to programs before: `none` gives them back.
+- What else a setting is without the file, such as a colour or a size, may change where it looks
+  better. Write it into your file to keep it.
+- **The names of the themes** stay. A colour of one may be corrected.
+- A line that iytty cannot use never keeps it from starting.
+
+If a name has to go after all, the old one still works for the rest of 1.x, and the bottom of the
+window says what the new one is.
+
+## Files
+
+| | |
+|---|---|
+| `%APPDATA%\iytty\settings.txt` | The settings. iytty writes it once, when you open it and there is none; from then on it is yours. |
+| `%APPDATA%\iytty\themes\`*name*`.txt` | Your own themes. |
+| `%APPDATA%\iytty\crash.txt` | What went wrong when iytty itself did, the last time. What it says and how may change. |
+
+iytty keeps nothing anywhere else, nor in the registry.
+
+## The command line
+
+- `iytty` opens your shell, `iytty` and a command runs that.
+- `iytty --version` writes `iytty` and the version, as `iytty 1.2.3`.
+- An option that is new begins with `--`.
+
+## What does not
+
+- How things look, and the words of messages.
+- How programs are answered where Windows' own console does it otherwise: that is a mistake, and
+  is corrected.
+- The Windows it needs, if Microsoft no longer supports one.
+
+## How the names are made
+
+New ones follow the same rules.
+
+- The first word says what it is of: `window-`, `title-`, `tab-`, `pane-`, `heart-`, `cursor-`,
+  `selection-`, `font-`, `background-`, `scroll-`, `find-`, `key-`, `confirm-`. What is of all has a name of one or
+  two words: `theme`, `shell`, `history`.
+- A colour ends with `-color`, `-background` or `-foreground`; `color0` to `color15`,
+  `background` and `foreground` are the others.
+- What is there or not is `on` or `off`. `none` is no colour, or no keys. Several values have
+  commas between them.
+- A size is in points for a font, else in pixels of a display at 100%, or in characters where
+  that is said.

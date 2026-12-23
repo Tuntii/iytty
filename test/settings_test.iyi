@@ -1,0 +1,168 @@
+# What a settings file makes of iytty, and what it says of lines that are wrong.
+
+module test/settings_test
+
+import std/text
+import iytty/palette::*
+import iytty/shortcuts::{Action, WITH_CTRL, WITH_ALT, WITH_SHIFT}
+import iytty/settings::{Settings, KEYS, plain}
+import iytty/term::{CursorShape}
+import iytty/themes::{THEMES, theme}
+import test/helper::*
+
+def read(text : String, own : String? = nil) : Settings
+  Settings.read(text) { |_| own }
+end
+
+# What is wrong with one line.
+def wrong(line : String) : String
+  s = read(line)
+  expect_eq s.problems.size, 1, "one problem: #{line}"
+  s.problems[0]
+end
+
+# Nothing set.
+s = read("")
+expect_eq({s.colours, s.problems.size, s.opacity, s.font_size, s.fonts}, {COLOURS, 0, 1.0, 12.0, ["Cascadia Mono", "Consolas"]}, "without a file")
+expect_eq COLOURS[0, 16] + COLOURS[TEXT, 6], [0x0C0C0C_u32, 0xC50F1F_u32, 0x13A10E_u32, 0xC19C00_u32, 0x0037DA_u32, 0x881798_u32, 0x3A96DD_u32, 0xCCCCCC_u32,
+                                              0x767676_u32, 0xE74856_u32, 0x16C60C_u32, 0xF9F1A5_u32, 0x3B78FF_u32, 0xB4009E_u32, 0x61D6D6_u32, 0xF2F2F2_u32,
+                                              0xCCCCCC_u32, 0x0C0C0C_u32, 0xFFFFFF_u32, 0x264F78_u32, NONE, NONE], "the colours iytty always had"
+
+# Everything set.
+s = read(<<-FILE)
+  # a comment
+  background = #102030
+    foreground=abc
+  color15 = #010203
+  cursor-text-color = #040506
+  selection-foreground = none
+  background-opacity = 0.85
+  background-blur = on
+  font = "Fira Code", JetBrains Mono ,
+  font-size = 10.5
+  font-weight = 300
+  font-weight-bold = 600
+  line-height = 1.2
+  cursor-shape = bar
+  cursor-blink = on
+  window-padding-x = 0
+  window-padding-top = 200
+  window-padding-bottom = 1
+  window-columns = 100
+  window-rows = 40
+  FILE
+expect_eq s.problems, [] of String, "nothing is wrong"
+expect_eq [BACK, TEXT, 15, POINTER_TEXT, SELECTED_TEXT, POINTER].map { |i| s.colours[i] }, [0x102030_u32, 0xAABBCC_u32, 0x010203_u32, 0x040506_u32, NONE, 0xFFFFFF_u32], "colours"
+expect_eq({s.opacity, s.blur, s.fonts, s.font_size, s.weight, s.bold_weight, s.line_height}, {0.85, true, ["Fira Code", "JetBrains Mono"], 10.5, 300, 600, 1.2}, "text")
+expect_eq({s.shape, s.blink, s.pad_x, s.pad_top, s.pad_low, s.cols, s.rows}, {CursorShape::Bar, true, 0, 200, 1, 100, 40}, "cursor and window")
+expect_eq s.lines["font"], 9, "a setting's line"
+expect_eq read("font-size = 9\nfont-size = 20\n").font_size, 20.0, "the last line of a key"
+
+# What is wrong is told of by its line and changes nothing.
+s = read("window-rows = 40\r\n\r\nfont-size = abc\r\nnonsense\r\nfoo = 1\r\nbackground = red\r\nwindow-columns = 90\r\n")
+expect_eq s.problems, ["settings.txt, line 3: font-size wants a number from 6 to 72, not \"abc\"", "settings.txt, line 4: \"nonsense\" is not \"key = value\"",
+                       "settings.txt, line 5: there is no setting \"foo\"", "settings.txt, line 6: background wants a colour as #rrggbb, not \"red\""], "problems"
+expect_eq({s.rows, s.cols, s.font_size, s.colours[BACK]}, {40, 90, 12.0, 0x0C0C0C_u32}, "the other lines count")
+["font-size = 5.9", "font-size = 73", "font-size = nan", "font-size = inf", "font-size = -12", "font-size =", "background-opacity = 1.1", "background-opacity = 90%",
+ "line-height = 1e9", "window-columns = 99999999999", "cursor-shape = Block!", "cursor-blink = yes", "font = , ", "background = none", "background = #12345", "background = -12345",
+ "color16 = #000000", "color-1 = #000000", "color = #000000", "color01x = #000000", "= 5", "theme = no-such-theme", "\u{1}\u{2} = \u{3}", "şğü = 1"].each { |l| wrong(l) }
+expect_eq wrong("cursor-shape = x"), "settings.txt, line 1: cursor-shape wants block, bar or underline, not \"x\"", "a choice"
+expect_eq wrong("cursor-text-color = x"), "settings.txt, line 1: cursor-text-color wants a colour as #rrggbb or none, not \"x\"", "a colour or none"
+
+# Themes.
+THEMES.each do |name, _|
+  t = theme(name) || [] of UInt32
+  expect_eq t.size, 20, "#{name} has all colours"
+  s = read("theme = #{name}")
+  expect_eq({s.problems.size, s.colours[BACK], s.colours[TEXT], s.colours[POINTER], s.colours[SELECTION], s.colours[0], s.colours[15]}, {0, t[0], t[1], t[2], t[3], t[4], t[19]}, name)
+  expect light?(t[0]) != light?(t[1]), "#{name}: text and background differ"
+end
+expect THEMES.keys.count { |n| light?((theme(n) || [0_u32])[0]) } >= 4, "light themes"
+s = read("background = #010101\ntheme = nord")
+expect_eq({s.colours[BACK], s.colours[TEXT]}, {0x010101_u32, 0xD8DEE9_u32}, "a colour of one's own goes before the theme, wherever it stands")
+s = read("theme = mine\ncolor2 = #222222", "background = #111111\ncolor1 = #333333\nfont-size = 20\ncolor3 = x")
+expect_eq({s.colours[BACK], s.colours[1], s.colours[2], s.colours[3], s.font_size}, {0x111111_u32, 0x333333_u32, 0x222222_u32, 0xC19C00_u32, 12.0}, "a theme of one's own")
+expect_eq s.problems, ["mine.txt, line 3: a theme has only colours, not \"font-size\"", "mine.txt, line 4: color3 wants a colour as #rrggbb, not \"x\""], "and what is wrong with it"
+expect_eq read("theme = nord", "background = #111111").colours[BACK], 0x111111_u32, "it goes before one of iytty's of that name"
+
+# Keys.
+def does(s : Settings, key : Int32, held : Int32) : Action?
+  s.action(key, held) { |sign| sign == ','.ord ? 0xBC : sign == '+'.ord ? 0x1BB : 0xBD }
+end
+
+s = read("")
+expect_eq({does(s, 0x43, WITH_CTRL | WITH_SHIFT), does(s, 0x43, WITH_CTRL), does(s, 0xBC, WITH_CTRL), does(s, 0x25, WITH_ALT)}, {Action::Copy, nil, Action::Settings, Action::PaneLeft}, "without a file")
+s = read("key-new-tab = ctrl+shift+c, F2\nkey-paste = none\nkey-close-pane = ctrl+\n")
+expect_eq({does(s, 0x43, WITH_CTRL | WITH_SHIFT), does(s, 0x71, 0), does(s, 0x54, WITH_CTRL | WITH_SHIFT)}, {Action::NewTab, Action::NewTab, nil}, "the user's keys go before those they had")
+expect_eq({does(s, 0x56, WITH_CTRL | WITH_SHIFT), does(s, 0x57, WITH_CTRL | WITH_SHIFT)}, {nil, Action::Close}, "none, and what stays as it was")
+expect_eq s.problems, ["settings.txt, line 3: key-close-pane wants keys as ctrl+shift+c, or none, not \"ctrl+\""], "keys that are none"
+
+# Ctrl and the font: where a keyboard has + and -, as Windows tells it (Shift is 0x100).
+usual = Settings.new
+us = {0x1BB, 0xBD}
+turkish = {0x134, 0xBD}
+french = {0x1BB, 0x36}
+[
+  {us, 0xBB, false, Action::FontLarger, "= on a US keyboard"},
+  {us, 0xBB, true, Action::FontLarger, "+ on it"},
+  {us, 0xBD, false, Action::FontSmaller, "-"},
+  {us, 0xBD, true, nil, "Ctrl+_ is the program's: it undoes in bash"},
+  {us, 0x30, false, Action::FontReset, "0"},
+  {us, 0x34, true, nil, "$"},
+  {turkish, 0x34, true, Action::FontLarger, "+ on a Turkish keyboard"},
+  {turkish, 0x34, false, nil, "4"},
+  {turkish, 0xBD, false, Action::FontSmaller, "- on it"},
+  {turkish, 0x30, true, nil, "="},
+  {french, 0x36, false, Action::FontSmaller, "- on a French keyboard"},
+  {french, 0x36, true, nil, "6"},
+  {turkish, 0x6B, false, Action::FontLarger, "the number pad's +"},
+  {turkish, 0x6D, false, Action::FontSmaller, "its -"},
+  {turkish, 0x60, false, Action::FontReset, "its 0"},
+  { {-1, -1}, 0x41, false, nil, "a keyboard without them"},
+].each do |c|
+  plus, minus = c[0]
+  a = usual.action(c[1], c[2] ? WITH_CTRL | WITH_SHIFT : WITH_CTRL) { |sign| sign == '+'.ord ? plus : sign == '-'.ord ? minus : 0xBC }
+  expect_eq a, c[3], c[4]
+end
+
+# Shells.
+s = read("shell = wsl.exe ~ -d Debian\nstart-folder = \"C:\\a b\"\nhistory = 0\nbell = flash, sound")
+expect_eq({s.shell, s.start_folder, s.history, s.sound, s.flash}, {"wsl.exe ~ -d Debian", "C:\\a b", 0, true, true}, "all of it")
+s = read("bell = sound")
+expect_eq({s.sound, s.flash}, {true, false}, "a sound alone")
+expect_eq({read("").confirm_close, read("").confirm_paste, read("confirm-close = off").confirm_close, read("confirm-paste = off").confirm_paste}, {true, true, false, false}, "it asks unless told not to")
+["shell =", "history = -1", "history = all", "bell = on", "bell = flash, off", "bell =", "confirm-close = no", "confirm-paste = no"].each { |l| wrong(l) }
+
+# As editors write files.
+expect_eq read(plain("\u{FEFF}window-rows = 40")).rows, 40, "UTF-8 with a mark"
+utf16 = String.build { |io| [0xFF, 0xFE].each { |b| io.write_byte(b.to_u8) }; "window-rows = 40\r\n# ş".each_char { |c| io.write_byte((c.ord & 0xFF).to_u8); io.write_byte((c.ord >> 8).to_u8) } }
+expect_eq({read(plain(utf16)).rows, read(plain(utf16)).problems.size}, {40, 0}, "UTF-16")
+# Half a character, and half a unit at the end.
+half = utf16 + String.build { |io| [0x0A, 0x00, 0x78, 0xD8, 0x78, 0x00, 0x78].each { |b| io.write_byte(b.to_u8) } }
+expect_eq({read(plain(half)).rows, read(plain(half)).problems}, {40, ["settings.txt, line 3: \"\u{FFFD}x\" is not \"key = value\""]}, "UTF-16 with a mistake in it")
+latin = String.build { |io| io << "# "; io.write_byte(0xFE_u8); io << "\nwindow-rows = 40\nwindow-columns = "; io.write_byte(0xFE_u8) }
+expect_eq({read(latin).rows, read(latin).problems.size}, {40, 1}, "bytes that are no text")
+
+expect wrong("shell-#{"x" * 60_000} = 1").size < 400, "what is wrong is said in short"
+expect wrong("font-size = #{"9" * 60_000}").starts_with?("settings.txt, line 1: font-size wants a number from 6 to 72, "), "and from its start"
+
+# The file iytty makes says what holds without it, and nothing else.
+expect_eq({read(Settings.template).problems.size, read(Settings.template).lines.size}, {0, 0}, "a new file changes nothing")
+all = Settings.template.split('\n').reject { |l| l.starts_with?("# ") || l.ends_with?(" = ") || !l.starts_with?('#') }.map { |l| l[1, l.bytesize - 1] }.join("\n")
+s = read(all)
+usual = Settings.new
+expect_eq s.problems, [] of String, "its values are good"
+expect_eq({s.colours, s.opacity, s.blur, s.fonts, s.font_size, s.weight, s.bold_weight, s.line_height, s.shape}, {usual.colours, usual.opacity, usual.blur, usual.fonts, usual.font_size, usual.weight, usual.bold_weight, usual.line_height, usual.shape}, "and what they were")
+expect_eq({s.shell, s.start_folder, s.history, s.sound, s.flash}, {usual.shell, usual.start_folder, usual.history, usual.sound, usual.flash}, "of shells")
+expect s.keys.map { |k| k.map { |c| {c.held, c.key, c.sign} } } == usual.keys.map { |k| k.map { |c| {c.held, c.key, c.sign} } }, "of keys"
+expect_eq({s.blink, s.pad_x, s.pad_top, s.pad_low, s.cols, s.rows}, {usual.blink, usual.pad_x, usual.pad_top, usual.pad_low, usual.cols, usual.rows}, "all of them")
+
+# The document has every setting with what it is without the file.
+doc = File.read("#{__DIR__}/../docs/settings.md")
+KEYS.each do |key, value, _|
+  next if key.starts_with?("color") && key != "color0"
+  expect doc.includes?("| `#{key}` |") || (key == "color0" && doc.includes?("| `color0` to `color15` |")), "docs/settings.md has #{key}"
+  row = doc.split('\n').find { |l| l.starts_with?("| `#{key}`") } || ""
+  expect value.empty? || row.includes?("| `#{value}` |"), "docs/settings.md has what #{key} is without the file"
+end
+THEMES.each { |name, _| expect doc.includes?("`#{name}`"), "docs/settings.md has the theme #{name}" }

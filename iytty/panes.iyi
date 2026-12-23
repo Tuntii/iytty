@@ -1,0 +1,225 @@
+# How a tab is divided into panes: a tree of cuts whose leaves are the panes, by number.
+module iytty/panes
+
+import std/float
+import std/math::{Math}
+
+pub enum Side
+  Left
+  Right
+  Up
+  Down
+
+  # Along the lines of text, and not across them.
+  def level? : Bool
+    self == Side::Left || self == Side::Right
+  end
+
+  def first? : Bool
+    self == Side::Left || self == Side::Up
+  end
+end
+
+pub struct Rect
+  getter x : Int32
+  getter y : Int32
+  getter w : Int32
+  getter h : Int32
+
+  def initialize(@x : Int32, @y : Int32, @w : Int32, @h : Int32)
+  end
+
+  pub def has?(x : Int32, y : Int32) : Bool
+    x >= @x && y >= @y && x < @x + @w && y < @y + @h
+  end
+end
+
+# A pane, or a cut with what is on both sides of it.
+pub class Node
+  property pane : Int32
+  # The two are beside each other, and not one below the other.
+  property level : Bool = true
+  # How much of the room the first one has.
+  property share : Float64 = 0.5
+  property one : Node? = nil
+  property two : Node? = nil
+  property rect : Rect = Rect.new(0, 0, 0, 0)
+
+  def initialize(@pane : Int32)
+  end
+end
+
+pub class Panes
+  # The one that keys go to.
+  property front : Int32 = 0
+  # Where each is, and the room between them.
+  getter rects : Hash(Int32, Rect) = {} of Int32 => Rect
+  getter cuts : Array(Node) = [] of Node
+
+  def initialize
+    @root = Node.new(0)
+  end
+
+  pub def size : Int32
+    count(@root)
+  end
+
+  def count(p : Node) : Int32
+    a = p.one
+    b = p.two
+    a && b ? count(a) + count(b) : 1
+  end
+
+  # Cuts the one in front in two, side by side or one below the other. The new one is on the
+  # right or below, and in front. Gives its number.
+  pub def split(level : Bool) : Int32
+    p = leaf(@root, @front)
+    return @front unless p
+    @last += 1
+    p.one = Node.new(p.pane)
+    p.two = Node.new(@last)
+    p.pane = -1
+    p.level = level
+    p.share = 0.5
+    @front = @last
+  end
+
+  # Takes one away; the one next to it gets its room. Not the last one.
+  pub def remove(pane : Int32) : Nil
+    p = above(@root, pane)
+    return unless p
+    a = p.one
+    b = p.two
+    return unless a && b
+    left = a.pane == pane ? b : a
+    p.pane = left.pane
+    p.level = left.level
+    p.share = left.share
+    p.one = left.one
+    p.two = left.two
+    @front = first(p) if @front == pane
+  end
+
+  def first(p : Node) : Int32
+    a = p.one
+    a ? first(a) : p.pane
+  end
+
+  def leaf(p : Node, pane : Int32) : Node?
+    a = p.one
+    b = p.two
+    return p.pane == pane ? p : nil unless a && b
+    leaf(a, pane) || leaf(b, pane)
+  end
+
+  # The cut that has it on one side.
+  def above(p : Node, pane : Int32) : Node?
+    a = p.one
+    b = p.two
+    return nil unless a && b
+    return p if a.pane == pane || b.pane == pane
+    above(a, pane) || above(b, pane)
+  end
+
+  # Gives each its place in that room, with so much between two.
+  pub def lay(room : Rect, gap : Int32) : Nil
+    @gap = gap
+    @rects = {} of Int32 => Rect
+    @cuts = [] of Node
+    place(@root, room)
+  end
+
+  def place(p : Node, r : Rect) : Nil
+    p.rect = r
+    a = p.one
+    b = p.two
+    unless a && b
+      @rects[p.pane] = r
+      return
+    end
+    @cuts << p
+    long = Math.max((p.level ? r.w : r.h) - @gap, 0)
+    n = (long * p.share).round.to_i
+    if p.level
+      place(a, Rect.new(r.x, r.y, n, r.h))
+      place(b, Rect.new(r.x + n + @gap, r.y, long - n, r.h))
+    else
+      place(a, Rect.new(r.x, r.y, r.w, n))
+      place(b, Rect.new(r.x, r.y + n + @gap, r.w, long - n))
+    end
+  end
+
+  # The room between the two of a cut.
+  pub def between(p : Node) : Rect
+    a = p.one
+    r = p.rect
+    return Rect.new(0, 0, 0, 0) unless a
+    p.level ? Rect.new(r.x + a.rect.w, r.y, @gap, r.h) : Rect.new(r.x, r.y + a.rect.h, r.w, @gap)
+  end
+
+  pub def at(x : Int32, y : Int32) : Int32?
+    @rects.each { |pane, r| return pane if r.has?(x, y) }
+    nil
+  end
+
+  # The cut within so many pixels.
+  pub def cut_at(x : Int32, y : Int32, near : Int32) : Node?
+    @cuts.find do |p|
+      r = between(p)
+      wide = p.level ? near : 0
+      high = p.level ? 0 : near
+      Rect.new(r.x - wide, r.y - high, r.w + 2 * wide, r.h + 2 * high).has?(x, y)
+    end
+  end
+
+  # The one on that side of the front one: of several, that across from its middle.
+  pub def beside(side : Side) : Int32?
+    f = @rects[@front]?
+    return nil unless f
+    case side
+    when Side::Left  then at(f.x - @gap - 1, f.y + f.h // 2) || at(f.x - @gap - 1, f.y)
+    when Side::Right then at(f.x + f.w + @gap, f.y + f.h // 2) || at(f.x + f.w + @gap, f.y)
+    when Side::Up    then at(f.x + f.w // 2, f.y - @gap - 1) || at(f.x, f.y - @gap - 1)
+    else                  at(f.x + f.w // 2, f.y + f.h + @gap) || at(f.x, f.y + f.h + @gap)
+    end
+  end
+
+  # Moves the edge of the front one to that side by so many pixels: the one on that side, or
+  # if that is the window's, the other.
+  pub def push(side : Side, by : Int32, least : Int32) : Nil
+    p = edge(@root, side, false) || edge(@root, side, true)
+    return unless p
+    r = between(p)
+    by = -by if side.first?
+    drag(p, p.level ? r.x + by : r.y + by, least)
+  end
+
+  # The innermost cut on that side of the front one, or on the other side.
+  def edge(p : Node, side : Side, other : Bool) : Node?
+    a = p.one
+    b = p.two
+    return nil unless a && b
+    in_one = !leaf(a, @front).nil?
+    inner = edge(in_one ? a : b, side, other)
+    return inner if inner
+    p.level == side.level? && in_one == (side.first? == other) ? p : nil
+  end
+
+  # Puts a cut there, as far as both sides keep that much.
+  pub def drag(p : Node, to : Int32, least : Int32) : Nil
+    r = p.rect
+    long = (p.level ? r.w : r.h) - @gap
+    return if long < 2 * least || long <= 0
+    p.share = (to - (p.level ? r.x : r.y)).clamp(least, long - least) / long.to_f64
+  end
+
+  # Whether the front one can be cut and both keep that much.
+  pub def room?(level : Bool, least : Int32) : Bool
+    f = @rects[@front]?
+    f ? (level ? f.w : f.h) - @gap >= 2 * least : false
+  end
+
+  @root : Node
+  @last : Int32 = 0
+  @gap : Int32 = 0
+end

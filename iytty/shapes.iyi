@@ -1,0 +1,243 @@
+# Shapes with smooth edges, and the heart: put into a frame by how far each pixel is from
+# their outline.
+
+@[Unsafe("writes pixels through pointers")]
+module iytty/shapes
+
+import std/float
+import std/math::{Math}
+
+pub alias Point = Tuple(Float64, Float64)
+pub alias Line = Array(Point)
+
+# Part of a frame to draw in. A pixel has above its red how opaque it is, and its colours are
+# already multiplied by that; so have the colours to draw with.
+pub class Canvas
+  getter pixels : UInt32*
+  getter stride : Int32
+  getter w : Int32
+  getter h : Int32
+
+  def initialize(@pixels : UInt32*, @stride : Int32, @w : Int32, @h : Int32)
+  end
+
+  # Everything there gets that colour.
+  pub def fill(x : Int32, y : Int32, w : Int32, h : Int32, colour : UInt32) : Nil
+    (Math.max(y, 0)...Math.min(y + h, @h)).each do |r|
+      to = @pixels + r * @stride
+      (Math.max(x, 0)...Math.min(x + w, @w)).each { |c| to[c] = colour }
+    end
+  end
+
+  # Puts so much of a colour, of 255, on a pixel.
+  pub def put(x : Int32, y : Int32, much : UInt32, colour : UInt32) : Nil
+    return if much == 0 || x < 0 || y < 0 || x >= @w || y >= @h
+    at = @pixels + y * @stride + x
+    at.value = much == 255 ? colour : blend(at.value, colour, much)
+  end
+
+  # The pixels from x0 to x1 and y0 to y1 as far as they are inside. The block tells how far
+  # out of the shape a point is, less than 0 within it.
+  def each(x0 : Float64, y0 : Float64, x1 : Float64, y1 : Float64, colour : UInt32, & : Float64, Float64 -> Float64) : Nil
+    (Math.max(y0.floor.to_i, 0)...Math.min(y1.ceil.to_i, @h)).each do |y|
+      (Math.max(x0.floor.to_i, 0)...Math.min(x1.ceil.to_i, @w)).each do |x|
+        far = yield x + 0.5, y + 0.5
+        put(x, y, cover(far), colour) if far < 0.5
+      end
+    end
+  end
+
+  pub def round(x : Float64, y : Float64, w : Float64, h : Float64, radius : Float64, colour : UInt32) : Nil
+    each(x, y, x + w, y + h, colour) { |px, py| away(px, py, x, y, w, h, radius) }
+  end
+
+  # A large one: only its corners are looked at pixel by pixel. around: what is outside of them.
+  pub def card(x : Int32, y : Int32, w : Int32, h : Int32, radius : Float64, colour : UInt32, around : UInt32, line : UInt32? = nil, wide : Int32 = 1) : Nil
+    fill(x, y, w, h, line || colour)
+    fill(x + wide, y + wide, w - 2 * wide, h - 2 * wide, colour) if line
+    n = Math.min(radius.ceil.to_i, Math.min(w, h) // 2)
+    n.times do |j|
+      n.times do |i|
+        far = away(i + 0.5, j + 0.5, 0.0, 0.0, w.to_f64, h.to_f64, radius)
+        {i, w - 1 - i}.each do |c|
+          {j, h - 1 - j}.each do |r|
+            put(x + c, y + r, 255_u32, colour)
+            put(x + c, y + r, cover((far + wide / 2.0).abs - wide / 2.0), line) if line
+            put(x + c, y + r, 255_u32 - cover(far), around)
+          end
+        end
+      end
+    end
+  end
+
+  # Only the edge of it, that wide, on the inside.
+  pub def ring(x : Float64, y : Float64, w : Float64, h : Float64, radius : Float64, wide : Float64, colour : UInt32) : Nil
+    each(x, y, x + w, y + h, colour) { |px, py| (away(px, py, x, y, w, h, radius) + wide / 2).abs - wide / 2 }
+  end
+
+  # Lines with round ends.
+  pub def lines(all : Array(Line), wide : Float64, colour : UInt32) : Nil
+    points = all.flat_map { |l| l }
+    return if points.empty?
+    r = wide / 2 + 1
+    xs = points.map { |p| p[0] }
+    ys = points.map { |p| p[1] }
+    each(xs.min - r, ys.min - r, xs.max + r, ys.max + r, colour) do |px, py|
+      far = Float64::INFINITY
+      all.each { |l| far = Math.min(far, near(l, px, py)) }
+      far - wide / 2
+    end
+  end
+
+  # What a closed line has inside, and so much more around it, or less; a second colour comes
+  # on top of the first, with less around it.
+  pub def area(line : Line, more : Float64, colour : UInt32, less : Float64 = 0.0, second : UInt32? = nil) : Nil
+    r = Math.max(more, 0.0) + 1
+    xs = line.map { |p| p[0] }
+    ys = line.map { |p| p[1] }
+    (Math.max((ys.min - r).floor.to_i, 0)...Math.min((ys.max + r).ceil.to_i, @h)).each do |y|
+      (Math.max((xs.min - r).floor.to_i, 0)...Math.min((xs.max + r).ceil.to_i, @w)).each do |x|
+        far = near(line, x + 0.5, y + 0.5)
+        far = -far if within?(line, x + 0.5, y + 0.5)
+        put(x, y, cover(far - more), colour)
+        put(x, y, cover(far - less), second) if second
+      end
+    end
+  end
+end
+
+# How much of a pixel is covered whose middle is that far out, of 255.
+pub def cover(far : Float64) : UInt32
+  ((0.5 - far).clamp(0.0, 1.0) * 255).round.to_u32
+end
+
+# `much` of 255 of a colour on another.
+pub def blend(on : UInt32, colour : UInt32, much : UInt32) : UInt32
+  all = 0_u32
+  {24, 16, 8, 0}.each { |k| all |= ((on >> k & 0xFF) * (255 - much) + (colour >> k & 0xFF) * much + 127) // 255 << k }
+  all
+end
+
+# How far a point is out of a rectangle with round corners.
+pub def away(px : Float64, py : Float64, x : Float64, y : Float64, w : Float64, h : Float64, radius : Float64) : Float64
+  radius = Math.min(radius, Math.min(w, h) / 2)
+  dx = (px - x - w / 2).abs - w / 2 + radius
+  dy = (py - y - h / 2).abs - h / 2 + radius
+  Math.sqrt(Math.max(dx, 0.0) ** 2 + Math.max(dy, 0.0) ** 2) + Math.min(Math.max(dx, dy), 0.0) - radius
+end
+
+# How far a point is from a line.
+def near(line : Line, px : Float64, py : Float64) : Float64
+  least = Float64::INFINITY
+  a = line[0]
+  line.each do |b|
+    dx = b[0] - a[0]
+    dy = b[1] - a[1]
+    long = dx * dx + dy * dy
+    t = long == 0 ? 0.0 : (((px - a[0]) * dx + (py - a[1]) * dy) / long).clamp(0.0, 1.0)
+    x = a[0] + dx * t - px
+    y = a[1] + dy * t - py
+    least = Math.min(least, x * x + y * y)
+    a = b
+  end
+  Math.sqrt(least)
+end
+
+def within?(line : Line, px : Float64, py : Float64) : Bool
+  inside = false
+  a = line[-1]
+  line.each do |b|
+    inside = !inside if (a[1] > py) != (b[1] > py) && px < (b[0] - a[0]) * (py - a[1]) / (b[1] - a[1]) + a[0]
+    a = b
+  end
+  inside
+end
+
+# ---- The heart, in a square of 256 ----
+
+# Its corners and, after each, the two points a curve to the next one leans to.
+CURVES = [{128, 226}, {118, 226}, {110, 220}, {100, 211}, {54, 170}, {20, 138}, {20, 91}, {20, 53}, {46, 31}, {79, 31}, {101, 31}, {119, 42},
+          {128, 59}, {137, 42}, {155, 31}, {177, 31}, {210, 31}, {236, 53}, {236, 91}, {236, 138}, {202, 170}, {156, 211}, {146, 220}, {138, 226}, {128, 226}]
+@[SafeReach("filled before the first call, then only read")]
+HEART = curved
+# How a broken one is cracked.
+CRACK = [{138.0, 20.0}, {98.0, 98.0}, {158.0, 132.0}, {118.0, 240.0}]
+
+def curved : Line
+  all = [] of Point
+  (CURVES.size // 3).times do |i|
+    a, b, c, d = CURVES[i * 3, 4].map { |p| {p[0].to_f64, p[1].to_f64} }
+    8.times do |k|
+      t = k / 8.0
+      u = 1 - t
+      e, f, g, h = {u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t}
+      all << {a[0] * e + b[0] * f + c[0] * g + d[0] * h, a[1] * e + b[1] * f + c[1] * g + d[1] * h}
+    end
+  end
+  all
+end
+
+# What a face can be made of: lines around the middle of an eye.
+@[SafeReach("filled before the first call, then only read")]
+STROKES = {
+  '^'  => [[{-21, 11}, {0, -16}, {21, 11}]],
+  'v'  => [[{-21, -11}, {0, 16}, {21, -11}]],
+  '>'  => [[{-17, -19}, {15, 0}, {-17, 19}]],
+  '<'  => [[{17, -19}, {-15, 0}, {17, 19}]],
+  'T'  => [[{-23, -15}, {23, -15}], [{0, -15}, {0, 23}]],
+  '-'  => [[{-20, 0}, {20, 0}]],
+  '_'  => [[{-20, 14}, {20, 14}]],
+  '='  => [[{-20, -10}, {20, -10}], [{-20, 10}, {20, 10}]],
+  '+'  => [[{-18, 0}, {18, 0}], [{0, -18}, {0, 18}]],
+  'x'  => [[{-15, -15}, {15, 15}], [{-15, 15}, {15, -15}]],
+  'X'  => [[{-19, -19}, {19, 19}], [{-19, 19}, {19, -19}]],
+  'o'  => [[{0, -14}, {10, -10}, {14, 0}, {10, 10}, {0, 14}, {-10, 10}, {-14, 0}, {-10, -10}, {0, -14}]],
+  'O'  => [[{0, -20}, {14, -14}, {20, 0}, {14, 14}, {0, 20}, {-14, 14}, {-20, 0}, {-14, -14}, {0, -20}]],
+  '.'  => [[{0, 6}, {0, 6}]],
+  '\'' => [[{0, -16}, {0, 0}]],
+  '|'  => [[{0, -19}, {0, 19}]],
+  '/'  => [[{-15, 19}, {15, -19}]],
+  '\\' => [[{-15, -19}, {15, 19}]],
+  '~'  => [[{-21, 6}, {-9, -6}, {9, 6}, {21, -6}]],
+  'u'  => [[{-18, -12}, {-15, 6}, {0, 14}, {15, 6}, {18, -12}]],
+  'n'  => [[{-18, 12}, {-15, -6}, {0, -14}, {15, -6}, {18, 12}]],
+  'w'  => [[{-24, -10}, {-12, 10}, {0, -6}, {12, 10}, {24, -10}]],
+}
+
+# Whether that is an eye, a mouth and an eye that can be drawn.
+pub def face?(s : String) : Bool
+  s.size == 3 && s.chars.all? { |c| STROKES.has_key?(c) }
+end
+
+pub def face_characters : String
+  STROKES.keys.join(" ")
+end
+
+# A line of the square of 256, at that place and size.
+def placed(line : Array(Tuple(Float64, Float64)), x : Float64, y : Float64, size : Float64) : Line
+  line.map { |p| {x + p[0] * size / 256, y + p[1] * size / 256} }
+end
+
+pub class Canvas
+  # The heart with a face, `size` wide and high.
+  pub def heart(x : Float64, y : Float64, size : Float64, face : String, colour : UInt32, inside : UInt32, eyes : UInt32) : Nil
+    k = size / 256
+    line = placed(HEART, x, y, size)
+    area(line, 15 * k, colour, -15 * k, inside)
+    # A mouth is where a line at the bottom of an eye would not look like one.
+    at = [{79, 107}, {128, face.byte_at(1) == '_'.ord ? 144 : 158}, {177, 107}]
+    all = [] of Line
+    face.chars.each_with_index do |c, i|
+      wide = i == 1 ? 0.9 : 1.0
+      (STROKES[c]? || STROKES['-']).each { |l| all << placed(l.map { |p| {at[i][0] + p[0] * wide, at[i][1] + p[1] * wide} }, x, y, size) }
+    end
+    lines(all, 22 * k, eyes)
+  end
+
+  # A small one without: whole, or broken where `under` is what is behind it.
+  pub def small_heart(x : Float64, y : Float64, size : Float64, colour : UInt32, broken : Bool, under : UInt32) : Nil
+    k = size / 256
+    area(placed(HEART, x, y, size), 8 * k, colour)
+    lines([placed(CRACK, x, y, size)], 34 * k, under) if broken
+  end
+end

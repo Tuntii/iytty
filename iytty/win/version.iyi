@@ -1,0 +1,59 @@
+# `iytty --version`.
+
+@[Unsafe("writes to the console it was started from, or to where its output goes")]
+module iytty/win/version
+
+import std/text
+import github.com/tuntii/kilim/kilim/win32::{com, null, wide}
+
+@[Link("kernel32")]
+@[Link("ntdll")]
+lib ::LibVersion
+  fun AttachConsole(process : UInt32) : Int32
+  fun GetProcAddress(library : Void*, name : UInt8*) : Void*
+  fun RtlGetVersion(info : UInt32*) : Int32
+end
+
+# The version is known only after the program is built: `tools/stamp.mjs` writes it over what
+# is behind the colon, blanks included.
+STAMP = "iytty-version:dev                     "
+# STD_OUTPUT_HANDLE
+OUT = -11
+# INVALID_HANDLE_VALUE
+NONE = 0xFFFFFFFFFFFFFFFF_u64
+# ATTACH_PARENT_PROCESS
+PARENT = 0xFFFFFFFF_u32
+HKEY_LOCAL_MACHINE = 0xFFFFFFFF80000002_u64
+
+pub def version : String
+  STAMP.partition(":")[2].strip
+end
+
+# Of Windows, as `ver` tells it: 10.0.26100.1234. Its updates count up the last.
+pub def windows : String
+  # OSVERSIONINFOW: its size, then major, minor and build.
+  v = StaticArray(UInt32, 69).new(0_u32)
+  v[0] = 276_u32
+  LibVersion.RtlGetVersion(v.to_unsafe)
+  revision = 0_u32
+  size = 4_u32
+  # Not in kernel32's import library.
+  get = LibVersion.GetProcAddress(LibWin.GetModuleHandleW(wide("kernelbase.dll").to_unsafe), "RegGetValueW".to_unsafe)
+  # RRF_RT_REG_DWORD
+  com(Proc(UInt64, UInt16*, UInt16*, UInt32, Void*, UInt32*, UInt32*, Int32), get).call(HKEY_LOCAL_MACHINE,
+    wide("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion").to_unsafe, wide("UBR").to_unsafe, 0x10_u32, null, pointerof(revision), pointerof(size)) unless get.address == 0
+  "#{v[1]}.#{v[2]}.#{v[3]}.#{revision}"
+end
+
+# A window program has no console of its own: it borrows that of the shell it was started
+# from, unless its output goes to a file or another program. Without either nobody reads it.
+pub def say(text : String) : Nil
+  to = LibC.GetStdHandle(OUT)
+  if to.address == 0 || to.address == NONE
+    return if LibVersion.AttachConsole(PARENT) == 0
+    # GENERIC_READ and WRITE, shared with others, OPEN_EXISTING
+    to = LibC.CreateFileW(wide("CONOUT$").to_unsafe, -1073741824, 3, null, 3, 0, null)
+  end
+  n = 0
+  LibC.WriteFile(to, text.to_unsafe.as(Void*), text.bytesize, pointerof(n), null)
+end

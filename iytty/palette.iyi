@@ -3,31 +3,38 @@
 module iytty/palette
 
 import iytty/cell::*
+import iytty/themes::{theme}
 
-pub BACKGROUND = 0x0C0C0C_u32
-pub FOREGROUND = 0xCCCCCC_u32
-pub CURSOR     = 0xFFFFFF_u32
-pub SELECTION  = 0x264F78_u32
+# Where the colours of text, of the background and of the cursor are, after the 256; then
+# those of a selection and of the text in it, and of the text under the cursor.
+pub TEXT          = 256
+pub BACK          = 257
+pub POINTER       = 258
+pub SELECTION     = 259
+pub SELECTED_TEXT = 260
+pub POINTER_TEXT  = 261
+# For the last two: the text keeps its colour, or takes its background's under the cursor.
+pub NONE = 0xFF000000_u32
 
-# Where the colours of text, of the background and of the cursor are, after the 256.
-pub TEXT    = 256
-pub BACK    = 257
-pub POINTER = 258
-
-# What a terminal starts with. The first sixteen are the Windows console's (Campbell); then
-# a 6x6x6 cube, greys, and the three.
+# What a terminal starts with when nobody says otherwise.
 @[SafeReach("filled before the first call, then only read")]
-pub COLOURS = build
+pub COLOURS = colours_of(theme("iytty") || [] of UInt32)
 
-def build : Array(UInt32)
-  a = [0x0C0C0C_u32, 0xC50F1F_u32, 0x13A10E_u32, 0xC19C00_u32, 0x0037DA_u32, 0x881798_u32, 0x3A96DD_u32, 0xCCCCCC_u32,
-       0x767676_u32, 0xE74856_u32, 0x16C60C_u32, 0xF9F1A5_u32, 0x3B78FF_u32, 0xB4009E_u32, 0x61D6D6_u32, 0xF2F2F2_u32]
+# All the colours there are, of a theme's twenty: its sixteen, a 6x6x6 cube, greys and the
+# others.
+pub def colours_of(theme : Array(UInt32)) : Array(UInt32)
+  a = theme[4, 16]
   216.times do |i|
     r, g, b = {i // 36, i // 6 % 6, i % 6}.map { |v| v == 0 ? 0_u32 : (55 + v * 40).to_u32 }
     a << (r << 16 | g << 8 | b)
   end
   24.times { |i| a << (8 + i * 10).to_u32 * 0x010101_u32 }
-  a << FOREGROUND << BACKGROUND << CURSOR
+  a << theme[1] << theme[0] << theme[2] << theme[3] << NONE << NONE
+end
+
+# Whether dark text is for it.
+pub def light?(c : UInt32) : Bool
+  (c >> 16 & 0xFF) * 299 + (c >> 8 & 0xFF) * 587 + (c & 0xFF) * 114 > 127_500
 end
 
 def colour(c : UInt32, default : Int32, all : Array(UInt32)) : UInt32

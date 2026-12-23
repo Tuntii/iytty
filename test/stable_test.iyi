@@ -1,0 +1,91 @@
+# What docs/stable.md promises for all of 1.x: whoever takes a name, a value or a key away finds
+# it here.
+
+module test/stable_test
+
+import iytty/settings::{Settings, KEYS}
+import iytty/shortcuts::{ACTIONS}
+import iytty/themes::{THEMES}
+import test/helper::*
+
+def problems(text : String) : Array(String)
+  Settings.read(text) { nil.as(String?) }.problems
+end
+
+STAY = ("theme background foreground cursor-color cursor-text-color selection-background " \
+  "selection-foreground color0 color1 color2 color3 color4 color5 color6 color7 color8 color9 " \
+  "color10 color11 color12 color13 color14 color15 background-opacity background-blur font " \
+  "font-size font-weight font-weight-bold line-height cursor-shape cursor-blink " \
+  "window-padding-x window-padding-top window-padding-bottom title-background title-foreground " \
+  "tab-background tab-foreground window-border-color title-bar title-height title-font " \
+  "title-font-size tab-position window-radius tab-radius heart heart-color heart-idle " \
+  "heart-busy heart-failed pane-style pane-unfocused-opacity pane-padding-x pane-padding-y " \
+  "pane-border-color pane-gap pane-radius pane-focused-border-color window-columns window-rows " \
+  "scroll-bar scroll-bar-width scroll-bar-color find-background shell start-folder history bell confirm-close confirm-paste").split(" ")
+
+KEYS_STAY = [
+  {"key-copy", "ctrl+shift+c"},
+  {"key-paste", "ctrl+shift+v"},
+  {"key-new-tab", "ctrl+shift+t"},
+  {"key-close-pane", "ctrl+shift+w"},
+  {"key-next-tab", "ctrl+tab"},
+  {"key-previous-tab", "ctrl+shift+tab"},
+  {"key-tab-1", "ctrl+alt+1"},
+  {"key-tab-2", "ctrl+alt+2"},
+  {"key-tab-3", "ctrl+alt+3"},
+  {"key-tab-4", "ctrl+alt+4"},
+  {"key-tab-5", "ctrl+alt+5"},
+  {"key-tab-6", "ctrl+alt+6"},
+  {"key-tab-7", "ctrl+alt+7"},
+  {"key-tab-8", "ctrl+alt+8"},
+  {"key-last-tab", "ctrl+alt+9"},
+  {"key-split", "alt+shift+d"},
+  {"key-split-right", "alt+shift+plus"},
+  {"key-split-down", "alt+shift+minus"},
+  {"key-pane-left", "alt+left"},
+  {"key-pane-right", "alt+right"},
+  {"key-pane-up", "alt+up"},
+  {"key-pane-down", "alt+down"},
+  {"key-resize-left", "alt+shift+left"},
+  {"key-resize-right", "alt+shift+right"},
+  {"key-resize-up", "alt+shift+up"},
+  {"key-resize-down", "alt+shift+down"},
+  {"key-scroll-page-up", "shift+pageup"},
+  {"key-scroll-page-down", "shift+pagedown"},
+  {"key-find", "ctrl+shift+f"},
+  {"key-font-larger", "ctrl+plus"},
+  {"key-font-smaller", "ctrl+minus"},
+  {"key-font-reset", "ctrl+0"},
+  {"key-settings", "ctrl+comma"},
+]
+
+THEMES_STAY = ("iytty iytty-light catppuccin-latte catppuccin-mocha dracula gruvbox-dark gruvbox-light nord " \
+  "one-half-dark one-half-light solarized-dark solarized-light tokyo-night").split(" ")
+
+names = KEYS.map { |k| k[0] }.reject { |n| n.starts_with?("key-") }
+expect_eq STAY.reject { |n| names.includes?(n) }, [] of String, "a setting that is gone"
+expect_eq names.reject { |n| STAY.includes?(n) }, [] of String, "a new one: it goes into the list above, and stays"
+KEYS_STAY.each { |k| expect ACTIONS.any? { |a| a[0] == k[0] && a[1] == k[1] }, "#{k[0]} is no longer #{k[1]}" }
+expect_eq ACTIONS.reject { |a| KEYS_STAY.any? { |k| k[0] == a[0] } }.map { |a| a[0] }, [] of String, "a new key: it goes into the list above, and stays"
+expect_eq THEMES_STAY.reject { |n| THEMES.has_key?(n) }, [] of String, "a theme that is gone"
+
+# Every word a setting takes.
+{
+  "background-blur" => "on off", "cursor-shape" => "block bar underline", "cursor-blink" => "on off", "title-bar" => "always auto",
+  "tab-position" => "top bottom", "heart" => "on off", "heart-busy" => ">_< off", "heart-failed" => "T_T off", "pane-style" => "line card",
+  "scroll-bar" => "auto off", "bell" => "flash sound flash,sound off", "confirm-close" => "on off", "confirm-paste" => "on off", "cursor-text-color" => "none #fff #ffffff",
+  "selection-foreground" => "none", "key-copy" => "none ctrl+insert ctrl+c,ctrl+shift+x alt+plus ctrl+minus ctrl+comma ctrl+period shift+pageup f5",
+}.each do |name, words|
+  words.split(" ").each { |w| expect_eq problems("#{name} = #{w}"), [] of String, "#{name} = #{w}" }
+end
+
+# How names are made.
+OF = ["scroll", "find", "window", "title", "tab", "pane", "heart", "cursor", "selection", "font", "background", "key", "confirm"]
+BARE = ["theme", "foreground", "line-height", "shell", "start-folder", "history", "bell"] + (0..15).map { |i| "color#{i}" }
+KEYS.each do |name, value, _|
+  expect BARE.includes?(name) || OF.includes?(name.split("-")[0]), "#{name} does not say what it is of"
+  # Colours are what takes one.
+  next if name.starts_with?("color") || !problems("#{name} = #102030").empty? || !problems("#{name} = #fff").empty? || ["title-font", "font", "shell", "start-folder", "theme"].includes?(name)
+  expect name.ends_with?("color") || name.ends_with?("background") || name.ends_with?("foreground"), "#{name} is a colour"
+end
+puts "stable: ok"

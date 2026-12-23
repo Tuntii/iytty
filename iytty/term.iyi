@@ -11,7 +11,8 @@ import std/text
 import std/unicode::{Unicode}
 import iytty/cell::*
 import iytty/clusters::{Clusters, cluster?}
-import iytty/palette::{COLOURS, TEXT}
+import iytty/links::{Links, LONGEST, ON, address, find}
+import iytty/palette::{COLOURS, TEXT, BACK, light?}
 import iytty/screen::{Screen, Saved, ASCII}
 import iytty/scrollback::{Scrollback}
 import iytty/utf8::{character, copy}
@@ -26,6 +27,10 @@ pub MAX_TITLE = 1024
 # Of a string from the shell: text for the clipboard is the longest.
 MAX_TEXT   = 1_400_000
 MAX_TITLES =        10
+# Characters that turn the text after them around: a title would not be what it seems.
+TURNS = [0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069]
+# Answers that wait for the shell: more questions get none.
+MAX_REPLIES = 4096
 
 # Where a word ends, besides at blanks. Not at what paths, addresses and `file.c:12` have.
 WORD_ENDS = "\"'`,;|()[]{}<>│".chars.map { |c| c.ord.to_u32 }
@@ -72,6 +77,18 @@ pub struct Place
   end
 end
 
+# A link in the text: its first and last cell, where it leads, and whether its text says
+# something else.
+pub struct Weblink
+  getter a : Place
+  getter b : Place
+  getter to : String
+  getter other : Bool
+
+  def initialize(@a : Place, @b : Place, @to : String, @other : Bool)
+  end
+end
+
 pub class Term
   getter scrollback : Scrollback
   # What the cells' numbers past the last code point stand for.
@@ -84,6 +101,8 @@ pub class Term
   property newline : Bool = false
   # A character in the last column moves the cursor on at once, not with the next one.
   property eager : Bool = false
+  # Whether a program rang the bell since this was last taken back.
+  property bell : Bool = false
   # Arrow keys send ESC O, not ESC [.
   getter app_cursor : Bool = false
   # Pasted text goes between ESC [200~ and ESC [201~.
@@ -104,6 +123,7 @@ pub class Term
     cols = cols.clamp(MIN_COLS, MAX_COLS)
     rows = rows.clamp(1, MAX_ROWS)
     @scrollback = Scrollback.new(scrollback, @clusters)
+    @links = Links.new
     @main = Screen.new(cols, rows)
     @alt = Screen.new(cols, rows)
     @s = @main
@@ -169,13 +189,24 @@ pub class Term
     @s.touch_all
   end
 
+  # How many lines the view can go back.
+  pub def above : Int32
+    alternate? ? 0 : @scrollback.size
+  end
+
   # Moves the view n lines back (or forward, n < 0).
   pub def scroll_view(n : Int32) : Nil
-    most = alternate? ? 0 : @scrollback.size
-    to = (@view.to_i64 + n).clamp(0_i64, most.to_i64).to_i
+    to = (@view.to_i64 + n).clamp(0_i64, above.to_i64).to_i
     return if to == @view
     @view = to
     touch_all
+  end
+
+  # Keeps that many lines above the screen from now on.
+  pub def history=(lines : Int32) : Nil
+    surface if @deep
+    scroll_view(-@view)
+    @scrollback.max = lines
   end
 
   # ---- Selection ----
@@ -195,6 +226,30 @@ pub class Term
     self.select(one ? one[0] : a, two ? two[1] : b)
   end
 
+  # Selects the lines of both places and all between, each over all rows it takes.
+  pub def select_lines(a : Place, b : Place) : Nil
+    a, b = b, a if b.before?(a)
+    from = a.line
+    while from > oldest && row_at(from - 1)[1]
+      from -= 1
+    end
+    to = b.line
+    while to < newest && row_at(to)[1]
+      to += 1
+    end
+    self.select(Place.new(from, 0), Place.new(to, cols - 1))
+  end
+
+  # The first and the last line there is. The alternate screen's first row does not go on
+  # from the scrollback.
+  pub def oldest : Int64
+    alternate? ? @scrollback.next : @scrollback.first
+  end
+
+  pub def newest : Int64
+    @scrollback.next + rows - 1
+  end
+
   # The first and the last cell of the word at a place, over the ends of wrapped rows; nil
   # for a blank. What ends a word is one by itself.
   def word(p : Place) : Tuple(Place, Place)?
@@ -207,18 +262,16 @@ pub class Term
     n = p.line
     x = p.col
     cells, goes_on = row_at(n)
-    # The alternate screen's first row does not go on from the scrollback.
-    first = alternate? ? @scrollback.next : @scrollback.first
     loop do
       x += step
       if x < 0
-        break if n == first
+        break if n == oldest
         n -= 1
         cells, goes_on = row_at(n)
         break unless goes_on
         x = cols - 1
       elsif x == cols
-        break if !goes_on || n == @scrollback.next + rows - 1
+        break if !goes_on || n == newest
         n += 1
         cells, goes_on = row_at(n)
         x = 0
@@ -236,7 +289,7 @@ pub class Term
   end
 
   # The cells of line n, valid until the next call, and whether it goes on in the next.
-  def row_at(n : Int64) : Tuple(Slice(Cell), Bool)
+  pub def row_at(n : Int64) : Tuple(Slice(Cell), Bool)
     r = n - @scrollback.next
     return {screen.row(r.to_i), @s.wrapped?(r.to_i)} if r >= 0 && r < rows
     {@scratch, @scrollback.read(n, @scratch)}
@@ -251,24 +304,46 @@ pub class Term
   # The selected columns of line n, end excluded; nil if there are none.
   pub def selected(n : Int64) : Tuple(Int32, Int32)?
     s = @selection
-    return nil unless s
-    a, b = s
+    s ? columns(s[0], s[1], n) : nil
+  end
+
+  # Those of the link that is lit.
+  pub def lit(n : Int64) : Tuple(Int32, Int32)?
+    l = @lit
+    l ? columns(l.a, l.b, n) : nil
+  end
+
+  def columns(a : Place, b : Place, n : Int64) : Tuple(Int32, Int32)?
     return nil if n < a.line || n > b.line
     {n == a.line ? a.col : 0, n == b.line ? Math.min(b.col + 1, cols) : cols}
   end
 
-  # The selected text: a wrapped line is one line, spaces at a line's end are dropped.
   pub def selected_text : String
     s = @selection
-    return "" unless s
-    a, b = s
+    s ? text(s[0], s[1]) : ""
+  end
+
+  # The cursor's line up to the cursor, over all rows it takes.
+  pub def line_so_far : String
+    s = screen
+    y = s.y
+    while y > 0 && s.wrapped?(y - 1)
+      y -= 1
+    end
+    text(Place.new(@scrollback.next + y, 0), Place.new(@scrollback.next + s.y, s.x - 1))
+  end
+
+  # The text from one place to another: a wrapped line is one line, spaces at a line's end are
+  # dropped.
+  def text(a : Place, b : Place) : String
     from = Math.max(a.line, @scrollback.first)
     to = Math.min(b.line, @scrollback.next + rows - 1)
     String.build do |io|
       n = from
       while n <= to
         cells, goes_on = row_at(n)
-        x0, x1 = selected(n) || {0, 0}
+        x0 = n == a.line ? a.col : 0
+        x1 = n == b.line ? Math.min(b.col + 1, cols) : cols
         while x1 > x0 && (goes_on ? cells[x1 - 1].attr & PAD != 0 : cells[x1 - 1].cp <= 32 && cells[x1 - 1].attr & TAIL == 0)
           x1 -= 1
         end
@@ -281,6 +356,71 @@ pub class Term
         n += 1
       end
     end
+  end
+
+  # ---- Links ----
+
+  # The one that is underlined, as the mouse is over it.
+  pub def light(link : Weblink?) : Nil
+    return if link == @lit
+    @lit = link
+    touch_all
+  end
+
+  # The link at a place, or nil: what a program made one, or an address that stands there.
+  pub def link(p : Place) : Weblink?
+    c = row_at(p.line)[0][p.col]
+    to = @links.of(c.attr)
+    return written(p) unless to
+    a = link_end(p, -1, c.attr & LINK)
+    b = link_end(p, 1, c.attr & LINK)
+    Weblink.new(a, b, to, address(text(a, b).gsub("\n", "")) != to)
+  end
+
+  # Programs that wrap lines themselves do so within links too. One that never ends its link
+  # makes all that follows a part of it: no more than an address may take is looked at.
+  def link_end(p : Place, step : Int32, link : UInt32) : Place
+    n = p.line
+    x = p.col
+    last = step < 0 ? Math.max(oldest, n - LONGEST // cols) : Math.min(newest, n + LONGEST // cols)
+    cells = row_at(n)[0]
+    loop do
+      x += step
+      if x < 0 || x == cols
+        break if n == last
+        n += step
+        cells = row_at(n)[0]
+        x = step < 0 ? cols - 1 : 0
+      end
+      next if cells[x].attr & PAD != 0
+      break unless cells[x].attr & LINK == link
+      p = Place.new(n, x)
+    end
+    p
+  end
+
+  # An address in the text, over the ends of wrapped rows.
+  def written(p : Place) : Weblink?
+    # No address is longer, so of a very long line no more is looked at.
+    most = LONGEST // cols + 1
+    from = p.line
+    while from > oldest && p.line - from < most && row_at(from - 1)[1]
+      from -= 1
+    end
+    line = [] of UInt32
+    n = from
+    loop do
+      cells, goes_on = row_at(n)
+      cells.each { |c| line << (c.attr & (TAIL | PAD) != 0 ? ON : @clusters.letter(c.cp)) }
+      break if !goes_on || n == newest || n - p.line == most
+      n += 1
+    end
+    found = find(line, (p.line - from).to_i * cols + p.col)
+    return nil unless found
+    a = Place.new(from + found[0] // cols, found[0] % cols)
+    b = Place.new(from + (found[1] - 1) // cols, (found[1] - 1) % cols)
+    to = address(text(a, b))
+    to ? Weblink.new(a, b, to, false) : nil
   end
 
   # ---- For the console's calls ----
@@ -316,9 +456,14 @@ pub class Term
 
   # What the terminal answers to the shell's questions since the last call.
   pub def take_reply : String
-    r = @reply
-    @reply = ""
+    return "" if @reply.empty?
+    r = @reply.join
+    @reply.clear
     r
+  end
+
+  def answer(s : String) : Nil
+    @reply << s if @reply.size < MAX_REPLIES
   end
 
   # The text a program put on the clipboard since the last call. None can read it.
@@ -326,6 +471,20 @@ pub class Term
     s = @copied
     @copied = nil
     s
+  end
+
+  # The folder a shell told that it is in, since the last call.
+  pub def take_folder : String?
+    s = @folder
+    @folder = nil
+    s
+  end
+
+  # How a command did, 0 for well, if the shell told since the last call.
+  pub def take_code : Int32?
+    c = @code
+    @code = nil
+    c
   end
 
   # The columns and rows a program asked for since the last call.
@@ -399,6 +558,7 @@ pub class Term
     @lot = cols * rows
     @view = (@scrollback.next - top).clamp(0_i64, @scrollback.size.to_i64).to_i if @view > 0
     @selection = nil
+    @lit = nil
   end
 
   def default_tabs(cols : Int32 = self.cols) : Slice(Bool)
@@ -417,8 +577,10 @@ pub class Term
     p = data.to_unsafe
     n = data.size
     i = 0
+    # A row that begins before this cannot be packed.
+    @stuck = 0
     while i < n
-      if @deep || @unseen > @lot
+      if i >= @stuck && (@deep || @unseen > @lot)
         # Another character comes, so the row it wraps to can begin.
         next_row if @s.wrap_next && @state.ground? && @need == 0 && own?(p, i, n)
         if @s.x == 0 && flows?
@@ -592,7 +754,10 @@ pub class Term
         while j < n && p[j] == 0x0D
           j &+= 1
         end
-        break if j == n || p[j] != 0x0A || (j == i && !@newline)
+        if j == n || p[j] != 0x0A || (j == i && !@newline)
+          i = j
+          break
+        end
         s.finish(at, x, false)
         @last = last(p, mark) if mark > from
         return j &+ 1
@@ -626,6 +791,7 @@ pub class Term
       end
     end
     self.pen = was
+    @stuck = i
     from
   end
 
@@ -753,6 +919,7 @@ pub class Term
 
   def control(b : UInt8) : Nil
     case b
+    when 0x07 then @bell = true
     when 0x08
       move(@s.x - 1, @s.y)
     when 0x09
@@ -883,12 +1050,21 @@ pub class Term
 
   def restore : Nil
     s = @s.saved
-    @attr = s.attr
+    @attr = @attr & LINK | s.attr & ~LINK
     @fg = s.fg
     @bg = s.bg
     @origin = s.origin
     use_sets(s.sets, s.shifted)
     move(s.x, s.y)
+  end
+
+  # The user's colours and cursor. What a program changed stays, until it is reset.
+  pub def defaults(colours : Array(UInt32), shape : CursorShape) : Nil
+    colours.each_with_index { |c, i| @palette[i] = c if @palette[i] == @colours[i] }
+    @cursor_shape = shape if @cursor_shape == @shape
+    @colours = colours
+    @shape = shape
+    touch_all
   end
 
   def reset : Nil
@@ -897,10 +1073,11 @@ pub class Term
     @on_alt = false
     @view = 0
     @selection = nil
+    @lit = nil
     @tabs = default_tabs
     @title = ""
     @titles.clear
-    @palette = COLOURS.dup
+    @palette = @colours.dup
     @main.saved = @alt.saved = Saved.new
     move(0, 0)
     erase_display(2)
@@ -915,7 +1092,7 @@ pub class Term
     @sgr_mouse = @utf8_mouse = @focus_events = @key_records = @synchronized = false
     @tracking = 0
     @autowrap = @cursor_visible = true
-    @cursor_shape = CursorShape::Block
+    @cursor_shape = @shape
     @s.top = 0
     @s.bottom = rows - 1
   end
@@ -933,9 +1110,10 @@ pub class Term
 
   # The title, 0 and 2; colours; text for the clipboard, 52. Others, as links, are ignored.
   def osc : Nil
-    return named if @text.size > 1 && @text[1] == 0x3B && (@text[0] == 0x30 || @text[0] == 0x32)
+    return @title = named(2, TURNS) if @text.size > 1 && @text[1] == 0x3B && (@text[0] == 0x30 || @text[0] == 0x32)
     # What was cut off is no text for the clipboard.
     return if @text.size == MAX_TEXT
+    return linked if @text.size > 1 && @text[1] == 0x3B && @text[0] == 0x38
     words = String.build { |io| @text.each { |b| io << b.to_i.chr } }.split(";")
     case words[0]
     when "4"
@@ -951,32 +1129,42 @@ pub class Term
       (first..12).each { |n| swatch(TEXT + n - 10, "#{n}", words[n - first + 1]) if n - first + 1 < words.size }
     when "104"
       if words.size == 1
-        256.times { |n| @palette[n] = COLOURS[n] }
+        256.times { |n| @palette[n] = @colours[n] }
       else
         words.each_with_index do |w, i|
           n = w.to_i? || -1
-          @palette[n] = COLOURS[n] if i > 0 && n >= 0 && n < 256
+          @palette[n] = @colours[n] if i > 0 && n >= 0 && n < 256
         end
       end
       touch_all
     when "110", "111", "112"
       n = TEXT + words[0].to_i - 110
-      @palette[n] = COLOURS[n]
+      @palette[n] = @colours[n]
       touch_all
+    when "9"
+      # ConEmu's and Windows Terminal's way to tell the shell's folder.
+      @folder = named(4).gsub("\"", "") if words.size > 2 && words[1] == "9"
+    when "133"
+      # FinalTerm's way to tell how a command ended.
+      @code = words.size > 2 ? words[2].to_i? : nil if words.size > 1 && words[1] == "D"
     when "52" then copied(words[2]) if words.size == 3
     end
   end
 
-  def named : Nil
-    raw = String.build do |io|
-      (2...Math.min(@text.size, MAX_TITLE + 2)).each { |i| io.write_byte(@text[i]) if @text[i] >= 0x20 }
+  # OSC 8 ; parameters ; address: the text to come leads there, or with no address nowhere.
+  def linked : Nil
+    at = 2
+    while at < @text.size && @text[at] != 0x3B
+      at += 1
     end
-    @title = valid(raw)
+    raw = String.build { |io| (at + 1...@text.size).each { |i| io.write_byte(@text[i]) } }
+    @attr = @attr & ~LINK | @links.attribute(raw)
   end
 
-  # each_char reads invalid UTF-8 as U+FFFD, so this is valid whatever came.
-  def valid(raw : String) : String
-    String.build { |io| raw.each_char { |c| io << c } }
+  # The string from that byte on, valid and without control characters whatever came.
+  def named(from : Int32, without : Array(Int32) = [] of Int32) : String
+    raw = String.build { |io| (from...Math.min(@text.size, MAX_TITLE + from)).each { |i| io.write_byte(@text[i]) } }
+    String.build { |io| raw.each_char { |c| io << c unless c.ord < 0x20 || (c.ord >= 0x7F && c.ord < 0xA0) || without.includes?(c.ord) } }
   end
 
   # Sets a colour or, for ?, tells it.
@@ -984,7 +1172,7 @@ pub class Term
     if what == "?"
       c = @palette[n]
       rgb = {16, 8, 0}.map { |k| (0x100 | (c >> k & 0xFF)).to_s(16)[1, 2] * 2 }
-      @reply += "\e]#{name};rgb:#{rgb[0]}/#{rgb[1]}/#{rgb[2]}\e\\"
+      answer("\e]#{name};rgb:#{rgb[0]}/#{rgb[1]}/#{rgb[2]}\e\\")
     elsif c = read_colour(what)
       @palette[n] = c
       touch_all
@@ -1044,7 +1232,8 @@ pub class Term
         io.write_byte(c) if c != 0
       end
     end
-    @copied = valid(raw) if good && !raw.empty?
+    # each_char reads invalid UTF-8 as U+FFFD, so this is valid whatever came.
+    @copied = String.build { |io| raw.each_char { |c| io << c } } if good && !raw.empty?
   end
 
   # DECRQSS: how characters are written, the region that scrolls and the cursor's shape,
@@ -1057,7 +1246,7 @@ pub class Term
           when "r"  then "#{@s.top + 1};#{@s.bottom + 1}"
           when " q" then @cursor_shape.underline? ? "4" : @cursor_shape.bar? ? "6" : "2"
           end
-    @reply += set ? "\eP1$r#{set}#{asked}\e\\" : "\eP0$r\e\\"
+    answer(set ? "\eP1$r#{set}#{asked}\e\\" : "\eP0$r\e\\")
   end
 
   def look : String
@@ -1176,8 +1365,8 @@ pub class Term
     if @mark != 0
       if @mark == '>'.ord
         return if arg(0) != 0
-        @reply += "\e[>0;0;0c" if b == 'c'.ord
-        @reply += "\eP>|iytty\e\\" if b == 'q'.ord
+        answer("\e[>0;0;0c") if b == 'c'.ord
+        answer("\eP>|iytty\e\\") if b == 'q'.ord
         return
       end
       return unless @mark == '?'.ord
@@ -1187,8 +1376,8 @@ pub class Term
       when 'J'.ord then erase_display(arg(0))
       when 'K'.ord then erase_line(arg(0))
       when 'W'.ord then @tabs = default_tabs if arg(0) == 5
-      # Whether the colours are dark (1) or light (2): they are always dark.
-      when 'n'.ord then @reply += "\e[?997;1n" if arg(0) == 996
+      # Whether the colours are dark (1) or light (2).
+      when 'n'.ord then answer("\e[?997;#{light?(@palette[BACK]) ? 2 : 1}n") if arg(0) == 996
       end
       return
     end
@@ -1214,7 +1403,7 @@ pub class Term
     when 'X'.ord then @s.wrap_next = false; @s.erase(@s.y, @s.x, @s.x + n, blank)
     when 'Z'.ord then tab(-n)
     when 'b'.ord then repeat(n)
-    when 'c'.ord then @reply += "\e[?62;22c" if arg(0) == 0
+    when 'c'.ord then answer("\e[?62;22c") if arg(0) == 0
     when 'd'.ord then place(@s.x, n - 1)
     when 'g'.ord
       @tabs[@s.x] = false if arg(0) == 0
@@ -1223,8 +1412,8 @@ pub class Term
     when 'l'.ord then @insert = false if arg(0) == 4
     when 'm'.ord then sgr
     when 'n'.ord
-      @reply += "\e[0n" if arg(0) == 5
-      @reply += "\e[#{@s.y + 1 - (@origin ? @s.top : 0)};#{@s.x + 1}R" if arg(0) == 6
+      answer("\e[0n") if arg(0) == 5
+      answer("\e[#{@s.y + 1 - (@origin ? @s.top : 0)};#{@s.x + 1}R") if arg(0) == 6
     when 'r'.ord then region(n - 1, arg(1) == 0 ? rows - 1 : arg(1) - 1)
     when 's'.ord then save
     when 't'.ord then window
@@ -1236,7 +1425,7 @@ pub class Term
   def window : Nil
     case arg(0)
     when 8  then @wanted = {arg(2) == 0 ? cols : arg(2), arg(1) == 0 ? rows : arg(1)}
-    when 18 then @reply += "\e[8;#{rows};#{cols}t"
+    when 18 then answer("\e[8;#{rows};#{cols}t")
     when 22 then @titles << @title if arg(1) != 1 && @titles.size < MAX_TITLES
     when 23 then @title = @titles.pop if arg(1) != 1 && @titles.size > 0
     end
@@ -1251,13 +1440,13 @@ pub class Term
   end
 
   def shape(n : Int32) : Nil
-    @cursor_shape = n == 3 || n == 4 ? CursorShape::Underline : n == 5 || n == 6 ? CursorShape::Bar : CursorShape::Block
+    @cursor_shape = n == 0 ? @shape : n == 3 || n == 4 ? CursorShape::Underline : n == 5 || n == 6 ? CursorShape::Bar : CursorShape::Block
   end
 
-  # As many as fill the screen are enough; more would only take time.
+  # As many as fill a row are enough: more would let a few letters keep iytty busy for long.
   def repeat(n : Int32) : Nil
     return if @last == 0
-    Math.min(n, rows * cols).times { char(@last) }
+    Math.min(n, cols).times { char(@last) }
   end
 
   def insert_lines(n : Int32, insert : Bool) : Nil
@@ -1303,6 +1492,7 @@ pub class Term
       @scrollback.clear
       @view = 0
       @selection = nil
+      @lit = nil
       touch_all
     end
   end
@@ -1351,7 +1541,7 @@ pub class Term
          when 2026           then @synchronized
          when 9001           then @key_records
          end
-    @reply += "\e[#{own ? "?" : ""}#{n};#{on.nil? ? 0 : on ? 1 : 2}$y"
+    answer("\e[#{own ? "?" : ""}#{n};#{on.nil? ? 0 : on ? 1 : 2}$y")
   end
 
   def alternate(on : Bool) : Nil
@@ -1364,19 +1554,26 @@ pub class Term
     move(x, y)
     @view = 0
     @selection = nil
+    @lit = nil
     touch_all
+  end
+
+  # No colours and nothing else; only OSC 8 ends a link.
+  def plain : Nil
+    @attr &= LINK
+    @fg = @bg = 0_u32
   end
 
   def sgr : Nil
     if @count == 0
-      @attr = @fg = @bg = 0_u32
+      plain
       return
     end
     i = 0
     while i < @count
       p = @params[i]
       case p
-      when 0  then @attr = @fg = @bg = 0_u32
+      when 0  then plain
       when 1  then @attr |= BOLD
       when 2  then @attr |= DIM
       when 3  then @attr |= ITALIC
@@ -1448,7 +1645,9 @@ pub class Term
   @on_alt : Bool = false
   @tabs : Slice(Bool)
   @scratch : Slice(Cell)
-  @reply : String = ""
+  @links : Links
+  @lit : Weblink? = nil
+  @reply : Array(String) = [] of String
   # The mouse mode in use: 1000 clicks, 1002 drags too, 1003 every move; or 0.
   @tracking : Int32 = 0
   @sgr_mouse : Bool = false
@@ -1458,7 +1657,12 @@ pub class Term
   # The one in use, where it is not plain ASCII: 0 (lines) or A (British).
   @set : UInt8 = 0_u8
   @titles : Array(String) = [] of String
+  # What `reset` goes back to.
+  @colours : Array(UInt32) = COLOURS
+  @shape : CursorShape = CursorShape::Block
   @copied : String? = nil
+  @folder : String? = nil
+  @code : Int32? = nil
   @wanted : Tuple(Int32, Int32)? = nil
   # The cell of the last mouse event: a move within it is none.
   @mouse_at : Tuple(Int32, Int32) = {-1, -1}
@@ -1475,6 +1679,8 @@ pub class Term
   # that worth it.
   @unseen : Int64 = 0_i64
   @lot : Int32
+  # As far as `pack` got in the row it left to `step`.
+  @stuck : Int32 = 0
   # The last character written, for REP.
   @last : Int32 = 0
 

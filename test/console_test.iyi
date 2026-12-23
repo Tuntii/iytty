@@ -605,6 +605,14 @@ say(c, "line\r\n" * 3000 + "\e[33mline\r\n")
 call(c, 0x2000012, packed("2 2 4 4", 9, 3, 2, 0), packed("2 2", 'o'.ord, 'k'.ord))
 expect_eq c.term.line(c.term.top_line + 3)[9].fg, PALETTE | 3, "the colour of a row that comes in"
 
+# Answers that no program reads do not pile up.
+c = new_console(20, 4)
+300.times { say(c, "\e[c" * 1000) }
+expect c.input.records.size < 150_000, "#{c.input.records.size} characters wait"
+c.input.records.clear
+say(c, "\e[5n")
+expect_eq c.input.records.size, 4, "later ones are answered"
+
 # ---- Anything a program may send ----
 
 rnd = Random.new(7_u64)

@@ -1,0 +1,57 @@
+# Keys are read and found again.
+module test/shortcuts_test
+
+import iytty/shortcuts::*
+import test/helper::*
+
+def read(s : String) : Tuple(Int32, Int32, Int32)?
+  c = Chord.read(s)
+  c ? {c.held, c.key, c.sign} : nil
+end
+
+[
+  {"ctrl+shift+t", {WITH_CTRL | WITH_SHIFT, 0x54, 0}},
+  {" Ctrl + Alt + 1 ", {WITH_CTRL | WITH_ALT, 0x31, 0}},
+  {"f11", {0, 0x7A, 0}},
+  {"alt+F4", {WITH_ALT, 0x73, 0}},
+  {"shift+pageup", {WITH_SHIFT, 0x21, 0}},
+  {"ctrl+comma", {WITH_CTRL, 0, 0x2C}},
+  {"ctrl+plus", {WITH_CTRL, 0, 0x2B}},
+  {"ctrl++", {WITH_CTRL, 0, 0x2B}},
+  {"alt+ö", {WITH_ALT, 0, 0xF6}},
+  {"ctrl+space", {WITH_CTRL, 0x20, 0}},
+].each { |c| expect_eq read(c[0]), c[1], c[0] }
+["", "t", "shift+t", "ctrl", "ctrl+", "ctrl+ctrl+t", "win+t", "ctrl+tt", "f0", "f25", "tab", "shift+enter", "+", "pageup", "shift+space", "ctrl+f1x"].each { |s| expect_eq read(s), nil, "\"#{s}\" is none" }
+
+def hit?(s : String, key : Int32, held : Int32, at : Int32 = 0) : Bool
+  c = Chord.read(s)
+  c ? c.hit?(key, held, at) : false
+end
+
+expect hit?("ctrl+shift+t", 0x54, WITH_CTRL | WITH_SHIFT), "all of it"
+expect !hit?("ctrl+shift+t", 0x54, WITH_CTRL), "without Shift"
+expect !hit?("ctrl+t", 0x54, WITH_CTRL | WITH_SHIFT), "or with one too many"
+expect hit?("ctrl+0", 0x60, WITH_CTRL), "the number pad's 0"
+# + is Shift and = on a US keyboard, Shift and 4 on a Turkish one; - needs no Shift on either.
+expect hit?("ctrl+plus", 0xBB, WITH_CTRL | WITH_SHIFT, 0x1BB), "+ on a US keyboard"
+expect hit?("ctrl+plus", 0xBB, WITH_CTRL, 0x1BB), "or its key alone"
+expect hit?("ctrl+plus", 0x34, WITH_CTRL | WITH_SHIFT, 0x134), "+ on a Turkish one"
+expect !hit?("ctrl+plus", 0x34, WITH_CTRL, 0x134), "where that key alone is 4"
+expect hit?("ctrl+plus", 0x6B, WITH_CTRL, 0x134), "the number pad's +"
+expect hit?("alt+shift+plus", 0x34, WITH_ALT | WITH_SHIFT, 0x134), "with Shift anyway"
+expect hit?("alt+shift+minus", 0xBD, WITH_ALT | WITH_SHIFT, 0xBD), "- with Shift"
+expect !hit?("ctrl+minus", 0xBD, WITH_CTRL | WITH_SHIFT, 0xBD), "and not without"
+expect hit?("ctrl+comma", 0xBC, WITH_CTRL, 0xBC), "the comma"
+expect !hit?("ctrl+ö", 0xBC, WITH_CTRL, -1), "a sign the keyboard does not have"
+
+expect_eq (chords("ctrl+a, alt+b") || [] of Chord).size, 2, "two"
+expect_eq (chords(" none ") || [Chord.new(1, 1)]).size, 0, "none"
+expect chords("ctrl+a, b").nil?, "one that is wrong"
+
+# What holds without the settings file.
+expect_eq ACTIONS.size, Action::Settings.value + 1, "each action has a line"
+all = ACTIONS.map { |a| chords(a[1]) || [] of Chord }
+expect all.all? { |c| c.size == 1 }, "all are good"
+seen = [] of Tuple(Int32, Int32, Int32)
+all.each { |c| seen << {c[0].held, c[0].key, c[0].sign} }
+expect_eq seen.uniq.size, seen.size, "no two are the same"

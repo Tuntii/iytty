@@ -1,0 +1,154 @@
+# iytty's own keys: what each does, what it is without the settings file, and how one is read.
+module iytty/shortcuts
+
+import std/enumerable
+import std/text
+
+# In the order of `ACTIONS`.
+pub enum Action
+  Copy
+  Paste
+  NewTab
+  Close
+  NextTab
+  PreviousTab
+  Tab1
+  Tab2
+  Tab3
+  Tab4
+  Tab5
+  Tab6
+  Tab7
+  Tab8
+  LastTab
+  Split
+  SplitRight
+  SplitDown
+  PaneLeft
+  PaneRight
+  PaneUp
+  PaneDown
+  SizeLeft
+  SizeRight
+  SizeUp
+  SizeDown
+  ScrollUp
+  ScrollDown
+  Find
+  FontLarger
+  FontSmaller
+  FontReset
+  Settings
+end
+
+pub ACTIONS = [
+  {"key-copy", "ctrl+shift+c", "Keys: ctrl, alt and shift with a letter, a digit, a sign or a named key; several with commas; or none."},
+  {"key-paste", "ctrl+shift+v", ""},
+  {"key-new-tab", "ctrl+shift+t", ""},
+  {"key-close-pane", "ctrl+shift+w", "Closes the pane you are in, and with the last one its tab."},
+  {"key-next-tab", "ctrl+tab", ""},
+  {"key-previous-tab", "ctrl+shift+tab", ""},
+  {"key-tab-1", "ctrl+alt+1", ""},
+  {"key-tab-2", "ctrl+alt+2", ""},
+  {"key-tab-3", "ctrl+alt+3", ""},
+  {"key-tab-4", "ctrl+alt+4", ""},
+  {"key-tab-5", "ctrl+alt+5", ""},
+  {"key-tab-6", "ctrl+alt+6", ""},
+  {"key-tab-7", "ctrl+alt+7", ""},
+  {"key-tab-8", "ctrl+alt+8", ""},
+  {"key-last-tab", "ctrl+alt+9", ""},
+  {"key-split", "alt+shift+d", "Another pane, where there is more room."},
+  {"key-split-right", "alt+shift+plus", ""},
+  {"key-split-down", "alt+shift+minus", ""},
+  {"key-pane-left", "alt+left", "Goes to the pane there."},
+  {"key-pane-right", "alt+right", ""},
+  {"key-pane-up", "alt+up", ""},
+  {"key-pane-down", "alt+down", ""},
+  {"key-resize-left", "alt+shift+left", "Moves an edge of the pane."},
+  {"key-resize-right", "alt+shift+right", ""},
+  {"key-resize-up", "alt+shift+up", ""},
+  {"key-resize-down", "alt+shift+down", ""},
+  {"key-scroll-page-up", "shift+pageup", ""},
+  {"key-scroll-page-down", "shift+pagedown", ""},
+  {"key-find", "ctrl+shift+f", "Looks for text in all lines of the pane."},
+  {"key-font-larger", "ctrl+plus", ""},
+  {"key-font-smaller", "ctrl+minus", ""},
+  {"key-font-reset", "ctrl+0", ""},
+  {"key-settings", "ctrl+comma", "Opens this file."},
+]
+
+pub WITH_CTRL  = 1
+pub WITH_ALT   = 2
+pub WITH_SHIFT = 4
+
+# Keys that every keyboard has at a number of their own.
+@[SafeReach("only read")]
+NAMED = {"backspace" => 0x08, "tab" => 0x09, "enter" => 0x0D, "esc" => 0x1B, "space" => 0x20, "pageup" => 0x21, "pagedown" => 0x22, "end" => 0x23,
+         "home" => 0x24, "left" => 0x25, "up" => 0x26, "right" => 0x27, "down" => 0x28, "insert" => 0x2D, "delete" => 0x2E}
+@[SafeReach("only read")]
+SIGNS = {"plus" => '+', "minus" => '-', "comma" => ',', "period" => '.'}
+
+pub struct Chord
+  # Of Ctrl, Alt and Shift those to hold.
+  getter held : Int32
+  # The key's number, or 0; then it is the one that types `sign`, wherever the keyboard has that.
+  getter key : Int32
+  getter sign : Int32
+
+  def initialize(@held : Int32, @key : Int32, @sign : Int32 = 0)
+  end
+
+  # From "ctrl+shift+t"; nil if it is none, or would take away a key that types.
+  pub def self.read(s : String) : Chord?
+    s = s.strip.downcase
+    # The sign itself.
+    s = s[0, s.bytesize - 1] + "plus" if s.ends_with?("++") || s == "+"
+    parts = s.split('+').map { |p| p.strip }
+    held = 0
+    parts[0, parts.size - 1].each do |p|
+      bit = p == "ctrl" ? WITH_CTRL : p == "alt" ? WITH_ALT : p == "shift" ? WITH_SHIFT : 0
+      return nil if bit == 0 || held & bit != 0
+      held |= bit
+    end
+    name = parts[-1]
+    key = NAMED[name]? || function_key(name)
+    if key
+      far = key >= 0x70 || (key >= 0x21 && key <= 0x2E)
+      return held & (WITH_CTRL | WITH_ALT) != 0 || (far && (held != 0 || key >= 0x70)) ? Chord.new(held, key) : nil
+    end
+    return nil if held & (WITH_CTRL | WITH_ALT) == 0
+    c = SIGNS[name]? || (name.size == 1 ? name.chars[0] : nil)
+    return nil unless c
+    return Chord.new(held, c.ord - (c.ascii_letter? ? 32 : 0)) if c.ascii_letter? || c.ascii_number?
+    c.ord > 32 && c.ord < 0x10000 ? Chord.new(held, 0, c.ord) : nil
+  end
+
+  def self.function_key(name : String) : Int32?
+    n = name.starts_with?('f') ? name[1, name.bytesize - 1].to_i? : nil
+    n && n >= 1 && n <= 24 ? 0x6F + n : nil
+  end
+
+  # Whether these keys are it. at: where the keyboard has the sign, as VkKeyScanW tells it:
+  # the key's number, and 0x100 for Shift.
+  pub def hit?(key : Int32, held : Int32, at : Int32) : Bool
+    if @sign == 0
+      # The number pad has the digits too.
+      return held == @held && (key == @key || (@key >= 0x30 && @key <= 0x39 && key == @key + 0x30))
+    end
+    # The number pad's, and the key of + without Shift, as = on a US keyboard.
+    return true if held == @held && ((@sign == '+'.ord && (key == 0x6B || key == 0xBB)) || (@sign == '-'.ord && key == 0x6D))
+    at > 0 && key == at & 0xFF && held == @held | (at & 0x100 != 0 ? WITH_SHIFT : 0)
+  end
+end
+
+# A list of them, `none` for an empty one, or nil if one of them is wrong.
+pub def chords(s : String) : Array(Chord)?
+  all = [] of Chord
+  return all if s.strip.downcase == "none"
+  s.split(',').each do |part|
+    c = Chord.read(part)
+    return nil unless c
+    all << c
+  end
+  all
+end

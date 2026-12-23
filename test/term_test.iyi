@@ -2,7 +2,8 @@
 
 module test/term_test
 
-import iytty/palette::{COLOURS, TEXT, BACK, POINTER}
+import std/time::{Time}
+import iytty/palette::{COLOURS, TEXT, BACK, POINTER, colours_of}
 import iytty/term::{Term, CursorShape, MouseAct, MAX_TITLE}
 import iytty/cell::*
 import test/helper::*
@@ -55,6 +56,7 @@ expect_eq text(term(5, 1, "abcde\e[2G\e[2P")), "ade", "DCH"
 expect_eq text(term(5, 1, "abcde\e[2G\e[2@")), "a  bc", "ICH"
 expect_eq text(term(6, 1, "abc\e[2G\e[4hXY\e[4l")), "aXYbc", "insert mode"
 expect_eq text(term(9, 1, "ab\e[3b")), "abbbb", "REP"
+expect_eq text(term(4, 3, "ab\e[65535b")), "abbb|bb|", "REP, no more than a row"
 expect_eq cell(term(5, 1, "\e[44m\e[K"), 3, 0).bg, PALETTE | 4, "erased cells take the background"
 
 # Regions and lines.
@@ -164,6 +166,14 @@ expect t.mouse(MouseAct::Press, 0, 0, 0, false, false).nil?, "the scrollback is 
 expect_eq term(5, 1, "\e]0;Merhaba dünya\ax").title, "Merhaba dünya", "title, BEL"
 expect_eq term(5, 1, "\e]2;t\e\\x").title, "t", "title, ST"
 expect_eq text(term(9, 1, "a\e]8;;http://x\e\\b\e]8;;\e\\\eP1$r0m\e\\\e_x\e\\c")), "abc", "links, DCS and APC show nothing"
+
+t = term(9, 1, "\e]9;9;\"C:\\a;b\"\e\\x\e]9;4;1;50\a")
+expect_eq({t.take_folder, t.take_folder, text(t)}, {"C:\\a;b", nil, "x"}, "a shell tells its folder")
+expect_eq term(5, 3, "eski\r\nPS C:\\ab> dir\e[2D").line_so_far, "PS C:\\ab> d", "the cursor's line up to it, over its rows"
+expect_eq term(5, 3).line_so_far, "", "or nothing"
+t = term(5, 5, "\e]133;A\a\e]133;D;2\a")
+expect_eq({t.take_code, t.take_code}, {2, nil}, "and how a command ended")
+expect_eq term(5, 5, "\e]133;D\a\e]133;D;x\a\e]133\a").take_code, nil, "or not how"
 expect_eq text(term(9, 1, "a\e]0;x\e[1mb")), "ab", "a string cut off by a sequence"
 expect_eq text(term(9, 1, "\e(0lqk\e(Bq")), "┌─┐q", "line drawing"
 expect_eq text(term(9, 1, "\e)0a\u{e}q\u{f}q")), "a─q", "the other set, by SO and SI"
@@ -227,6 +237,22 @@ feed(t, "\e]52;;#{"QUJD" * 30_000}\e\\")
 expect_eq (t.take_copied || "").size, 90_000, "a long text"
 feed(t, "\e]2;#{"a" * 5000}\a")
 expect_eq t.title.size, MAX_TITLE, "a title has an end"
+feed(t, "\e]2;a\u{9B}2J\u{7F}b\u{85}ş\u{202E}\a\e]9;9;C:\\a\u{9C}b\a")
+expect_eq({t.title, t.take_folder}, {"a2Jbş", "C:\\ab"}, "nor control characters, in one byte or two")
+
+# Questions that nobody takes the answers of are not answered without end.
+t = term(5, 1, "\e[c" * 20_000)
+expect t.take_reply.bytesize < 50_000, "so many answers"
+expect_eq feed(t, "\e[5n").take_reply, "\e[0n", "and on it goes once they are taken"
+
+# What takes little room is read in little time: each of these took many seconds.
+{"\e[m" => 100_000, "\r" => 300_000, "\e[m\e[K" => 50_000, "\e[c" => 100_000, "x\e[65535b" => 6000, "漢\e[65535b" => 6000}.each do |s, n|
+  t = term(400, 100, "a line that has been there\r\n" * 3000)
+  from = Time.monotonic
+  feed(t, s * n)
+  took = (Time.monotonic - from).total_milliseconds
+  expect took < 2000, "#{s.inspect} #{n} times: #{took.round.to_i} ms"
+end
 
 # A frame in parts.
 t = term(5, 1, "\e[?2026$p\e[?2026h\e[?2026$p")
@@ -235,3 +261,40 @@ feed(t, "\e[?2026l")
 expect !t.synchronized, "and ends"
 feed(t, "\e[?2026h\ec")
 expect !t.synchronized, "a reset ends it"
+
+# The user's colours and cursor. What a program set stays until it is reset.
+mine = colours_of(Array(UInt32).new(20) { |i| i.to_u32 + 0xF0F000 })
+t = term(5, 1, "\e]4;1;#123456\a\e[5 q")
+t.defaults(mine, CursorShape::Underline)
+expect_eq({t.palette[0], t.palette[1], t.palette[2], t.palette[BACK], t.cursor_shape}, {mine[0], 0x123456_u32, mine[2], mine[BACK], CursorShape::Bar}, "a program's own stay")
+feed(t, "\e]104;1\a\e[0 q\e[?996n")
+expect_eq({t.palette[1], t.cursor_shape, t.take_reply}, {mine[1], CursorShape::Underline, "\e[?997;2n"}, "back to the user's, which are light")
+feed(t, "\e]11;#000000\a\e[2 q\ec")
+expect_eq({t.palette[BACK], t.cursor_shape}, {mine[BACK], CursorShape::Underline}, "a reset")
+
+# The bell, and how much is kept.
+t = term(10, 2)
+expect !t.bell, "silent"
+feed(t, "a\ab")
+expect_eq({t.bell, t.cursor_col}, {true, 2}, "a ring takes no room")
+t.bell = false
+feed(t, "\e]0;title\a")
+expect !t.bell, "the end of a title is none"
+# Long enough for several chunks.
+t = Term.new(100, 5, 10_000)
+long = "-" * 90
+5000.times { |i| feed(t, "\r\n#{i} #{long}") }
+expect t.scrollback.size > 4900, "all of them"
+t.scroll_view(3000)
+t.history = 100
+expect t.scrollback.size >= 100 && t.scrollback.size < 1500 && t.view == 0, "fewer: #{t.scrollback.size}"
+5000.times { |i| feed(t, "\r\n#{i} #{long}") }
+expect t.scrollback.size < 1500, "and no more after that: #{t.scrollback.size}"
+t.history = 0
+expect_eq t.scrollback.size, 0, "none"
+expect_eq line(t, t.top_line), "4995 #{long}", "the screen stays"
+feed(t, "\r\na\r\nb\r\nc")
+expect_eq t.scrollback.size, 0, "none after that"
+t.history = 100
+feed(t, "\r\nd\r\ne\r\nf")
+expect_eq t.scrollback.size, 3, "again"

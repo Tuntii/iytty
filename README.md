@@ -30,12 +30,15 @@
   <img src="assets/demo.gif" width="860" alt="iytty printing colours, scripts and emoji; its lines wrapping anew as the window narrows and widens; vim scrolled by the wheel and clicked; a file of 50,000 lines printed in under half a second and scrolled back">
 </p>
 
-One window, one shell, nothing to set up: a single file of 0.8 MB that needs nothing but
-Windows. There are no tabs, panes, settings, plugins or ligatures.
+Tabs, panes, and nothing that must be set up: a single file of 1 MB that needs nothing but
+Windows. There are no plugins or ligatures.
 
 - **Resizing keeps your text.** Lines wrap anew, those in the scrollback too, the cursor
   stays at its character, and a taller window shows more of what scrolled away. 10,000 lines
   take 0.04 to 2.8 ms.
+- **It tells how things go.** The heart in the title bar has a face for a shell that waits,
+  one for a command that runs and one for a command that failed. A tab behind gets a small
+  heart when its command is done, and a broken one when it failed.
 - **It is the console.** Programs talk to iytty itself; Windows' own console, `conhost.exe`,
   does not run. So everything here works the same on Windows 10.
 - **Full-screen programs work.** vim gets the mouse and scrolls by wheel; hold Shift to
@@ -44,6 +47,8 @@ Windows. There are no tabs, panes, settings, plugins or ligatures.
   letter is in the window 0.1 ms after its key.
 - **Colours and Unicode.** 16, 256 and 24-bit colours; bold, dim, italic, underline, strike
   and inverse; two-cell characters and colour emoji.
+- **Yours.** Colours, 13 themes and your own, a clear or blurred background, the font, the
+  cursor: one text file, and iytty changes as you save it.
 - **One language.** There is no C here: iyi calls the console driver, Direct2D and
   DirectWrite itself.
   The core knows no operating system, so its tests run on Linux as well.
@@ -56,24 +61,44 @@ so Windows may ask before it runs it the first time.
 
 ## Use
 
-`iytty` runs PowerShell. `iytty vim notes.txt` runs that instead.
+`iytty` runs PowerShell, or the shell in your settings. `iytty vim notes.txt` runs that instead,
+and `iytty --version` says which iytty it is. A program without a folder in its name is looked for
+in Windows' own folders and in `PATH`; one in the folder you are in needs `.\` before it, as in
+PowerShell.
 
 | | |
 |---|---|
-| Select | drag; double click for a word, and drag on for more of them |
+| New tab | Ctrl+Shift+T, or the +: your shell, in the folder of the tab in front |
+| Close a tab | its ×, or the middle button, or Ctrl+Shift+W in its only pane; the last one closes the window. If a program runs there, iytty asks first: Enter closes, Esc does not |
+| Another tab | Ctrl+Tab, Ctrl+Shift+Tab; the left Ctrl and Alt with 1 to 8, and 9 for the last |
+| Another pane | Alt+Shift+D where there is more room; Alt+Shift and + to the right, - below |
+| Go to a pane | Alt and the arrow keys, or click it |
+| Size a pane | Alt+Shift and the arrow keys, or drag its edge |
+| Close a pane | Ctrl+Shift+W, or end its shell |
+| Select | drag; double click for a word, three times for a line, and drag on for more of them |
+| Open a link | Ctrl and click |
 | Copy | Ctrl+Shift+C, or right click with a selection |
-| Paste | Ctrl+Shift+V, or right click without one |
-| Scroll | wheel, Shift+PageUp, Shift+PageDown |
+| Paste | Ctrl+Shift+V, or right click without one. Several lines are shown first, as a shell runs each: Enter pastes, Esc does not |
+| Scroll | wheel, Shift+PageUp, Shift+PageDown, or drag the thin bar that is there meanwhile |
+| Find | Ctrl+Shift+F, then type: Enter or the up arrow goes back to older ones, Shift+Enter or the down arrow on to newer ones, Esc is the end |
 | Font size | Ctrl and + or -; Ctrl+0 for the first size |
+| Settings | Ctrl+, opens the file; [docs/settings.md](docs/settings.md) explains each, [docs/stable.md](docs/stable.md) says what stays as it is |
+
+All of these keys can be [changed](docs/settings.md#keys).
 
 A word ends at blanks, quotes, brackets and `` ` , ; | ``, so a path, an address or `file.c:12`
-is one.
+is one. A line is all of it, however many rows it takes.
 
-Every other key goes to the program, Ctrl+C and Ctrl+V too. Shift+Enter is not Enter
-to a program that reads keys, as PowerShell does, or that asks for whole keys (mode 9001).
+With Ctrl held, a link under the mouse is underlined: an `http` or `https` address in the text,
+over the ends of rows too, or what a program made a link (OSC 8). If that says something else
+than where it leads, iytty shows the address. It opens in your browser; anything but the web,
+such as a file, is no link.
+
+Every other key goes to the program, Ctrl+C and Ctrl+V too; with only one tab or pane, those
+for another one as well. Shift+Enter is not Enter to a program that reads keys, as PowerShell does, or that asks for whole keys (mode 9001).
 
 A program that asks for the mouse gets its clicks, drags and wheel; with Shift held they
-stay iytty's, as in the table. On the alternate screen of a program that does not ask, the
+stay iytty's, as in the table: a link opens with Ctrl, Shift and click there. On the alternate screen of a program that does not ask, the
 wheel sends arrow keys, three a notch.
 
 At `cmd`'s prompt, F7 lists the lines typed before: the arrow keys choose one, Enter runs it,
@@ -82,6 +107,10 @@ Left or Right takes it to change it, Esc closes the list. `doskey` macros work.
 Programs may size the window (`mode con cols=100 lines=40`, or `CSI 8 t`), change its colours
 (OSC 4 and 10 to 12) and put text on the clipboard (OSC 52), from the far end of `ssh` too.
 None can read the clipboard.
+
+If iytty itself goes wrong it says so, and leaves what it was in `%APPDATA%\iytty\crash.txt`:
+of help in an [issue](https://github.com/Tuntii/iytty/issues). There is no text of yours in it
+but what a message of iytty's may quote. Nothing is sent anywhere.
 
 ## The console
 
@@ -97,9 +126,10 @@ step.
 
 Microsoft does not document the driver's messages, but the source of its own console, which is
 open, has them: [microsoft/terminal](https://github.com/microsoft/terminal). A future Windows
-could change them. The tests run real programs on Windows Server 2022 and 2025 for every
-change, and were run on Windows 10 (19045) and Windows 11 (26300). On Windows 11 for arm64
-only the console has been tried, not the window.
+could change them. So the tests run real programs on Windows Server 2022 and 2025 for every
+change, and once a week on GitHub's newest server and its Windows 11, which is for arm64; they
+were run on Windows 10 (19045) and Windows 11 (26300) too. Where the driver is another than
+iytty knows, it says so, with the version of Windows and where to tell of it.
 
 Compared with Windows Server 2025's own console, on that Windows:
 
@@ -137,12 +167,16 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
   `screen.iyi` is the grid, `clusters.iyi` has the characters too long for one cell,
   `scrollback.iyi` is the packed history, `reflow.iyi` wraps rows to another width,
   `width.iyi` has the width of each character, `keys.iyi` what keys send, `palette.iyi` the
-  colours, `ink.iyi` puts letters on them, `command.iyi` finds what to run.
+  colours, `links.iyi` finds addresses, `themes.iyi` those of the themes, `ink.iyi` puts letters on them, `settings.iyi`
+  reads the settings file, `shortcuts.iyi` its keys, `command.iyi` finds what to run and what to call it. `bar.iyi` is
+  the title bar, `panes.iyi` how a tab is divided, `question.iyi` the box in which iytty asks, `scroll.iyi` knows how far down a scroll bar is, `find.iyi` looks for text and is the box for that, `shapes.iyi` draws round things, the heart too, and `mood.iyi` knows its face.
 - `iytty/win/`: `driver.iyi` exchanges messages with the console driver, `host.iyi` starts the
   shell and hands its calls to the core, `font.iyi` gets the letters from DirectWrite and
-  emoji from Direct2D, `renderer.iyi` puts frames together in memory, `window.iyi` is the
-  window and its one thread. `iytty.res` is `assets/iytty.ico` as the linker takes it, made
-  by `rc iytty.rc`.
+  emoji from Direct2D, `names.iyi` writes the names in the bar, `renderer.iyi` puts frames
+  together in memory, `shadow.iyi` is the window's shadow, `store.iyi` finds the settings file
+  and notices when it changes, `version.iyi` says the version, `crash.iyi` what went wrong if iytty itself did, `tabs.iyi` answers the shells of all panes by turns, `view.iyi` is what the frame has of one,
+  `window.iyi` is the window and its one thread. `iytty.res` is `assets/iytty.ico` as the
+  linker takes it, made by `rc iytty.rc`.
 
 ## Measured
 
@@ -223,6 +257,15 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
 
 ## Limits
 
+- There are 30 panes at most, in all tabs. Tabs cannot be moved, nor panes to another tab.
+- A program in a window with panes cannot size it.
+- Before it closes a pane, a tab or the window, iytty asks if a program runs there. It does not
+  see what runs inside of `wsl` or on the other side of `ssh`; `ssh` itself counts as a program.
+- PowerShell does not tell Windows which folder it is in; iytty reads it off its usual prompt,
+  `PS C:\Users>`. With another prompt its tab shows no folder, and a new tab opens where the
+  shell was started, unless the prompt tells of it (OSC 9;9).
+- Of a command that is part of the shell itself, such as `dir`, the heart does not know
+  whether it failed.
 - When the window grows, rows come back from the scrollback only to a full screen, and not
   while the view is scrolled back or `cmd` edits a line that takes several rows. The
   alternate screen is not wrapped anew; its program redraws it.
@@ -231,20 +274,25 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
   eight marks at most, and a program that reads the screen back gets it without those that
   do not combine with it.
 - Programs get no mouse events while the view is scrolled back.
+- What you are typing with a Chinese, Japanese or Korean input method is black on white until it
+  is done: Windows draws it, at the cursor, not iytty.
 - The buffer is as large as the window: a program that asks for more rows is told it has them,
   and one that asks for more columns gets a wider window. A window that fills the display keeps
   its size.
 - Escape sequences work for programs that did not ask for them too, where Windows prints them.
-- Blinking and overlined text, links, rectangles, margins at the sides and images are not
+- Blinking and overlined text, rectangles, margins at the sides and images are not
   there.
 - A program that sets the console's font is told it worked, and nothing changes.
 - Git Bash drops the first key typed after a resize, 17 times in 20 here. iytty hands it the
   key; it does the same with no terminal involved.
 - Git for Windows' `cat` (its runtime 3.6.5) leaves out a character every 32 KB, in Windows'
   own console too.
-- There is no selection of a line by triple click and no scroll bar.
-- The font is Cascadia Mono, or Consolas where that is missing. Its size is 12 points again
-  the next time iytty starts.
+- An address that a program wrapped itself, as in a pane of `tmux`, ends where its row does,
+  unless the program made it a link.
+- What Ctrl and + or - changed is gone when iytty is closed; `font-size` in the settings
+  stays.
+- Behind a clear window, blur is Windows' own: on Windows 11 it may be a plain grey, when the
+  window is not in front, on battery, or where transparency effects are off.
 
 ## License
 

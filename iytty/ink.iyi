@@ -123,9 +123,12 @@ pub class Shades
     @asked = Pointer(UInt64).malloc(1_u64 << PAIRS)
   end
 
-  # A cell's w x h pixels: its background, and the ink from that column on.
+  # A cell's w x h pixels: its background, and the ink from that column on. Above their
+  # red colours have how opaque they are, and they are already multiplied by it; `grey` is for
+  # those that are not opaque. 0 there means nothing: such a frame has no use for it.
   pub def paint(ink : Ink, column : Int32, colour : UInt32, under : UInt32, to : UInt32*, stride : Int32, w : Int32, h : Int32) : Nil
-    reds = mixed(colour, under) unless ink.coloured
+    top = under & 0xFF000000_u32
+    reds = mixed(colour, under) unless ink.coloured || (top != 0 && top != 0xFF000000)
     unless reds
       fill(to, stride, w, h, under)
       return blend(ink, colour, to + -column, stride, column, column + w)
@@ -138,7 +141,7 @@ pub class Shades
     ink.h.times do
       s = from
       w.times do |i|
-        to[i] = reds[s[0]].to_u32 << 16 | greens[s[1]].to_u32 << 8 | blues[s[2]]
+        to[i] = top | reds[s[0]].to_u32 << 16 | greens[s[1]].to_u32 << 8 | blues[s[2]]
         s += 3
       end
       from += ink.w * 3
@@ -163,7 +166,7 @@ pub class Shades
     if ink.coloured
       from = ink.bytes.as(UInt32*) + (a - ink.x)
       ink.h.times do
-        n.times { |i| to[i] = over(from[i], to[i]) }
+        n.times { |i| to[i] = over(from[i], to[i]) | (to[i] > 0xFFFFFF ? mix(to[i] >> 24, 255_u32, (from[i] >> 24).unsafe_to_u8) << 24 : 0_u32) }
         from += ink.w
         to += stride
       end
@@ -180,7 +183,10 @@ pub class Shades
         next if s[0] | s[1] | s[2] == 0
         next to[i] = colour if s[0] & s[1] & s[2] == 255
         t = to[i]
-        to[i] = mix(t >> 16 & 0xFF, r, reds[s[0]]) << 16 | mix(t >> 8 & 0xFF, g, greens[s[1]]) << 8 | mix(t & 0xFF, b, blues[s[2]])
+        top = t & 0xFF000000_u32
+        # Text itself is opaque.
+        top = mix(t >> 24, 255_u32, greens[s[1]]) << 24 if top != 0 && top != 0xFF000000
+        to[i] = top | mix(t >> 16 & 0xFF, r, reds[s[0]]) << 16 | mix(t >> 8 & 0xFF, g, greens[s[1]]) << 8 | mix(t & 0xFF, b, blues[s[2]])
       end
       from += ink.w * 3
       to += stride

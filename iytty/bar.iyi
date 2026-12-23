@@ -1,0 +1,247 @@
+# The bar with the heart, the tabs and the window's buttons: where each is and how they look.
+# With tabs at the bottom there is a second one for them.
+
+module iytty/bar
+
+import std/float
+import std/math::{Math}
+import iytty/mood::{Face, Mark}
+import iytty/settings::{Settings, BarColours}
+import iytty/shapes::*
+
+pub enum Part
+  # The bar itself, which moves the window.
+  Bar
+  Tab
+  # The × of a tab, by the tab's number.
+  Close
+  Plus
+  Minimize
+  Maximize
+  Exit
+end
+
+# Something in the bar: which tab it belongs to, and the rectangle that answers the mouse.
+pub struct Spot
+  getter part : Part
+  getter tab : Int32
+  getter x : Float64
+  getter y : Float64
+  getter w : Float64
+  getter h : Float64
+
+  def initialize(@part : Part, @tab : Int32, @x : Float64, @y : Float64, @w : Float64, @h : Float64)
+  end
+
+  pub def has?(px : Float64, py : Float64) : Bool
+    px >= @x && px < @x + @w && py >= @y && py < @y + @h
+  end
+end
+
+# What a tab says, and how wide that is in pixels.
+pub class Label
+  property name : String = ""
+  property folder : String = ""
+  property name_w : Int32 = 0
+  property folder_w : Int32 = 0
+  property mark : Mark = Mark::None
+
+  def initialize
+  end
+end
+
+# In pixels at 100%.
+LEFT   = 14.0
+RIGHT  =  9.0
+GAP    =  4.0
+HEART  = 26.0
+BUTTON = 30.0
+TAB    = 196.0
+# Tabs narrower than this have no ×, but for the one in front.
+NARROW = 90.0
+CROSS  = 20.0
+
+pub class Bar
+  property labels : Array(Label) = [] of Label
+  property front : Int32 = 0
+  property face : Face = Face::Idle
+  # What the mouse is over, and what it pressed.
+  property hot : Tuple(Part, Int32) = {Part::Bar, 0}
+  # The window fills the display.
+  property zoomed : Bool = false
+  # How high the bar is, and the one at the bottom; 0 without one.
+  getter top : Int32 = 0
+  getter low : Int32 = 0
+  getter spots : Array(Spot) = [] of Spot
+
+  def initialize(@s : Settings, @k : Float64)
+  end
+
+  # The settings, and how many pixels there are to one at 100%.
+  pub def use(@s : Settings, @k : Float64) : Nil
+  end
+
+  # Whether the tabs are shown as such, and not only the one's name.
+  def many? : Bool
+    @labels.size > 1
+  end
+
+  pub def lay(@w : Int32, @h : Int32) : Nil
+    shown = many? || (@s.bar_always && !@labels.empty?)
+    @top = shown ? (@s.bar_height * @k).round.to_i : 0
+    @low = many? && @s.tabs_low ? @top : 0
+    @spots = [] of Spot
+    return unless shown
+    high = @top.to_f64
+    # The buttons answer up to the window's corner.
+    right = @w - RIGHT * @k
+    step = (BUTTON + GAP) * @k
+    {Part::Exit, Part::Maximize, Part::Minimize}.each_with_index do |part, i|
+      x = right - step * i - BUTTON * @k - GAP * @k / 2
+      @spots << Spot.new(part, 0, x, 0.0, i == 0 ? @w - x : step, high)
+    end
+    left = @s.heart ? (LEFT + HEART + 11) * @k : LEFT * @k
+    ends = @ends = right - 3 * step - 2 * GAP * @k
+    if many?
+      y = @low > 0 ? (@h - @low).to_f64 : 0.0
+      left = LEFT * @k if @low > 0
+      ends = right if @low > 0
+      each = Math.min((ends - left - step) / @labels.size, (TAB + GAP) * @k)
+      each = Math.max(each, 1.0)
+      @labels.size.times do |i|
+        x = left + each * i
+        cross = CROSS * @k
+        if each > NARROW * @k || (i == @front && each > 2 * cross)
+          @spots << Spot.new(Part::Close, i, x + each - GAP * @k - 5 * @k - cross, y + (high - cross) / 2, cross, cross)
+        end
+        @spots << Spot.new(Part::Tab, i, x, y, each, high)
+      end
+      @spots << Spot.new(Part::Plus, 0, left + each * @labels.size, y, step, high)
+    else
+      x = left + Math.min(wide(@labels[0]) + 10 * @k, Math.max(ends - left - step, 0.0))
+      @spots << Spot.new(Part::Plus, 0, x, 0.0, step, high)
+    end
+  end
+
+  # What is there; the bar itself between the others, and nil in the text.
+  pub def at(x : Int32, y : Int32) : Tuple(Part, Int32)?
+    s = @spots.find { |o| o.has?(x + 0.5, y + 0.5) }
+    return {s.part, s.tab} if s
+    y < @top || y >= @h - @low ? {Part::Bar, 0} : nil
+  end
+
+  def wide(l : Label) : Float64
+    l.name_w + (l.folder.empty? ? 0.0 : 7 * @k + l.folder_w)
+  end
+
+  # Draws both. The block puts text there: what, its left end and the middle of its height,
+  # how much room it has, and its colour.
+  pub def draw(c : Canvas, ground : UInt32, & : String, Float64, Float64, Float64, UInt32 -> Nil) : Nil
+    return if @top == 0
+    p = @s.bar
+    c.fill(0, 0, @w, @top, ground)
+    c.fill(0, @h - @low, @w, @low, ground) if @low > 0
+    middle = @top / 2.0
+    size = Math.min(HEART * @k, @top - 4 * @k)
+    if @s.heart
+      face = @s.faces[@face.value]
+      face = @s.faces[0] if face == "off"
+      c.heart(LEFT * @k, middle - size / 2, size, face, p.heart, p.inside, p.eyes)
+    end
+    unless many? && @low == 0
+      x = @s.heart ? (LEFT + HEART + 11) * @k : LEFT * @k
+      l = @labels[@front]
+      room = @ends - x - (many? ? 0.0 : (BUTTON + GAP) * @k)
+      name(l, x, middle, Math.max(room, 0.0), p.tab_text, p.faint) { |s, tx, ty, w, colour| yield s, tx, ty, w, colour }
+    end
+    # The × of a tab comes on top of it, though the mouse finds it first.
+    (@spots.select { |o| o.part.tab? } + @spots.reject { |o| o.part.tab? }).each do |o|
+      y = o.y + o.h / 2
+      hot = @hot == {o.part, o.tab}
+      case o.part
+      when Part::Tab
+        front = o.tab == @front
+        w = o.w - GAP * @k
+        h = Math.min(BUTTON * @k, o.h - 6 * @k)
+        under = front ? p.tab : hot ? blend(p.ground, p.tab, 120_u32) : ground
+        c.round(o.x, y - h / 2, w, h, Math.min(@s.tab_radius * @k, h / 2), under) if front || hot
+        l = @labels[o.tab]
+        x = o.x
+        # Room for the × on both sides, or the name would not be in the middle.
+        side = Math.min((front || hot) && w > NARROW * @k ? 27 * @k : 12 * @k, w / 6)
+        heart = l.mark.none? ? 0.0 : 19 * @k
+        room = Math.max(w - 2 * side - heart, 0.0)
+        x += side + Math.max((room - wide(l)) / 2, 0.0)
+        unless l.mark.none?
+          c.small_heart(x, y - 6 * @k, 12 * @k, p.heart, l.mark.broken?, under)
+          x += heart
+        end
+        name(l, x, y, room, front ? p.tab_text : p.text, front ? p.text : p.faint) { |s, tx, ty, tw, colour| yield s, tx, ty, tw, colour }
+      when Part::Close
+        next unless o.tab == @front || @hot[1] == o.tab && (@hot[0].tab? || @hot[0].close?)
+        c.round(o.x, o.y, o.w, o.h, o.w / 2, blend(p.tab, p.tab_text, 50_u32)) if hot
+        cross(c, o.x + o.w / 2, y, 3.0, 1.05, hot ? p.tab_text : p.button)
+      else
+        x = o.x + BUTTON * @k / 2 + (o.part.plus? ? 0.0 : GAP * @k / 2)
+        r = Math.min(BUTTON * @k, o.h - 4 * @k) / 2
+        c.round(x - r, y - r, 2 * r, 2 * r, r, o.part.exit? ? p.heart : p.tab) if hot
+        colour = hot ? (o.part.exit? ? 0xFFFFFFFF_u32 : p.tab_text) : o.part.plus? && !many? ? p.plus : p.button
+        icon(c, o.part, x, y, colour)
+      end
+    end
+  end
+
+  # A name and, fainter, its folder: as much of each as there is room for.
+  def name(l : Label, x : Float64, y : Float64, room : Float64, colour : UInt32, faint : UInt32, & : String, Float64, Float64, Float64, UInt32 -> Nil) : Nil
+    w = Math.min(l.name_w.to_f64, room)
+    yield l.name, x, y, w, colour if w >= 1
+    x += w + 7 * @k
+    room -= w + 7 * @k
+    yield l.folder, x, y, Math.min(l.folder_w.to_f64, room), faint if !l.folder.empty? && room > 12 * @k
+  end
+
+  # On whole pixels, or a line of one would be two faint ones.
+  def crisp(v : Float64) : Float64
+    v.floor + 0.5
+  end
+
+  def cross(c : Canvas, x : Float64, y : Float64, arm : Float64, wide : Float64, colour : UInt32) : Nil
+    x = crisp(x)
+    y = crisp(y)
+    a = arm * @k
+    c.lines([[{x - a, y - a}, {x + a, y + a}], [{x - a, y + a}, {x + a, y - a}]], wide * @k, colour)
+  end
+
+  def icon(c : Canvas, part : Part, x : Float64, y : Float64, colour : UInt32) : Nil
+    x = crisp(x)
+    y = crisp(y)
+    wide = Math.max(1.1 * @k, 1.0)
+    case part
+    when Part::Plus
+      a = 5 * @k
+      c.lines([[{x - a, y}, {x + a, y}], [{x, y - a}, {x, y + a}]], wide, colour)
+    when Part::Minimize
+      a = 5 * @k
+      c.lines([[{x - a, y}, {x + a, y}]], wide, colour)
+    when Part::Maximize
+      a = (4.5 * @k).round + 0.5
+      if @zoomed
+        # Two windows, of the one behind only what is seen.
+        b = (2 * @k).round
+        c.ring(x - a, y - a + b, 2 * a - b, 2 * a - b, 1.5 * @k, wide, colour)
+        c.lines([[{x - a + b + 1, y - a + wide / 2}, {x + a - 1.5 * @k, y - a + wide / 2}, {x + a - wide / 2, y - a + 1.5 * @k}, {x + a - wide / 2, y + a - b - 1}]], wide, colour)
+      else
+        c.ring(x - a, y - a, 2 * a, 2 * a, 2 * @k, wide, colour)
+      end
+    else
+      cross(c, x, y, 4.5, 1.1, colour)
+    end
+  end
+
+  @s : Settings
+  @k : Float64
+  @w : Int32 = 0
+  @h : Int32 = 0
+  # Where the window's buttons begin.
+  @ends : Float64 = 0.0
+end

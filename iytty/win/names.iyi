@@ -1,0 +1,121 @@
+# The names in the bar: the user's window font, smoothed in grey.
+
+@[Unsafe("reads GDI's pixels through pointers")]
+module iytty/win/names
+
+import std/float
+import std/math::{Math}
+import std/slice::{Slice}
+import github.com/tuntii/kilim/kilim/win32::{wide}
+import iytty/shapes::{Canvas}
+import iytty/win/font::{Sheet}
+
+@[Link("gdi32")]
+@[Link("user32")]
+lib ::LibNames
+  fun CreateFontW(height : Int32, width : Int32, escapement : Int32, orientation : Int32, weight : Int32, italic : UInt32, underline : UInt32, strike : UInt32, charset : UInt32,
+                  precision : UInt32, clip : UInt32, quality : UInt32, pitch : UInt32, face : UInt16*) : Void*
+  fun SetTextColor(dc : Void*, colour : UInt32) : UInt32
+  fun SetBkColor(dc : Void*, colour : UInt32) : UInt32
+  fun GetGlyphIndicesW(dc : Void*, text : UInt16*, count : Int32, into : UInt16*, how : UInt32) : UInt32
+  fun GetTextExtentPointI(dc : Void*, glyphs : UInt16*, count : Int32, size : LibWin::Point*) : Int32
+  fun ExtTextOutW(dc : Void*, x : Int32, y : Int32, how : UInt32, clip : LibWin::RectI*, text : UInt16*, count : UInt32, gaps : Int32*) : Int32
+  fun DrawTextW(dc : Void*, text : UInt16*, count : Int32, into : LibWin::RectI*, how : UInt32) : Int32
+end
+
+# DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX
+LINE = 0x824_u32
+DT_CALCRECT = 0x400_u32
+DT_END_ELLIPSIS = 0x8000_u32
+FW_NORMAL = 400
+DEFAULT_CHARSET = 1_u32
+ANTIALIASED_QUALITY = 4_u32
+GGI_MARK_NONEXISTING_GLYPHS = 1_u32
+ETO_GLYPH_INDEX = 0x10_u32
+# From here on letters may need others of their own shape next to each other.
+SHAPED = 0x250
+
+pub class Names
+  # In points, for a display of that DPI.
+  def initialize(@face : String, points : Float64, dpi : UInt32)
+    @high = (points * dpi / 72).round.to_i
+    @font = LibNames.CreateFontW(-@high, 0, 0, 0, FW_NORMAL, 0_u32, 0_u32, 0_u32, DEFAULT_CHARSET, 0_u32, 0_u32, ANTIALIASED_QUALITY, 0_u32, wide(@face).to_unsafe)
+    @sheet = Sheet.new(@high * 30, @high * 2)
+    ready
+  end
+
+  # The font's name and how high it is, for what others draw between the letters.
+  pub def like : Tuple(String, Int32)
+    {@face, @high}
+  end
+
+  def ready : Nil
+    LibWin.SelectObject(@sheet.dc, @font)
+    LibNames.SetTextColor(@sheet.dc, 0xFFFFFF_u32)
+    LibNames.SetBkColor(@sheet.dc, 0_u32)
+  end
+
+  pub def close : Nil
+    @sheet.close
+    LibWin.DeleteObject(@font)
+  end
+
+  # How wide that is, in pixels.
+  pub def width(s : String) : Int32
+    return 0 if s.empty?
+    g = glyphs(s)
+    return extent(g).x if g
+    r = LibWin::RectI.new
+    LibNames.DrawTextW(@sheet.dc, wide(s).to_unsafe, -1, pointerof(r), LINE | DT_CALCRECT)
+    r.right
+  end
+
+  # What the font draws for a text that is one letter after the other. nil: Windows has to look
+  # at it, and loads what it does that with, which takes 3 ms the first time.
+  def glyphs(s : String) : Slice(UInt16)?
+    s.each_char { |c| return nil if c.ord >= SHAPED }
+    g = Slice(UInt16).new(s.size, 0_u16)
+    LibNames.GetGlyphIndicesW(@sheet.dc, wide(s).to_unsafe, g.size, g.to_unsafe, GGI_MARK_NONEXISTING_GLYPHS)
+    g.size.times { |i| return nil if g[i] == 0xFFFF }
+    g
+  end
+
+  def extent(g : Slice(UInt16)) : LibWin::Point
+    size = LibWin::Point.new
+    LibNames.GetTextExtentPointI(@sheet.dc, g.to_unsafe, g.size, pointerof(size))
+    size
+  end
+
+  # Puts it there, the middle of its height at y; what is wider than w ends with dots.
+  pub def draw(c : Canvas, s : String, x : Float64, y : Float64, w : Float64, colour : UInt32) : Nil
+    n = w.ceil.to_i
+    if n > @sheet.w
+      @sheet.close
+      @sheet = Sheet.new(n, @high * 2)
+      ready
+    end
+    r = LibWin::RectI.new
+    r.right = n
+    r.bottom = @sheet.h
+    # In white on black each pixel is as light as it is covered.
+    (@sheet.w * @sheet.h).times { |i| @sheet.pixels[i] = 0_u32 }
+    g = glyphs(s)
+    size = g ? extent(g) : LibWin::Point.new
+    if g && size.x <= n
+      LibNames.ExtTextOutW(@sheet.dc, 0, (@sheet.h - size.y) // 2, ETO_GLYPH_INDEX, Pointer(LibWin::RectI).new(0_u64), g.to_unsafe, g.size.to_u32, Pointer(Int32).new(0_u64))
+    else
+      LibNames.DrawTextW(@sheet.dc, wide(s).to_unsafe, -1, pointerof(r), LINE | DT_END_ELLIPSIS)
+    end
+    LibGlyphs.GdiFlush
+    left = x.round.to_i
+    top = y.round.to_i - @high
+    @sheet.h.times do |row|
+      from = @sheet.pixels + row * @sheet.w
+      Math.min(n, @sheet.w).times { |i| c.put(left + i, top + row, from[i] & 0xFF, colour) }
+    end
+  end
+
+  @high : Int32
+  @font : Void*
+  @sheet : Sheet
+end

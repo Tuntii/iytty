@@ -1,0 +1,236 @@
+# What no program means to send: numbers without end, strings that nobody closes, text that is no
+# text, addresses and settings files made of noise. iytty goes on, soon and in as much memory as
+# before, and what comes out of it, for the shell, the clipboard, the title and the browser, is
+# never of another kind.
+#
+# Some of it runs each time. With IYTTY_STORM=600 it goes on for so many seconds, from the seed
+# IYTTY_SEED on.
+
+module test/storm_test
+
+import std/gc::{GC}
+import std/math::{Math}
+import std/regex::{Regex}
+import std/slice::{Slice, Bytes}
+import std/text
+import std/time::{Time}
+import iytty/cell::*
+import iytty/links::{authority}
+import iytty/settings::{Settings, KEYS, plain}
+import iytty/term::{Term, Place, MAX_TITLE}
+import test/helper::*
+
+NUMBERS = ["", "0", "1", "2", "3", "5", "7", "8", "9", "10", "11", "12", "22", "23", "38", "48", "52", "58", "104", "110", "112", "133", "200", "255", "256", "777", "996", "1003", "1006", "1049", "1337", "2004", "2026", "9001",
+           "65535", "65536", "99999", "2147483647", "2147483648", "4294967295", "4294967296", "18446744073709551616", "9" * 40, "-1", "+1", "007", "1e9", "0x10", " 1"]
+# What strings are made of.
+BITS = [";", ";", ";", ":", "?", ";?", "#fff", "#123456", "#é23", "#", "rgb:", "rgb:1/2/3", "rgb:ffff/ffff/ffff", "rgb:12345/1/1", "rgb://", "D", "A", "0", "9;", "id=1", "id=", "C:\\", "C:\\a\"b", "\\\\host\\x", "\u{202E}", "\u{85}", "\u{7F}",
+        "https://", "http://", "HTTPS://a.b/c", "https://a.b/", "javascript:alert(1)", "file:///c:/x.exe", "@", "\\", "\"", "'", " ", "%", "\r", "\n", "\t", "c", "p", "TWVy", "aGk=", "====", "$q", "m", "r", " q", "+q544e", "漢", "é", "👨\u{200D}👩", "[", "]"]
+# Text that is none.
+BROKEN = [[0xC0, 0x80], [0xC1, 0xBF], [0xE0, 0x80, 0x80], [0xE0, 0x9F, 0xBF], [0xED, 0xA0, 0x80], [0xED, 0xBF, 0xBF], [0xF0, 0x80, 0x80, 0x80], [0xF0, 0x8F, 0xBF, 0xBF], [0xF4, 0x90, 0x80, 0x80], [0xF5, 0x80], [0xFF], [0xFE], [0x80], [0xBF, 0xBF],
+          [0xE2, 0x82], [0xF0, 0x9F], [0xF0, 0x9F, 0x98], [0xC3], [0xC3, 0x1B], [0xE2, 0x1B, 0x5B], [0xF0, 0x9F, 0x0A], [0xC2, 0x9B], [0xC2, 0x90], [0xC2, 0x9D], [0xEF, 0xBF, 0xBE], [0xEF, 0xBB, 0xBF], [0xF4, 0x8F, 0xBF, 0xBF]]
+MARKS = ["", "", "?", ">", "=", "<", "??", "?>"]
+MIDDLES = ["", "", "", "", " ", "!", "$", "\"", "'", "*", "#", "$$", "/"]
+ENDS = ["\a", "\a", "\e\\", "\e\\", "", "\e", "\u{18}", "\u{1A}", "\e[", "\e]"]
+
+def add(all : Array(UInt8), s : String) : Nil
+  s.each_byte { |b| all << b }
+end
+
+def any(r : Dice, of : Array(String)) : String
+  of[r.below(of.size)]
+end
+
+# One thing of it.
+def gust(r : Dice, all : Array(UInt8)) : Nil
+  case r.below(12)
+  when 0, 1, 2
+    add(all, "\e[" + any(r, MARKS))
+    r.below(r.below(9) == 0 ? 60 : 5).times { |i| add(all, any(r, [";", ";", ":"])) if i > 0; add(all, any(r, NUMBERS)) }
+    add(all, any(r, MIDDLES))
+    all << (0x40 + r.below(0x3F)).to_u8
+  when 3, 4
+    add(all, "\e]" + any(r, NUMBERS) + ";")
+    inside(r, all)
+  when 5
+    # A link, and text in it.
+    add(all, "\e]8;" + any(r, ["", "id=1", "id=#{"x" * r.below(3000)}", ";", ":::"]) + ";" + any(r, ["https://", "http://", "HTTP://", "https:", "", "file://", "ftp://"]))
+    inside(r, all)
+    r.below(20).times { all << (32 + r.below(95)).to_u8 }
+    add(all, "\e]8;;\a") if r.below(2) == 0
+  when 6
+    add(all, any(r, ["\eP", "\eP$q", "\eP+q", "\eP1$t", "\eX", "\e^", "\e_", "\e_G"]))
+    inside(r, all)
+  when 7
+    add(all, "\e]52;" + any(r, ["c", "", "p", "cs0", ";"]) + ";" + any(r, ["", "?"]))
+    n = r.below(r.below(9) == 0 ? 6000 : 40)
+    n.times { add(all, any(r, ["TWVy", "aGk", "AAAA", "=", "\n", "4oCu", "DQo="])) }
+    add(all, any(r, ENDS))
+  when 8, 9
+    (1 + r.below(4)).times { BROKEN[r.below(BROKEN.size)].each { |b| all << b.to_u8 } }
+  when 10
+    (1 + r.below(12)).times { all << r.below(256).to_u8 }
+  else
+    noise(r, 30).each { |b| all << b }
+  end
+end
+
+def inside(r : Dice, all : Array(UInt8)) : Nil
+  r.below(r.below(20) == 0 ? 400 : 9).times do
+    case r.below(5)
+    when 0 then add(all, any(r, NUMBERS))
+    when 1 then all << r.below(256).to_u8
+    when 2 then r.below(r.below(9) == 0 ? 2500 : 9).times { all << (32 + r.below(95)).to_u8 }
+    else        add(all, any(r, BITS))
+    end
+  end
+  add(all, any(r, ENDS))
+end
+
+def cut(a : Array(UInt8), from : Int32, n : Int32) : Bytes
+  Slice(UInt8).new(n) { |i| a[from + i] }
+end
+
+# What the shell may be told: these answers and nothing else, no text that came from a program.
+ANSWERS = Regex.compile("(?:\\x1B\\[[?>]?[0-9;]*\\$?[Rcnyt]|\\x1B\\](?:4;[0-9]{1,3}|1[012]);rgb:[0-9a-f]{4}/[0-9a-f]{4}/[0-9a-f]{4}\\x1B\\\\|\\x1BP(?:0\\$r|1\\$r[0-9;:]*(?:m|r| q)|>\\|iytty)\\x1B\\\\)*")
+WEB     = Regex.compile("https?://[-A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%]+")
+
+def control?(c : Char) : Bool
+  o = c.ord
+  o < 0x20 || (o >= 0x7F && o < 0xA0)
+end
+
+def well(t : Term, r : Dice, what : String) : Nil
+  expect t.cursor_col >= 0 && t.cursor_col < t.cols && t.screen.y < t.rows, "#{what}: the cursor"
+  n = t.top_line
+  while n < t.top_line + t.rows
+    cells = t.line(n)
+    expect_eq cells.size, t.cols, "#{what}: a line's size"
+    t.cols.times do |x|
+      a = cells[x].attr
+      expect x + 1 < t.cols && cells[x + 1].attr & TAIL != 0, "#{what}: a left half alone" if a & WIDE != 0
+      expect x > 0 && cells[x - 1].attr & WIDE != 0, "#{what}: a right half alone" if a & TAIL != 0
+    end
+    n += 1
+  end
+  expect t.title.bytesize <= 3 * MAX_TITLE && !t.title.chars.any? { |c| control?(c) || c == '\u{202E}' }, "#{what}: the title"
+  4.times do
+    w = t.link(Place.new(t.top_line + r.below(t.rows), r.below(t.cols)))
+    next unless w
+    expect WEB.match?(w.to.downcase), "#{what}: an address"
+    expect !w.b.before?(w.a), "#{what}: a link's ends"
+  end
+end
+
+def storm(seed : Int32) : Nil
+  r = Dice.new((seed + 1).to_u64 &* 0xC2B2AE3D27D4EB4F_u64 | 1_u64)
+  cols = 2 + r.below(r.below(30) == 0 ? 999 : 90)
+  rows = 1 + r.below(r.below(30) == 0 ? 200 : 24)
+  what = "seed #{seed}"
+  whole = Term.new(cols, rows, 300)
+  parts = Term.new(cols, rows, 300)
+  6.times do
+    all = [] of UInt8
+    from = r.below(10) == 0 ? 20_000 : 1500
+    while all.size < from
+      gust(r, all)
+    end
+    whole.feed(cut(all, 0, all.size))
+    at = 0
+    while at < all.size
+      n = Math.min(1 + r.below(r.below(3) == 0 ? 2 : 90), all.size - at)
+      parts.feed(cut(all, at, n))
+      at += n
+    end
+    said = whole.take_reply
+    expect ANSWERS.match?(said), "#{what}: an answer"
+    copied = whole.take_copied
+    folder = whole.take_folder
+    expect copied.nil? || (!copied.empty? && !copied.includes?("\0")), "#{what}: copied"
+    expect folder.nil? || !folder.chars.any? { |c| control?(c) || c == '"' }, "#{what}: a folder"
+    expect_eq({parts.take_reply == said, parts.take_copied == copied, parts.take_folder == folder, parts.take_wanted == whole.take_wanted, parts.take_code == whole.take_code}, {true, true, true, true, true}, "#{what}: what it says, in pieces")
+    expect_eq({parts.title == whole.title, parts.palette == whole.palette, text(parts) == text(whole)}, {true, true, true}, "#{what}: how it looks, in pieces")
+    well(whole, r, what)
+    if r.below(3) == 0
+      cols = 2 + r.below(90)
+      rows = 1 + r.below(24)
+      [whole, parts].each { |t| t.resize(cols, rows) }
+      well(whole, r, what)
+    end
+    whole.scroll_view(r.below(200))
+    well(whole, r, what)
+    whole.select(Place.new(whole.oldest, 0), Place.new(whole.newest, cols - 1))
+    whole.selected_text
+    whole.line_so_far
+    whole.deselect
+    whole.scroll_view(-1000)
+  end
+end
+
+# A settings file that somebody else's hands were in.
+def scrawl(r : Dice) : String
+  all = [] of UInt8
+  r.below(40).times do
+    key = r.below(8) == 0 ? any(r, BITS) : KEYS[r.below(KEYS.size)][0]
+    key = "theme" if r.below(20) == 0
+    add(all, any(r, ["", "", "", " ", "#", "\t"]) + key + any(r, [" = ", " = ", "=", "", "==", " =", "\0="]))
+    case r.below(8)
+    when 0 then add(all, any(r, NUMBERS))
+    when 1 then add(all, any(r, ["inf", "nan", "-inf", "-0", "1e400", "1e-400", ".", "1.", "1,5", "none", "off", "on"]))
+    when 2 then inside(r, all)
+    when 3 then add(all, any(r, ["ctrl+", "+", "ctrl++", "++", ",", "ctrl+ctrl+a", "ctrl+f99", "ctrl+f999999999999", "ctrl+漢", "ctrl+👨", "ctrl+\u{0}", ",,ctrl+a", "alt+shift+", "İ", "ctrl+İ"]))
+    when 4 then add(all, any(r, ["^_^", "^", "漢_漢", "___", "\"", "\"\"\"", "nord", "Nord", "..\\x", "con", "x" * 300]))
+    when 5 then (1 + r.below(9)).times { all << r.below(256).to_u8 }
+    else        add(all, KEYS[r.below(KEYS.size)][1])
+    end
+    add(all, any(r, ["\n", "\n", "\r\n", "\r", "\n\n", "\0\n"]))
+  end
+  case r.below(8)
+  when 0
+    # UTF-16, or what says so.
+    wide = [0xFF_u8, 0xFE_u8]
+    all.each { |b| wide << b << (r.below(50) == 0 ? r.below(256).to_u8 : 0_u8) }
+    wide.pop if r.below(2) == 0
+    all = wide
+  when 1 then all = [0xEF_u8, 0xBB_u8, 0xBF_u8] + all
+  when 2 then all = [0xFE_u8, 0xFF_u8] + all
+  end
+  String.new(cut(all, 0, all.size))
+end
+
+def settings(seed : Int32) : Nil
+  r = Dice.new((seed + 1).to_u64 &* 0x9FB21C651E98DF25_u64 | 1_u64)
+  what = "settings #{seed}"
+  raw = scrawl(r)
+  theme = scrawl(r)
+  s = Settings.read(plain(raw)) { |name| name.size > 200 || r.below(2) == 0 ? nil : plain(theme) }
+  expect raw.bytesize < 6 || !plain(raw).empty?, "#{what}: nothing is said of what cannot be read"
+  s.problems.each { |p| expect p.starts_with?("settings.txt, line ") || p.includes?(".txt, line "), "#{what}: what it says" }
+  s.problems.each { |p| expect p.size < 700, "#{what}: it says too much" }
+  expect s.cols >= 10 && s.cols <= 1000 && s.rows >= 2 && s.rows <= 500 && s.history >= 0 && s.history <= 1_000_000, "#{what}: sizes"
+  expect s.opacity >= 0 && s.opacity <= 1 && s.font_size >= 1 && s.font_size <= 200 && s.line_height >= 0.8 && s.line_height <= 3, "#{what}: numbers"
+  expect !s.fonts.empty? && !s.shell.empty? && s.faces.size == 3, "#{what}: names"
+  s.action(r.below(256), r.below(8)) { |c| c }
+  s.bar
+end
+
+seconds = (Program.env("IYTTY_STORM") || "0").to_i
+seed = (Program.env("IYTTY_SEED") || "0").to_i
+if seconds > 0
+  from = Time.monotonic
+  slow = 0.0
+  until (Time.monotonic - from).total_seconds > seconds
+    puts "at #{seed}, #{GC.stats.mapped_bytes >> 20} MB" if seed % 200 == 0
+    t = Time.monotonic
+    storm(seed)
+    took = (Time.monotonic - t).total_milliseconds
+    puts "seed #{seed}: #{took.round.to_i} ms" if took > 1000 || took > slow
+    slow = Math.max(slow, took)
+    5.times { |i| settings(seed &* 5 &+ i) }
+    seed += 1
+  end
+  puts "storm: #{seed} seeds"
+else
+  60.times { |i| storm(i) }
+  300.times { |i| settings(i) }
+end
+puts "storm: ok"

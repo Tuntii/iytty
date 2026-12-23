@@ -8,6 +8,7 @@ module iytty/console
 import std/math::{Math}
 import std/slice::{Slice, Bytes}
 import iytty/cell::*
+import iytty/clusters::{Clusters}
 import iytty/codepage::{first_page, page?, lead?, units, bytes, utf8, push, UTF8}
 import iytty/input::*
 import iytty/keys::{key_record}
@@ -15,7 +16,7 @@ import iytty/line::{Line, HISTORY}
 import iytty/macros::{Macros}
 import iytty/palette::{COLOURS, TEXT, BACK}
 import iytty/screen::{Screen}
-import iytty/term::{Term}
+import iytty/term::{Term, CursorShape}
 import iytty/width::{width}
 
 OK          = 0
@@ -41,6 +42,8 @@ BYTE = 0x10000_u32
 
 # A window with fewer columns is none a program wants to be seen.
 LEAST_COLS = 8
+# So many events may wait for a program before the terminal's own answers do not join them.
+MOST_UNREAD = 65_536
 
 # Events for programs, as Windows numbers them.
 pub CTRL_C     = 0
@@ -129,9 +132,10 @@ pub class Console
   # The columns and rows a window can have on this display.
   property largest : Tuple(Int32, Int32)
 
-  def initialize(cols : Int32, rows : Int32)
+  # Consoles that are drawn by the same renderer share their clusters.
+  def initialize(cols : Int32, rows : Int32, clusters : Clusters = Clusters.new)
     @input = Input.new
-    @main = Buffer.new(INPUT + 1, Term.new(cols, rows))
+    @main = Buffer.new(INPUT + 1, Term.new(cols, rows, clusters: clusters))
     @main.handles = 1
     @active = @main
     @buffers = [@main]
@@ -148,6 +152,18 @@ pub class Console
 
   pub def term : Term
     @active.term
+  end
+
+  # The user's colours and cursor, for every screen (see `Term#defaults`).
+  pub def defaults(@colours : Array(UInt32), @shape : CursorShape) : Nil
+    @buffers.each { |b| b.term.defaults(@colours, @shape) }
+  end
+
+  # The lines its first screen keeps; others have none.
+  getter history : Int32 = 10_000
+
+  pub def history=(@history : Int32) : Nil
+    @main.term.history = @history
   end
 
   # ---- Programs and handles ----
@@ -175,6 +191,7 @@ pub class Console
     when 1 then return INPUT
     when 3
       b = Buffer.new(@buffers.max_by { |x| x.id }.id + 1, Term.new(term.cols, term.rows, 0, term.clusters))
+      b.term.defaults(@colours, @shape)
       @buffers << b
     when 2, 4
       # GENERIC_READ alone is the input.
@@ -227,6 +244,11 @@ pub class Console
 
   pub def paste(text : String) : Nil
     @input.type(term.paste(text))
+  end
+
+  # Whether a program waits for the user: for a key or a line.
+  pub def asks? : Bool
+    !@waiting.empty?
   end
 
   # Whether a program reads the mouse as records. With quick edit on, it is the user's.
@@ -306,7 +328,9 @@ pub class Console
       data = into[0, n]
     end
     t.feed(b.mode & (PROCESSED_OUTPUT | VT_OUTPUT) == PROCESSED_OUTPUT | VT_OUTPUT ? data : pictured(data, b.mode & PROCESSED_OUTPUT == 0))
-    @input.write(t.take_reply)
+    said = t.take_reply
+    # A program that asks and never reads would fill the memory.
+    @input.write(said) if @input.records.size < MOST_UNREAD
     size = t.take_wanted
     window_size(size[0], size[1]) if size
     true
@@ -1129,6 +1153,8 @@ pub class Console
   @main : Buffer
   @buffers : Array(Buffer)
   @waiting : Array(Waiting)
+  @colours : Array(UInt32) = COLOURS
+  @shape : CursorShape = CursorShape::Block
   # The line under way and the read it is for.
   @line : Line? = nil
   @reading : UInt64 = 0_u64

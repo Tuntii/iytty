@@ -6,55 +6,87 @@ module iytty/win/renderer
 
 import std/float
 import std/math::{Math}
+import std/slice::{Slice}
+import iytty/bar::{Bar}
 import iytty/cell::*
 import iytty/clusters::{Clusters}
-import iytty/palette::{colours, BACK, POINTER, SELECTION}
-import iytty/term::{Term, CursorShape}
+import iytty/find::{Find}
+import iytty/links::{authority}
+import iytty/panes::{Rect}
+import iytty/palette::{colours, BACK, POINTER, POINTER_TEXT, SELECTION, SELECTED_TEXT, NONE}
+import iytty/question::{Area, Question}
+import iytty/scroll::{thumb}
+import iytty/settings::{Settings}
+import iytty/shapes::{Canvas, away, blend, cover}
+import iytty/term::{Term, CursorShape, MAX_COLS}
 import iytty/win/font::{Font, Sheet}
+import iytty/win/names::{Names}
+import iytty/win/view::{View, Look, SHIFT}
 
-PADDING = 6_f32
 SRCCOPY = 0x00CC0020_u32
 
 # Look#what is a character, from bit 21 on what its cell's attributes add to it (none of
 # them in bits 27 and 28), and there a cursor, if it is not the block of a focused window.
 STYLE  = BOLD | ITALIC | UNDERLINE | STRIKE | WIDE | TAIL
-SHIFT  = 21
 LETTER = (1_u32 << SHIFT) - 1
 LINES  = (UNDERLINE | STRIKE) << SHIFT
 BOX    = 1_u32 << 27
 BAR    = 2_u32 << 27
 FLOOR  = 3_u32 << 27
+# Above a colour's red. Windows heeds it once a window was not opaque, and from then on.
+OPAQUE = 0xFF000000_u32
+# Where a link leads: from its box to the window's edge, the most it is wide, the room at its
+# sides and the height of a line, at 100%.
+TOLD_EDGE =   8.0
+TOLD_MOST = 900.0
+TOLD_PAD  =  12.0
+TOLD_LINE =  20.0
+# From a scroll bar to its pane's edge, beyond what sizes the window, and its height at least.
+SLIDE_EDGE  =  6.0
+SLIDE_LEAST = 24.0
 
 @[Link("gdi32")]
 lib ::LibGdi
   fun BitBlt(to : Void*, x : Int32, y : Int32, w : Int32, h : Int32, from : Void*, from_x : Int32, from_y : Int32, how : UInt32) : Int32
 end
 
-# All that a cell's pixels depend on.
-struct Look
-  # A two-cell character's right half has the character and style of its left, and TAIL.
-  getter what : UInt32
-  getter fg : UInt32
-  getter bg : UInt32
-
-  def initialize(@what : UInt32, @fg : UInt32, @bg : UInt32)
+# A line in parts of at most that many characters, between words where that is possible.
+pub def wrap(line : String, most : Int32) : Array(String)
+  parts = [] of String
+  rest = line.chars
+  while rest.size > most
+    n = most
+    while n > 0 && rest[n] != ' '
+      n -= 1
+    end
+    n = most if n == 0
+    parts << rest[0, n].join
+    n += 1 if rest[n] == ' '
+    rest = rest[n, rest.size - n]
   end
-
-  def attr : UInt32
-    @what >> SHIFT
-  end
+  parts << rest.join
 end
 
 pub class Renderer
-  getter padding : Int32 = 0
+  # Between the window's sides and the text of a terminal that has it for itself: left and
+  # right, above, and below.
+  getter pad_x : Int32 = 0
+  getter pad_y : Int32 = 0
+  getter pad_low : Int32 = 0
   # The frame.
   getter sheet : Sheet
+  # The bar above the text, and that below it. There is none until it has a tab's label.
+  getter bar : Bar
+  # The room between panes.
+  property cuts : Array(Rect) = [] of Rect
+  # What the window asks, if anything, over all of it.
+  getter question : Question? = nil
 
-  def initialize(@hwnd : Void*, dpi : UInt32, @font : Font = Font.new(dpi))
-    @padding = (PADDING * dpi / 96).round.to_i
+  def initialize(@hwnd : Void*, @dpi : UInt32, @font : Font = Font.new(dpi), @s : Settings = Settings.new)
+    @bar = Bar.new(@s, @dpi / 96.0)
+    @names = Names.new(@s.bar_font, @s.bar_font_size, @dpi)
+    pad
     @sheet = Sheet.new(1, 1)
-    @shown = Pointer(Look).new(0_u64)
-    @reach = Pointer(UInt8).new(0_u64)
   end
 
   pub def cell_w : Int32
@@ -65,6 +97,172 @@ pub class Renderer
     @font.cell_h
   end
 
+  # The font next to where the next letter goes: the find box's or the terminal's.
+  pub def like : Tuple(String, Int32)
+    @find ? @names.like : @font.like
+  end
+
+  # Whether one of the user's fonts is installed.
+  pub def font? : Bool
+    @font.found
+  end
+
+  def pad : Nil
+    @side_x, @side_y, @side_low, @inner_x, @inner_y, @gap = {@s.pad_x, @s.pad_top, @s.pad_low, @s.inner_x, @s.inner_y, @s.gap}.map { |n| (n * k).round.to_i }
+    @side_x = @inner_x if @s.cards
+    @side_y = @side_low = @inner_y if @s.cards
+    # A line is all that is between two panes.
+    @gap = Math.max(k.round.to_i, 1) unless @s.cards
+    @pad_x = @side_x + (@s.cards ? @gap : 0)
+    @pad_y = @side_y + @bar.top
+    @pad_low = @side_low + @bar.low + (@s.cards ? @gap : 0)
+  end
+
+  # The window without the bars, and around cards without their margin: here the panes are.
+  pub def area : Rect
+    m = @s.cards ? @gap : 0
+    Rect.new(m, @bar.top, Math.max(@sheet.w - 2 * m, 0), Math.max(@sheet.h - @bar.top - @bar.low - m, 0))
+  end
+
+  # Puts a view into that room. Gives the columns and rows that fit there.
+  pub def seat(v : View, room : Rect) : Tuple(Int32, Int32)
+    a = area
+    # Next to another pane there is other room than at the window's sides.
+    x = room.x > a.x ? @inner_x : @side_x
+    y = room.y > a.y ? @inner_y : @side_y
+    right = room.x + room.w < a.x + a.w ? @inner_x : @side_x
+    low = room.y + room.h < a.y + a.h ? @inner_y : @side_low
+    v.room = room
+    v.x = room.x + x
+    v.y = room.y + y
+    {Math.max((room.w - x - right) // cell_w, 1), Math.max((room.h - y - low) // cell_h, 1)}
+  end
+
+  # Pixels to one at 100%.
+  pub def k : Float64
+    @dpi / 96.0
+  end
+
+  def names_anew : Nil
+    @bar.use(@s, k)
+    @names.close
+    @names = Names.new(@s.bar_font, @s.bar_font_size, @dpi)
+  end
+
+  # Finds the bar's parts anew after a change of its tabs or the window. True if the text has
+  # more or less room now.
+  pub def lay : Bool
+    b = @bar
+    b.labels.each do |l|
+      l.name_w = @names.width(l.name)
+      l.folder_w = @names.width(l.folder)
+    end
+    was = {b.top, b.low}
+    b.lay(@sheet.w, @sheet.h)
+    pad
+    was != {b.top, b.low}
+  end
+
+  # Whether the window has a line around it, and round corners.
+  pub def frame(@line : Bool, @round : Bool) : Nil
+    edge
+  end
+
+  pub def use(@s : Settings) : Nil
+    @font.use(@s)
+    names_anew
+    pad
+    edge
+    @all = true
+  end
+
+  # Lines for the user over the last rows, until there are none.
+  pub def note=(@said : Array(String)) : Nil
+    @note.clear
+    @note_cols = 0
+    @all = true
+  end
+
+  pub def note? : Bool
+    !@said.empty?
+  end
+
+  # They as rows of a pane that wide.
+  def note(cols : Int32) : Array(Slice(Cell))
+    return @note if cols == @note_cols
+    @note_cols = cols
+    @note.clear
+    @said.each do |l|
+      wrap(l, Math.max(cols - 2, 1)).each do |part|
+        cells = part.chars.map { |c| Cell.new(c.ord.to_u32, INVERSE) }
+        @note << Slice(Cell).new(cols) { |x| x > 0 && x <= cells.size ? cells[x - 1] : Cell.new(0_u32, INVERSE) }
+      end
+    end
+    @note
+  end
+
+  # The pane whose scroll bar is seen.
+  pub def scrolled=(v : View?) : Nil
+    @all = true unless @scrolled.nil?
+    @scrolled = v
+  end
+
+  # Where the scroll bar of that one is, or nil: all there is of it is seen.
+  pub def slide(v : View, t : Term) : Area?
+    return nil if t.above == 0
+    w = @s.scroll_width * k
+    y, h = thumb((v.rows * cell_h).to_f64, t.rows, t.above, t.view, SLIDE_LEAST * k)
+    Area.new(v.room.x + v.room.w - w - SLIDE_EDGE * k, v.y + y, w, h)
+  end
+
+  # What is looked for, in the pane that has that terminal.
+  pub def find=(@find : Find?) : Nil
+    @all = true
+  end
+
+  pub def question=(@question : Question?) : Nil
+    @all = true
+  end
+
+  # Tells at the window's lower edge where a link leads, or at the upper one; nil: no more.
+  pub def tell(address : String?, above : Bool = false) : Nil
+    return if address == @address && above == @above
+    @address = address
+    @above = above
+    @told = address ? told(address) : [] of String
+    @all = true
+  end
+
+  # An address in as many lines as it takes to see whose it is, or two.
+  def told(address : String) : Array(String)
+    room = (Math.min(@sheet.w - 2 * TOLD_EDGE * k, TOLD_MOST * k) - 2 * TOLD_PAD * k).to_i
+    must = address.index(authority(address)) || 0
+    must += authority(address).bytesize
+    lines = [] of String
+    at = 0
+    while at < address.bytesize && (lines.size < 2 || at < must)
+      # As much as fits, but one letter at least.
+      n = address.bytesize - at
+      if @names.width(address[at, n]) > room
+        low = 1
+        while low + 1 < n
+          middle = (low + n) // 2
+          @names.width(address[at, middle]) > room ? (n = middle) : (low = middle)
+        end
+        n = low
+      end
+      lines << address[at, n]
+      at += n
+    end
+    lines[-1] = lines[-1][0, Math.max(lines[-1].bytesize - 3, 1)] + "…" if at < address.bytesize
+    lines
+  end
+
+  # Everything is drawn anew: another terminal is shown.
+  pub def anew : Nil
+    @all = true
+  end
+
   # Makes the font larger by so many points, or for 0 as large as at first.
   pub def zoom(points : Int32) : Nil
     @font.zoom(points)
@@ -72,39 +270,81 @@ pub class Renderer
   end
 
   # Sizes everything for a display of that DPI.
-  pub def scale(dpi : UInt32) : Nil
-    @font.scale(dpi)
-    @padding = (PADDING * dpi / 96).round.to_i
+  pub def scale(@dpi : UInt32) : Nil
+    @font.scale(@dpi)
+    names_anew
+    pad
     @all = true
+  end
+
+  # The frame's, in pixels.
+  pub def size : Tuple(Int32, Int32)
+    {@sheet.w, @sheet.h}
   end
 
   # The window's client area in pixels changed.
   pub def resize(w : Int32, h : Int32) : Nil
     @sheet.close
     @sheet = Sheet.new(Math.max(w, 1), Math.max(h, 1))
+    edge
     @all = true
   end
 
-  # Draws what changed since the last frame.
-  pub def draw(t : Term, focused : Bool) : Nil
-    begin_anew(t) if @all || @size != {t.cols, t.rows} || @back != t.palette[BACK] || @pointer != t.palette[POINTER]
-    @left = @cols
-    @top = @rows
-    @right = @bottom = -1
-    at = t.cursor_row
-    @rows.times do |r|
-      # The row the cursor was on and the one it is on may have changed no cell.
-      draw_row(t, r, at == r, focused) if t.dirty?(r) || at == r || @cursor_was == r
+  # Draws a terminal that has the window for itself.
+  pub def draw(t : Term, focused : Bool, blink : Bool = false) : Nil
+    seat(@only, area) if @all
+    draw([{@only, t}], 0, focused, blink)
+  end
+
+  # Draws what changed since the last frame. Keys go to the front one of them; blink: its
+  # cursor is not to be seen now.
+  pub def draw(all : Array(Tuple(View, Term)), front : Int32, focused : Bool, blink : Bool) : Nil
+    # What changes may be under it.
+    @all = true if @question || @address || @scrolled || @find
+    whole = @all
+    if whole
+      @clear = @s.opacity < 1
+      @faint = (@s.faint * 255).round.to_u32
+      paint_cuts
     end
-    @cursor_was = at
-    t.clean
-    if @all
-      show
-    elsif @bottom >= 0
-      # In one piece: of several a display could show the first without the rest.
-      copy(@padding + @left * cell_w, @padding + @top * cell_h, (@right - @left + 1) * cell_w, (@bottom - @top + 1) * cell_h)
+    all.each_with_index { |p, i| draw_view(p[0], p[1], i == front, focused, blink, whole) }
+    return unless @all
+    all.each do |p|
+      paint_slide(p[0], p[1]) if p[0] == @scrolled
+      paint_find(p[0], p[1])
     end
+    paint_bar
+    paint_told
+    paint_question
+    show
     @all = false
+  end
+
+  def draw_view(v : View, t : Term, front : Bool, focused : Bool, blink : Bool, whole : Bool) : Nil
+    begin_anew(v, t, front) if whole || v.size != {t.cols, t.rows} || v.back != t.palette[BACK] || v.pointer != t.palette[POINTER]
+    v.left = v.cols
+    v.top = v.rows
+    v.right = v.bottom = -1
+    at = blink && front ? nil : t.cursor_row
+    v.rows.times do |r|
+      # The row the cursor was on and the one it is on may have changed no cell.
+      draw_row(v, t, r, at == r, front, focused) if t.dirty?(r) || at == r || v.cursor_was == r
+    end
+    v.cursor_was = at
+    t.clean
+    # In one piece: of several a display could show the first without the rest.
+    copy(v.x + v.left * cell_w, v.y + v.top * cell_h, (v.right - v.left + 1) * cell_w, (v.bottom - v.top + 1) * cell_h) if !@all && v.bottom >= 0
+  end
+
+  # What is between panes, and around cards.
+  def paint_cuts : Nil
+    c = canvas
+    return c.fill(0, @bar.top, @sheet.w, @sheet.h - @bar.top - @bar.low, seen_through(@s.bar.ground)) if @s.cards
+    @cuts.each { |r| c.fill(r.x, r.y, r.w, r.h, @s.bar.line | OPAQUE) }
+  end
+
+  def canvas : Canvas
+    Canvas.new(@sheet.pixels, @sheet.w, @sheet.w, @sheet.h)
   end
 
   # The last frame again.
@@ -112,53 +352,202 @@ pub class Renderer
     copy(0, 0, @sheet.w, @sheet.h)
   end
 
+  # The bar alone, after a change there.
+  pub def show_bar : Nil
+    b = @bar
+    return if b.top == 0 || @all || @question || @address
+    paint_bar
+    copy(0, 0, @sheet.w, b.top)
+    copy(0, @sheet.h - b.low, @sheet.w, b.low) if b.low > 0
+  end
+
+  def paint_slide(v : View, t : Term) : Nil
+    a = slide(v, t)
+    canvas.round(a.x, a.y, a.w, a.h, a.w / 2, @s.bar.scroll) if a
+  end
+
+  def paint_find(v : View, t : Term) : Nil
+    f = @find
+    return unless f && f.term == t
+    c = canvas
+    f.lay(@s, k, v.room) { |s| @names.width(s) }
+    f.draw(c) { |s, x, y, w, colour| @names.draw(c, s, x, y, w, colour) }
+  end
+
+  def paint_told : Nil
+    return if @told.empty?
+    p = @s.bar
+    wide = 0
+    @told.each { |l| wide = Math.max(wide, @names.width(l)) }
+    w = wide + 2 * TOLD_PAD * k
+    h = (@told.size * TOLD_LINE + TOLD_PAD) * k
+    x = TOLD_EDGE * k
+    y = @above ? @bar.top + x : @sheet.h - @bar.low - x - h
+    line = Math.max(k.round, 1.0)
+    r = Math.min(@s.tab_radius * k, TOLD_LINE * k / 2)
+    c = canvas
+    c.round(x, y, w, h, r, p.edge)
+    c.round(x + line, y + line, w - 2 * line, h - 2 * line, Math.max(r - line, 0.0), p.tab)
+    @told.each_with_index { |l, i| @names.draw(c, l, x + TOLD_PAD * k, y + (TOLD_PAD / 2 + (i + 0.5) * TOLD_LINE) * k, wide.to_f64, p.tab_text) }
+  end
+
+  def paint_question : Nil
+    q = @question
+    return unless q
+    c = canvas
+    q.lay(@s, k, @sheet.w, @sheet.h) { |s| @names.width(s) }
+    q.draw(c) { |s, x, y, w, colour| @names.draw(c, s, x, y, w, colour) }
+  end
+
+  def paint_bar : Nil
+    c = canvas
+    @bar.draw(c, seen_through(@s.bar.ground)) { |s, x, y, w, colour| @names.draw(c, s, x, y, w, colour) }
+  end
+
   def copy(x : Int32, y : Int32, w : Int32, h : Int32) : Nil
+    e = @edge_size
+    edged = @edges > 0 && (x < e || y < e || x + w > @sheet.w - e || y + h > @sheet.h - e)
+    # The window's line and corners are in the frame only for this, or they would be drawn on
+    # what is left of them.
+    @edges.times do |i|
+      at = @sheet.pixels + @edge_at[i]
+      @edge_was[i] = at.value
+      at.value = blend(0_u32, blend(at.value, @edge_colour, @edge_line[i].to_u32), @edge_in[i].to_u32)
+    end if edged
     dc = LibWin.GetDC(@hwnd)
     LibGdi.BitBlt(dc, x, y, w, h, @sheet.dc, x, y, SRCCOPY)
     LibWin.ReleaseDC(@hwnd, dc)
     # Windows may copy later than it is asked to, and the next frame writes to the same pixels.
     LibGlyphs.GdiFlush
+    @edges.times { |i| (@sheet.pixels + @edge_at[i]).value = @edge_was[i] } if edged
   end
 
-  def begin_anew(t : Term) : Nil
-    @size = {t.cols, t.rows}
-    @back = t.palette[BACK]
-    @pointer = t.palette[POINTER]
-    # The window may be too small for them.
-    @cols = Math.min(t.cols, (@sheet.w - @padding) // cell_w)
-    @rows = Math.min(t.rows, (@sheet.h - @padding) // cell_h)
-    n = Math.max(@cols, 0) * Math.max(@rows, 0)
-    @shown = Pointer(Look).malloc(n.to_u64)
-    @reach = Pointer(UInt8).malloc(n.to_u64)
-    n.times { |i| @shown[i] = Look.new(0_u32, 0_u32, @back) }
-    @font.shades.fill(@sheet.pixels, @sheet.w, @sheet.w, @sheet.h, @back)
+  # Finds the pixels of the window's line and corners.
+  def edge : Nil
+    @edges = 0
+    return unless @line || @round
+    w = @sheet.w
+    h = @sheet.h
+    r = @round ? @s.radius * k : 0.0
+    line = @line ? Math.max(k.round.to_i, 1) : 0
+    n = @edge_size = Math.max(r.ceil.to_i, line)
+    return if n == 0 || w < 2 * n || h < 2 * n
+    @edge_colour = @s.bar.edge
+    most = (4 * n * n + 2 * line * (w + h)).to_u64
+    @edge_at = Pointer(Int32).malloc(most)
+    @edge_was = Pointer(UInt32).malloc(most)
+    @edge_line = Pointer(UInt8).malloc(most)
+    @edge_in = Pointer(UInt8).malloc(most)
+    h.times do |y|
+      corner = y < n || y >= h - n
+      side = corner ? n : line
+      side.times do |x|
+        far = corner ? away(x + 0.5, y + 0.5, 0.0, 0.0, w.to_f64, h.to_f64, r) : -x - 0.5
+        note_edge(y * w + x, far, line)
+        note_edge(y * w + w - 1 - x, far, line)
+      end
+      (n...w - n).each { |x| note_edge(y * w + x, -0.5, line) } if y < line || y >= h - line
+    end
+  end
+
+  # far: how far outside of the window that pixel's middle is.
+  def note_edge(at : Int32, far : Float64, line : Int32) : Nil
+    i = @edges
+    @edge_at[i] = at
+    @edge_in[i] = cover(far).to_u8
+    @edge_line[i] = line == 0 ? 0_u8 : cover((far + line / 2.0).abs - line / 2.0).to_u8
+    @edges += 1
+  end
+
+  # A colour as clear as the user wants backgrounds, multiplied by that.
+  def seen_through(colour : UInt32) : UInt32
+    # 0 would mean that it is opaque.
+    @clear ? blend(0_u32, colour | OPAQUE, Math.max((@s.opacity * 255).round.to_u32, 1_u32)) : colour | OPAQUE
+  end
+
+  def begin_anew(v : View, t : Term, front : Bool) : Nil
+    v.size = {t.cols, t.rows}
+    v.back = t.palette[BACK]
+    v.pointer = t.palette[POINTER]
+    v.ground = seen_through(v.back)
+    v.mark = front ? v.pointer | OPAQUE : blend(v.back | OPAQUE, v.pointer | OPAQUE, @faint)
+    r = v.room
+    had = v.cols * v.rows
+    # The pane may be too small for them.
+    v.cols = Math.max(Math.min(t.cols, (r.x + r.w - v.x) // cell_w), 0)
+    v.rows = Math.max(Math.min(t.rows, (r.y + r.h - v.y) // cell_h), 0)
+    n = v.cols * v.rows
+    unless n == had
+      v.shown = Pointer(Look).malloc(n.to_u64)
+      v.reach = Pointer(UInt8).malloc(n.to_u64)
+    end
+    n.times do |i|
+      v.shown[i] = Look.new(0_u32, 0_u32, v.ground)
+      v.reach[i] = 0_u8
+    end
+    if @s.cards
+      canvas.card(r.x, r.y, r.w, r.h, @s.pane_radius * k, v.ground, seen_through(@s.bar.ground), front && !@cuts.empty? ? @s.bar.focus | OPAQUE : nil, Math.max(k.round.to_i, 1))
+    else
+      canvas.fill(r.x, r.y, r.w, r.h, v.ground)
+    end
     t.touch_all
     @all = true
   end
 
-  def draw_row(t : Term, r : Int32, cursor : Bool, focused : Bool) : Nil
+  def draw_row(v : View, t : Term, r : Int32, cursor : Bool, front : Bool, focused : Bool) : Nil
     n = t.top_line + r
+    f = @find
+    # Before the cells: they are only there until the next line is read.
+    marks = f && f.term == t ? f.marks(n) : nil
     cells = t.line(n)
-    shown = @shown + r * @cols
+    shown = v.shown + r * v.cols
     from, to = t.selected(n) || {0, 0}
+    lit, unlit = t.lit(n) || {0, 0}
     at = cursor ? t.cursor_col : -2
-    kind = !focused ? BOX : t.cursor_shape.block? ? 0_u32 : t.cursor_shape.bar? ? BAR : FLOOR
-    first = @cols
+    if front && r >= v.rows - note(v.cols).size
+      cells = note(v.cols)[r - v.rows]
+      from = to = lit = unlit = 0
+      marks = nil
+      at = -2
+    end
+    pointer = v.mark
+    kind = !(focused && front) ? BOX : t.cursor_shape.block? ? 0_u32 : t.cursor_shape.bar? ? BAR : FLOOR
+    first = v.cols
     last = -1
     fg = bg = what = 0_u32
-    @cols.times do |x|
+    chosen = t.palette[SELECTION] | OPAQUE
+    v.cols.times do |x|
       c = cells[x]
-      fg, bg = colours(c, t.palette) unless x > 0 && c.same_look?(cells[x - 1])
+      unless x > 0 && c.same_look?(cells[x - 1])
+        fg, bg = colours(c, t.palette)
+        # What a program gave no background may let through what is behind the window.
+        bg = c.bg == 0 && c.attr & INVERSE == 0 ? v.ground : bg | OPAQUE
+        fg |= OPAQUE
+        unless front
+          fg = blend(v.back | OPAQUE, fg, @faint)
+          bg = blend(v.back | OPAQUE, bg, @faint) unless bg == v.ground
+        end
+      end
       tail = c.attr & TAIL != 0
       what = tail ? what | TAIL << SHIFT : c.cp | (c.attr & STYLE) << SHIFT
+      what |= UNDERLINE << SHIFT if x >= lit && x < unlit
       over = fg
-      under = x >= from && x < to ? SELECTION : bg
+      under = bg
+      under = @s.found if marks && marks.any? { |m| x >= m[0] && x < m[1] }
+      if x >= from && x < to
+        under = chosen
+        over = t.palette[SELECTED_TEXT] | OPAQUE unless t.palette[SELECTED_TEXT] == NONE
+      end
       # A two-cell character under the cursor is one block.
       if x == at || (tail && x == at + 1)
-        over, under = under, @pointer if kind == 0
+        if kind == 0
+          over = (t.palette[POINTER_TEXT] == NONE ? under : t.palette[POINTER_TEXT]) | OPAQUE
+          under = pointer
+        end
         what |= kind
       end
-      if what & LETTER <= 32
+      # Hidden text has its background's colour, which is not to be seen on a clear one.
+      if what & LETTER <= 32 || (@clear && c.attr & HIDDEN != 0)
         what &= LINES | FLOOR
         over = 0_u32 if what & LINES == 0
       end
@@ -168,26 +557,26 @@ pub class Renderer
       first = x if last < 0
       last = x
     end
-    paint(t.clusters, r, Math.max(first - 1, 0), Math.min(last + 1, @cols - 1)) if last >= 0
+    paint(v, t.clusters, r, Math.max(first - 1, 0), Math.min(last + 1, v.cols - 1)) if last >= 0
   end
 
   # The cells from a to b of a row.
-  def paint(clusters : Clusters, r : Int32, a : Int32, b : Int32) : Nil
-    shown = @shown + r * @cols
-    reach = @reach + r * @cols
-    row = @sheet.pixels + (@padding + r * cell_h) * @sheet.w + @padding
+  def paint(v : View, clusters : Clusters, r : Int32, a : Int32, b : Int32) : Nil
+    shown = v.shown + r * v.cols
+    reach = v.reach + r * v.cols
+    row = @sheet.pixels + (v.y + r * cell_h) * @sheet.w + v.x
     (a..b).each { |x| reach[x] = cell(clusters, shown[x], row + x * cell_w) }
     # Ink that goes on over its cell's edge, into a cell of the same background.
-    (Math.max(a - 1, 0)..Math.min(b + 1, @cols - 1)).each do |x|
+    (Math.max(a - 1, 0)..Math.min(b + 1, v.cols - 1)).each do |x|
       next if reach[x] == 0
       over(clusters, shown, x, -1, row) if reach[x] & 1 != 0 && x > a && x - 1 <= b
       over(clusters, shown, x, 1, row) if reach[x] & 2 != 0 && x < b && x + 1 >= a
     end
-    (a..b).each { |x| lines(shown[x], row + x * cell_w) if shown[x].what & (LINES | FLOOR) != 0 }
-    @left = Math.min(@left, a)
-    @right = Math.max(@right, b)
-    @top = Math.min(@top, r)
-    @bottom = Math.max(@bottom, r)
+    (a..b).each { |x| lines(shown[x], row + x * cell_w, v.mark) if shown[x].what & (LINES | FLOOR) != 0 }
+    v.left = Math.min(v.left, a)
+    v.right = Math.max(v.right, b)
+    v.top = Math.min(v.top, r)
+    v.bottom = Math.max(v.bottom, r)
   end
 
   # The ink of cell x that is in the one to its left (-1) or right (1).
@@ -220,7 +609,7 @@ pub class Renderer
   end
 
   # Under and through the text, and every cursor but a block.
-  def lines(look : Look, to : UInt32*) : Nil
+  def lines(look : Look, to : UInt32*, pointer : UInt32) : Nil
     w = cell_w
     h = cell_h
     s = @font.stroke
@@ -231,34 +620,55 @@ pub class Renderer
     shades.fill(to + @font.strike_y * stride, stride, w, s, look.fg) if look.attr & STRIKE != 0
     case look.what & FLOOR
     when BOX
-      shades.fill(to, stride, w, s, @pointer)
-      shades.fill(to + (h - s) * stride, stride, w, s, @pointer)
-      shades.fill(to, stride, s, h, @pointer) unless tail
-      shades.fill(to + (w - s), stride, s, h, @pointer) if tail || look.attr & WIDE == 0
+      shades.fill(to, stride, w, s, pointer)
+      shades.fill(to + (h - s) * stride, stride, w, s, pointer)
+      shades.fill(to, stride, s, h, pointer) unless tail
+      shades.fill(to + (w - s), stride, s, h, pointer) if tail || look.attr & WIDE == 0
     when BAR
-      shades.fill(to, stride, s, h, @pointer) unless tail
+      shades.fill(to, stride, s, h, pointer) unless tail
     when FLOOR
-      shades.fill(to + (h - s) * stride, stride, w, s, @pointer)
+      shades.fill(to + (h - s) * stride, stride, w, s, pointer)
     end
   end
 
   @font : Font
+  @names : Names
+  @s : Settings
+  @dpi : UInt32
+  @said : Array(String) = [] of String
+  @note : Array(Slice(Cell)) = [] of Slice(Cell)
+  @note_cols : Int32 = 0
   # The next frame draws the whole window.
   @all : Bool = true
-  # The terminal's columns and rows, and those there is room for.
-  @size : Tuple(Int32, Int32) = {0, 0}
-  @cols : Int32 = 0
-  @rows : Int32 = 0
-  # Of every cell in the frame its look, and where its ink goes over its edges.
-  @shown : Look*
-  @reach : UInt8*
-  @cursor_was : Int32? = nil
-  # The background's and the cursor's colours in the last frame.
-  @back : UInt32 = 0_u32
-  @pointer : UInt32 = 0_u32
-  # The cells changed since the last frame are within these.
-  @left : Int32 = 0
-  @right : Int32 = 0
-  @top : Int32 = 0
-  @bottom : Int32 = 0
+  # The frame is not opaque.
+  @clear : Bool = false
+  # How strong the text is in the panes that keys do not go to, of 255.
+  @faint : UInt32 = 255_u32
+  # Between a pane's edge and its text at the window's sides, and next to another pane; and
+  # between two panes.
+  @side_x : Int32 = 0
+  @side_y : Int32 = 0
+  @side_low : Int32 = 0
+  @inner_x : Int32 = 0
+  @inner_y : Int32 = 0
+  getter gap : Int32 = 0
+  @line : Bool = false
+  @round : Bool = false
+  # Of each pixel of the line and the corners its place, how much of it is line, how much is in
+  # the window, and what is there otherwise.
+  @edges : Int32 = 0
+  @edge_size : Int32 = 0
+  @edge_colour : UInt32 = 0_u32
+  @edge_at : Int32* = Pointer(Int32).new(0_u64)
+  @edge_line : UInt8* = Pointer(UInt8).new(0_u64)
+  @edge_in : UInt8* = Pointer(UInt8).new(0_u64)
+  @edge_was : UInt32* = Pointer(UInt32).new(0_u64)
+  @scrolled : View? = nil
+  @find : Find? = nil
+  # Of a terminal that has the window for itself.
+  @only : View = View.new
+  # Where a link leads, its lines, and whether they are at the upper edge.
+  @address : String? = nil
+  @told : Array(String) = [] of String
+  @above : Bool = false
 end

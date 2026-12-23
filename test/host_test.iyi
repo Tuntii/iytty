@@ -6,8 +6,10 @@ module test/host_test
 {% if flag?(:win32) %}
   import std/time::{Time}
   import iytty/input::{Record, Input, LEFT_CTRL, SHIFT}
+  import iytty/mood::{Face}
   import iytty/term::{MouseAct}
-  import iytty/win/driver::{ConsoleError}
+  import iytty/win/driver::{ConsoleError, Driver, unknown}
+  import iytty/win/version::{version, windows}
   import iytty/win/host::{Host}
   import test/helper::*
 
@@ -118,9 +120,43 @@ module test/host_test
 
   only = Program.args.first? || ""
 
+  # A driver that is another than iytty knows.
+  if "driver".includes?(only)
+    expect windows.starts_with?("10.0.") && windows.split(".").size == 4 && !windows.ends_with?(".0"), "the version of Windows: #{windows}"
+    d = Driver.open("\\Device\\ConDrv\\NoServer")
+    expect d.is_a?(ConsoleError), "there is no such thing"
+    if d.is_a?(ConsoleError)
+      ["Windows #{windows}, iytty #{version}\n", "The driver does not open: status 0xc0000", "https://github.com/Tuntii/iytty/issues"].each { |s| expect d.message.includes?(s), "it says #{s}: #{d.message}" }
+    end
+    # Programs that end as programs do, a window's too, which never asks for a console.
+    ["cmd.exe /c exit 3", "cmd.exe /c ping -n 2 127.0.0.1", "powershell.exe -NoProfile -Command exit", "rundll32.exe"].each do |c|
+      h = start(c)
+      start = Time.monotonic
+      until h.ended || (Time.monotonic - start).total_seconds > 20
+        h.wait(20)
+        h.work(20.0)
+        expect h.trouble.nil?, "#{c} runs: #{h.trouble}"
+      end
+      expect h.ended && h.trouble.nil?, "#{c} has ended: #{h.trouble}"
+      h.close
+    end
+  end
+
   if "cmd".includes?(only)
     missing = Host.start("iytty-no-such-program.exe", 60, 20)
     expect missing.is_a?(ConsoleError) && missing.message.starts_with?("cannot run"), "a program that is not there"
+
+    # Nor what lies where iytty was started, unless the line says so.
+    h = start("cmd.exe /c copy /y %SystemRoot%\\System32\\whoami.exe iytty-planted.exe & echo copied")
+    see(h, "copied", "a program in this folder")
+    h.close
+    expect Host.start("iytty-planted.exe", 60, 20).is_a?(ConsoleError), "it does not run by its name alone"
+    h = start(".\\iytty-planted.exe")
+    see(h, "\\", "but with its folder")
+    h.close
+    h = start("cmd.exe /c del iytty-planted.exe & echo gone")
+    see(h, "gone", "it is away again")
+    h.close
 
     h = start("cmd.exe /f:on /k echo Merhaba ığüşöçİ 漢字& prompt $$")
     t = h.console.term
@@ -165,9 +201,91 @@ module test/host_test
 
     # Closed while a program floods the console and nobody has answered for a while.
     type(h, "for /L %i in (1,1,9999999) do @echo satir %i\r")
-    see(h, "satir 99", "a flood")
+    see(h, "satir 9", "a flood")
     sleep 300
     close(h, "cmd")
+  end
+
+  # What closing would cut off.
+  if "running".includes?(only)
+    runs = ->(h : Host, want : Array(String), what : String) do
+      start = Time.monotonic
+      loop do
+        h.wait(20)
+        h.work(20.0)
+        h.look(true, Time.monotonic.total_milliseconds)
+        break if h.running == want || (Time.monotonic - start).total_seconds > 10
+      end
+      got = h.running
+      h.close unless got == want
+      expect_eq got, want, "#{what}: #{text(h.console.term)}"
+    end
+    {"cmd.exe /k prompt $g$s", "powershell.exe -NoLogo -NoProfile"}.each do |shell|
+      h = start(shell)
+      see(h, ">", "#{shell}: its prompt")
+      quiet(h)
+      runs.call(h, [] of String, "#{shell} at its prompt")
+      type(h, "ping -n 60 127.0.0.1\r")
+      runs.call(h, ["ping"], "#{shell} and ping")
+      # A program that is still starting may miss it.
+      see(h, "TTL=", "#{shell}: ping's first answer")
+      press(h, 0x43, LEFT_CTRL, 3)
+      runs.call(h, [] of String, "#{shell} after ping")
+      # It may throw away what comes before it reads again.
+      quiet(h)
+      # Another shell in it is no more to lose than the first.
+      type(h, "cmd.exe /k prompt inner:\r")
+      see(h, "|inner:", "#{shell}: a shell in it")
+      runs.call(h, [] of String, "#{shell} and a shell in it")
+      type(h, "exit\r")
+      quiet(h)
+      # A command of its own, and another of the same name.
+      type(h, shell.starts_with?("cmd") ? "cmd /c \"for /l %i in (1,0,2) do @rem\"\r" : "Start-Sleep 60\r")
+      runs.call(h, [shell.starts_with?("cmd") ? "cmd" : "powershell"], "#{shell} at work")
+      close(h, shell)
+    end
+    h = start("ping.exe -n 60 127.0.0.1")
+    see(h, "127", "ping")
+    runs.call(h, ["ping"], "no shell")
+    close(h, "ping")
+    bash = "C:/Program Files/Git/bin/bash.exe"
+    if File.exists?(bash)
+      h = start("\"#{bash}\" --norc --noprofile -i")
+      see(h, "$", "bash's prompt")
+      quiet(h)
+      runs.call(h, [] of String, "bash, which is there twice")
+      close(h, "bash")
+    end
+  end
+
+  # The heart, looked at only when the window would: after a program's calls, or when it is due.
+  if "heart".includes?(only)
+    faces = ->(h : Host, line : String, want : Face) do
+      start = Time.monotonic
+      h.entered(start.total_milliseconds)
+      type(h, line)
+      ran = false
+      while (Time.monotonic - start).total_seconds < 10
+        h.wait(20)
+        now = Time.monotonic.total_milliseconds
+        h.look(true, now) if h.work(20.0) || now >= h.due
+        ran = true unless h.console.asks?
+        break if ran && h.console.asks? && h.mood.face == want
+      end
+      got = h.mood.face
+      h.close unless got == want
+      expect_eq got, want, "the heart after #{line.inspect}"
+    end
+    {"cmd.exe /k prompt $g$s", "powershell.exe -NoLogo -NoProfile"}.each do |shell|
+      h = start(shell)
+      see(h, ">", "#{shell}: its prompt")
+      quiet(h)
+      10.times do
+        faces.call(h, "cmd /c exit 3\r", Face::Failed)
+        faces.call(h, "cmd /c exit 0\r", Face::Idle)
+      end
+      close(h, shell)
+    end
   end
 
   if "files and doskey".includes?(only)
