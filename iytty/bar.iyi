@@ -67,6 +67,8 @@ pub class Bar
   property face : Face = Face::Idle
   # What the mouse is over, and what it pressed.
   property hot : Tuple(Part, Int32) = {Part::Bar, 0}
+  # How far the one in front is from its place while the mouse moves it.
+  property shift : Float64 = 0.0
   # The window fills the display.
   property zoomed : Bool = false
   # How high the bar is, and the one at the bottom; 0 without one.
@@ -108,6 +110,8 @@ pub class Bar
       ends = right if @low > 0
       each = Math.min((ends - left - step) / @labels.size, (TAB + GAP) * @k)
       each = Math.max(each, 1.0)
+      @first = left
+      @each = each
       @labels.size.times do |i|
         x = left + each * i
         cross = CROSS * @k
@@ -128,6 +132,14 @@ pub class Bar
     s = @spots.find { |o| o.has?(x + 0.5, y + 0.5) }
     return {s.part, s.tab} if s
     y < @top || y >= @h - @low ? {Part::Bar, 0} : nil
+  end
+
+  # Which of the first n places the tab in front takes if its left end is at x, and how far from
+  # that it is.
+  pub def place(x : Float64, n : Int32) : Tuple(Int32, Float64)
+    x = x.clamp(@first, @first + @each * (n - 1))
+    i = ((x - @first) / @each).round.to_i.clamp(0, n - 1)
+    {i, x - @first - @each * i}
   end
 
   def wide(l : Label) : Float64
@@ -154,8 +166,11 @@ pub class Bar
       room = @ends - x - (many? ? 0.0 : (BUTTON + GAP) * @k)
       name(l, x, middle, Math.max(room, 0.0), p.tab_text, p.faint) { |s, tx, ty, w, colour| yield s, tx, ty, w, colour }
     end
-    # The × of a tab comes on top of it, though the mouse finds it first.
-    (@spots.select { |o| o.part.tab? } + @spots.reject { |o| o.part.tab? }).each do |o|
+    # The one in front may be on top of others, and the × of a tab is on top of it, though the
+    # mouse finds it first.
+    tabs = @spots.select { |o| o.part.tab? }
+    (tabs.reject { |o| o.tab == @front } + tabs.select { |o| o.tab == @front } + @spots.reject { |o| o.part.tab? }).each do |o|
+      moved = o.tab == @front && many? && (o.part.tab? || o.part.close?) ? @shift : 0.0
       y = o.y + o.h / 2
       hot = @hot == {o.part, o.tab}
       case o.part
@@ -164,9 +179,9 @@ pub class Bar
         w = o.w - GAP * @k
         h = Math.min(BUTTON * @k, o.h - 6 * @k)
         under = front ? p.tab : hot ? blend(p.ground, p.tab, 120_u32) : ground
-        c.round(o.x, y - h / 2, w, h, Math.min(@s.tab_radius * @k, h / 2), under) if front || hot
+        x = o.x + moved
+        c.round(x, y - h / 2, w, h, Math.min(@s.tab_radius * @k, h / 2), under) if front || hot
         l = @labels[o.tab]
-        x = o.x
         # Room for the × on both sides, or the name would not be in the middle.
         side = Math.min((front || hot) && w > NARROW * @k ? 27 * @k : 12 * @k, w / 6)
         heart = l.mark.none? ? 0.0 : 19 * @k
@@ -179,8 +194,8 @@ pub class Bar
         name(l, x, y, room, front ? p.tab_text : p.text, front ? p.text : p.faint) { |s, tx, ty, tw, colour| yield s, tx, ty, tw, colour }
       when Part::Close
         next unless o.tab == @front || @hot[1] == o.tab && (@hot[0].tab? || @hot[0].close?)
-        c.round(o.x, o.y, o.w, o.h, o.w / 2, blend(p.tab, p.tab_text, 50_u32)) if hot
-        cross(c, o.x + o.w / 2, y, 3.0, 1.05, hot ? p.tab_text : p.button)
+        c.round(o.x + moved, o.y, o.w, o.h, o.w / 2, blend(p.tab, p.tab_text, 50_u32)) if hot
+        cross(c, o.x + moved + o.w / 2, y, 3.0, 1.05, hot ? p.tab_text : p.button)
       else
         x = o.x + BUTTON * @k / 2 + (o.part.plus? ? 0.0 : GAP * @k / 2)
         r = Math.min(BUTTON * @k, o.h - 4 * @k) / 2
@@ -244,4 +259,7 @@ pub class Bar
   @h : Int32 = 0
   # Where the window's buttons begin.
   @ends : Float64 = 0.0
+  # Where the first tab begins, and from one to the next.
+  @first : Float64 = 0.0
+  @each : Float64 = 1.0
 end
