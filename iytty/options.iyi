@@ -133,5 +133,14 @@ pub def pages : Array(Tuple(String, Array(Row)))
       number("Round cards", "pane-radius", 0.0, 40.0),
       colour("Line around your card", "pane-focused-border-color"),
     ]},
+    {"Shell", [
+      words("Shell", "shell", "in new tabs"),
+      words("Starts in", "start-folder", "empty: where you are"),
+      number("Lines kept", "history", 0.0, 1_000_000.0, 1000.0),
+      choice("Bell", "bell", ["flash", "sound", "flash, sound", "off"]),
+      switch("Ask before closing", "confirm-close", "if a program runs there"),
+      switch("Ask before pasting", "confirm-paste", "if it is several lines"),
+    ]},
+    {"Keys", ACTIONS.map_with_index { |a, i| Row.new(Kind::Keys, DOES[i], [a[0]]) }},
   ]
 end
