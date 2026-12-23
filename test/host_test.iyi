@@ -6,6 +6,7 @@ module test/host_test
 {% if flag?(:win32) %}
   import std/time::{Time}
   import iytty/input::{Record, Input, LEFT_CTRL, SHIFT}
+  import iytty/mood::{Face}
   import iytty/term::{MouseAct}
   import iytty/win/driver::{ConsoleError}
   import iytty/win/host::{Host}
@@ -217,6 +218,36 @@ module test/host_test
       quiet(h)
       runs.call(h, [] of String, "bash, which is there twice")
       close(h, "bash")
+    end
+  end
+
+  # The heart, looked at only when the window would: after a program's calls, or when it is due.
+  if "heart".includes?(only)
+    faces = ->(h : Host, line : String, want : Face) do
+      start = Time.monotonic
+      h.entered(start.total_milliseconds)
+      type(h, line)
+      ran = false
+      while (Time.monotonic - start).total_seconds < 10
+        h.wait(20)
+        now = Time.monotonic.total_milliseconds
+        h.look(true, now) if h.work(20.0) || now >= h.due
+        ran = true unless h.console.asks?
+        break if ran && h.console.asks? && h.mood.face == want
+      end
+      got = h.mood.face
+      h.close unless got == want
+      expect_eq got, want, "the heart after #{line.inspect}"
+    end
+    {"cmd.exe /k prompt $g$s", "powershell.exe -NoLogo -NoProfile"}.each do |shell|
+      h = start(shell)
+      see(h, ">", "#{shell}: its prompt")
+      quiet(h)
+      10.times do
+        faces.call(h, "cmd /c exit 3\r", Face::Failed)
+        faces.call(h, "cmd /c exit 0\r", Face::Idle)
+      end
+      close(h, shell)
     end
   end
 
