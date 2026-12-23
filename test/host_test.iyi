@@ -215,6 +215,8 @@ module test/host_test
       runs.call(h, [] of String, "#{shell} at its prompt")
       type(h, "ping -n 60 127.0.0.1\r")
       runs.call(h, ["ping"], "#{shell} and ping")
+      # A program that is still starting may miss it.
+      see(h, "TTL=", "#{shell}: ping's first answer")
       press(h, 0x43, LEFT_CTRL, 3)
       runs.call(h, [] of String, "#{shell} after ping")
       # It may throw away what comes before it reads again.
