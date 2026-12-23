@@ -1,2 +1,30 @@
-// The program's icon. After a change of iytty.ico: rc /nologo iytty.rc
+// The program's icon, and what Windows shows of it: in its properties, in the Task Manager and
+// when it asks whether to run it. After a change here or of iytty.ico: rc /nologo iytty.rc
 1 ICON "../../assets/iytty.ico"
+
+// tools/stamp.mjs writes the version over the zeros and the two "dev", blanks included.
+1 VERSIONINFO
+FILEVERSION 0,0,0,0
+PRODUCTVERSION 0,0,0,0
+FILEOS 0x40004
+FILETYPE 1
+{
+  BLOCK "StringFileInfo"
+  {
+    BLOCK "040904B0"
+    {
+      VALUE "CompanyName", "Tuntii"
+      VALUE "FileDescription", "iytty"
+      VALUE "FileVersion", "dev                     "
+      VALUE "InternalName", "iytty"
+      VALUE "LegalCopyright", "Copyright 2026 Tuntii. Apache License 2.0"
+      VALUE "OriginalFilename", "iytty.exe"
+      VALUE "ProductName", "iytty"
+      VALUE "ProductVersion", "dev                     "
+    }
+  }
+  BLOCK "VarFileInfo"
+  {
+    VALUE "Translation", 0x0409, 1200
+  }
+}
