@@ -123,5 +123,15 @@ pub def pages : Array(Tuple(String, Array(Row)))
       switch("Face while a command runs", "heart-busy", "off: as at the prompt", ["off", ">_<"]),
       switch("Face when one failed", "heart-failed", "off: as at the prompt", ["off", "T_T"]),
     ]},
+    {"Panes", [
+      choice("Style", "pane-style", ["line", "card"]),
+      number("Text where you are not", "pane-unfocused-opacity", 0.2, 1.0, 0.05),
+      number("Room at the sides", "pane-padding-x", 0.0, 200.0),
+      number("Room above and below", "pane-padding-y", 0.0, 200.0),
+      colour("Line between two", "pane-border-color"),
+      number("Between two cards", "pane-gap", 0.0, 60.0),
+      number("Round cards", "pane-radius", 0.0, 40.0),
+      colour("Line around your card", "pane-focused-border-color"),
+    ]},
   ]
 end
