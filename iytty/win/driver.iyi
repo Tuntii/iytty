@@ -8,6 +8,7 @@ module iytty/win/driver
 import std/slice::{Slice, Bytes}
 import std/time::{Time}
 import github.com/tuntii/kilim/kilim/win32::{null, wide}
+import iytty/win/version::{version, windows}
 
 @[Link("ntdll")]
 @[Link("kernel32")]
@@ -125,12 +126,25 @@ pub CALL          = 7_u32
 pub RAW_FLUSH     = 8_u32
 
 ERROR_IO_PENDING = 997
+# CreateProcessW's if it does not know the console it is given: ERROR_INVALID_FUNCTION, _HANDLE,
+# _GEN_FAILURE, _NOT_SUPPORTED and _INVALID_PARAMETER.
+NO_CONSOLE = [1, 6, 31, 50, 87]
+SERVER = "\\Device\\ConDrv\\Server"
 STATUS_PENDING   = 0x103_u64
 # The descriptor before a message, and room for it with a small write's text.
 pub HEAD = 40
 BUFFER = 16_384
 # In ms, more than it takes to fall asleep and be woken.
 SOON = 0.04
+
+# What is told if the driver does not do as iytty knows it: another Windows may have another.
+pub def unknown(what : String) : String
+  "iytty cannot use the console of this Windows.\n\n" \
+  "Windows #{windows}, iytty #{version}\n#{what}\n\n" \
+  "iytty talks to Windows' console driver itself, and this Windows may have a newer one than it knows. " \
+  "Look for a newer iytty at https://github.com/Tuntii/iytty/releases\n" \
+  "If this is the newest, please tell of it at https://github.com/Tuntii/iytty/issues, with the lines above. Ctrl+C copies them."
+end
 
 pub struct ConsoleError
   getter message : String
@@ -151,21 +165,22 @@ pub class Driver
   # No program holds the console any more.
   getter ended : Bool = false
 
-  pub def self.open : Driver | ConsoleError
+  pub def self.open(name : String = SERVER) : Driver | ConsoleError
     server = null
-    status = open_file(pointerof(server), "\\Device\\ConDrv\\Server", 0x10000000_u32, null, 0_u32)
+    status = open_file(pointerof(server), name, 0x10000000_u32, null, 0_u32)
     if status < 0
       # Nothing has used a console since Windows started: SystemConsoleInformation loads the driver.
       load = 1_u32
       LibDriver.NtSetSystemInformation(132, pointerof(load), 4_u32)
-      status = open_file(pointerof(server), "\\Device\\ConDrv\\Server", 0x10000000_u32, null, 0_u32)
-      return ConsoleError.new("the console driver: status 0x#{status.unsafe_to_u32.to_s(16)}") if status < 0
+      status = open_file(pointerof(server), name, 0x10000000_u32, null, 0_u32)
+      return ConsoleError.new(unknown("The driver does not open: status 0x#{status.unsafe_to_u32.to_s(16)}")) if status < 0
     end
     reference = null
     # GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, FILE_SYNCHRONOUS_IO_NONALERT
     status = open_file(pointerof(reference), "\\Reference", 0xC0100000_u32, server, 0x20_u32)
-    return ConsoleError.new("the console's reference: status 0x#{status.unsafe_to_u32.to_s(16)}") if status < 0
-    Driver.new(server, reference)
+    return ConsoleError.new(unknown("The driver gives no console: status 0x#{status.unsafe_to_u32.to_s(16)}")) if status < 0
+    d = Driver.new(server, reference)
+    d.ended ? ConsoleError.new(unknown("The driver does not take a command: error #{LibDriver.GetLastError}")) : d
   end
 
   def self.open_file(handle : Void**, name : String, access : UInt32, root : Void*, options : UInt32) : Int32
@@ -190,8 +205,7 @@ pub class Driver
     @reading = Pointer(LibDriver::Overlapped).malloc(1_u64)
     @buffer = Pointer(UInt8).malloc(BUFFER.to_u64)
     info = @input
-    control(SET_SERVER, pointerof(info).as(Void*), 8_u32)
-    read(null)
+    control(SET_SERVER, pointerof(info).as(Void*), 8_u32) ? read(null) : (@ended = true)
   end
 
   # Runs a program on this console, in that folder or iytty's own. Its process, or what went
@@ -228,7 +242,8 @@ pub class Driver
   end
 
   def failed(what : String) : ConsoleError
-    ConsoleError.new("#{what}: error #{LibDriver.GetLastError}")
+    e = LibDriver.GetLastError
+    ConsoleError.new(NO_CONSOLE.includes?(e) ? unknown("#{what}: error #{e}") : "#{what}: error #{e}")
   end
 
   # ---- The message that has arrived ----
@@ -239,6 +254,11 @@ pub class Driver
     return true if @reading.value.status == 0
     @ended = true
     false
+  end
+
+  # How the wait for one ended.
+  pub def status : UInt32
+    @reading.value.status.unsafe_to_u32
   end
 
   # Stays awake for the next one: a program that calls once mostly calls again within

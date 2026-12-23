@@ -123,9 +123,10 @@ step.
 
 Microsoft does not document the driver's messages, but the source of its own console, which is
 open, has them: [microsoft/terminal](https://github.com/microsoft/terminal). A future Windows
-could change them. The tests run real programs on Windows Server 2022 and 2025 for every
-change, and were run on Windows 10 (19045) and Windows 11 (26300). On Windows 11 for arm64
-only the console has been tried, not the window.
+could change them. So the tests run real programs on Windows Server 2022 and 2025 for every
+change, and once a week on GitHub's newest server and its Windows 11, which is for arm64; they
+were run on Windows 10 (19045) and Windows 11 (26300) too. Where the driver is another than
+iytty knows, it says so, with the version of Windows and where to tell of it.
 
 Compared with Windows Server 2025's own console, on that Windows:
 

@@ -196,6 +196,16 @@ pub class Host
     @driver.ended
   end
 
+  # What is wrong with the console itself if its programs cannot go on, or nil: that they end is
+  # their own doing.
+  pub def trouble : String?
+    return unknown("The driver hands on no more calls: status 0x#{@driver.status.to_s(16)}") if @driver.ended && !@closed && !@console.clients.empty?
+    return nil if @met || @closed
+    code = 0
+    # STATUS_DLL_INIT_FAILED: how a program ends that does not get its console.
+    LibHost.GetExitCodeProcess(@process, pointerof(code)) != 0 && code == -1073741502 ? unknown("A program could not use it: status 0xc0000142") : nil
+  end
+
   # Until a call comes, or for so many milliseconds.
   pub def wait(ms : Int32) : Nil
     LibDriver.WaitForSingleObject(@driver.event, ms)
@@ -408,6 +418,7 @@ pub class Host
     ids = Slice(UInt64).new(3, d.process)
     ids[1] = INPUT
     ids[2] = out_handle
+    @met = true
     d.reply(0, 24_u64, Slice(UInt8).new(ids.to_unsafe.as(UInt8*), 24))
   end
 
@@ -481,6 +492,8 @@ pub class Host
   @window : Void* = null
   # The program the shell started last, until it has ended.
   @watched : Void* = null
+  # Whether any program was on the console.
+  @met : Bool = false
   # Whether any program has waited for keys, and whether one did when last looked.
   @asked : Bool = false
   @waited : Bool = false

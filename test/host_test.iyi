@@ -8,7 +8,8 @@ module test/host_test
   import iytty/input::{Record, Input, LEFT_CTRL, SHIFT}
   import iytty/mood::{Face}
   import iytty/term::{MouseAct}
-  import iytty/win/driver::{ConsoleError}
+  import iytty/win/driver::{ConsoleError, Driver, unknown}
+  import iytty/win/version::{version, windows}
   import iytty/win/host::{Host}
   import test/helper::*
 
@@ -118,6 +119,28 @@ module test/host_test
   end
 
   only = Program.args.first? || ""
+
+  # A driver that is another than iytty knows.
+  if "driver".includes?(only)
+    expect windows.starts_with?("10.0.") && windows.split(".").size == 4 && !windows.ends_with?(".0"), "the version of Windows: #{windows}"
+    d = Driver.open("\\Device\\ConDrv\\NoServer")
+    expect d.is_a?(ConsoleError), "there is no such thing"
+    if d.is_a?(ConsoleError)
+      ["Windows #{windows}, iytty #{version}\n", "The driver does not open: status 0xc0000", "https://github.com/Tuntii/iytty/issues"].each { |s| expect d.message.includes?(s), "it says #{s}: #{d.message}" }
+    end
+    # Programs that end as programs do, a window's too, which never asks for a console.
+    ["cmd.exe /c exit 3", "cmd.exe /c ping -n 2 127.0.0.1", "powershell.exe -NoProfile -Command exit", "rundll32.exe"].each do |c|
+      h = start(c)
+      start = Time.monotonic
+      until h.ended || (Time.monotonic - start).total_seconds > 20
+        h.wait(20)
+        h.work(20.0)
+        expect h.trouble.nil?, "#{c} runs: #{h.trouble}"
+      end
+      expect h.ended && h.trouble.nil?, "#{c} has ended: #{h.trouble}"
+      h.close
+    end
+  end
 
   if "cmd".includes?(only)
     missing = Host.start("iytty-no-such-program.exe", 60, 20)

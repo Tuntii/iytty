@@ -454,12 +454,22 @@ pub class Window
       pump
       work
       # What the program wrote last is on the screen: its calls end before it does.
-      close(done) if done && !(@changed && done.object_id == host.object_id)
+      done ||= @tabs.all.find { |h| h.ended && !h.trouble.nil? }
+      next if done.nil? || (@changed && done.object_id == host.object_id)
+      why = done.trouble
+      fail(why) if why && @tabs.all.size == 1
+      close(done)
+      @renderer.note = said(why) if why
     end
     @tabs.close_all(10.0)
     # Hiding takes longer than the end of a program that is gone, so only while one is not.
     LibWin.ShowWindow(@hwnd, SW_HIDE) if @tabs.closing?
     @tabs.close_all
+  end
+
+  # A message as the lines of a note.
+  def said(message : String) : Array(String)
+    message.split("\n").reject { |l| l.empty? }
   end
 
   # Hands on input, answers programs and draws, as far as each is due.
@@ -887,7 +897,7 @@ pub class Window
     h = shell(term.cols, term.rows, start_folder || host.folder, term.clusters)
     follow
     if h.is_a?(ConsoleError)
-      @renderer.note = [h.message]
+      @renderer.note = said(h.message)
       @changed = true
       return nil
     end
