@@ -223,6 +223,7 @@ WM_SYSDEADCHAR   = 0x0107_u32
 WM_IME_STARTCOMPOSITION = 0x010D_u32
 WM_IME_ENDCOMPOSITION   = 0x010E_u32
 WM_TIMER         = 0x0113_u32
+WM_GETDPISCALEDSIZE = 0x02E4_u32
 WM_ENTERSIZEMOVE = 0x0231_u32
 WM_EXITSIZEMOVE  = 0x0232_u32
 WM_GETMINMAXINFO    = 0x0024_u32
@@ -475,9 +476,32 @@ pub class Window
   # panes, and the terminal gets its size back.
   def fit : Nil
     return resize if LibIytty.IsZoomed(@hwnd) != 0 || @tabs.tab.panes.size > 1
-    # Windows' own frame is gone, so the window is as large as what is in it.
-    LibWin.SetWindowPos(@hwnd, null, 0, 0, term.cols * @renderer.cell_w + 2 * @renderer.pad_x, term.rows * @renderer.cell_h + @renderer.pad_y + @renderer.pad_low,
-      SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
+    # Windows' own frame is gone, so the window is as large as what is in it, as far as the display
+    # has room. A new one is all there; later it stays where the user has it, if it can.
+    w = term.cols * @renderer.cell_w + 2 * @renderer.pad_x
+    h = term.rows * @renderer.cell_h + @renderer.pad_y + @renderer.pad_low
+    m = LibDisplay::Monitor.new
+    m.size = sizeof(LibDisplay::Monitor).to_u32
+    # MONITOR_DEFAULTTONEAREST
+    LibDisplay.GetMonitorInfoW(LibDisplay.MonitorFromWindow(@hwnd, 2_u32), pointerof(m))
+    # What the taskbar leaves of it.
+    a = m.areas
+    over = w > a[6] - a[4] || h > a[7] - a[5]
+    w = Math.min(w, a[6] - a[4])
+    h = Math.min(h, a[7] - a[5])
+    r = LibWin::RectI.new
+    LibIytty.GetWindowRect(@hwnd, pointerof(r))
+    stay = over || LibWin.IsWindowVisible(@hwnd) == 0 ? 0_u32 : SWP_NOMOVE
+    LibWin.SetWindowPos(@hwnd, null, r.left.clamp(a[4], a[6] - w), r.top.clamp(a[5], a[7] - h), w, h, stay | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
+    resize if over
+  end
+
+  # How large the window has to be on a display of that DPI to keep its columns and rows. By itself
+  # Windows makes it larger as the scale is, but a letter's width is a whole number of pixels, so
+  # other columns would fit in. nil: its size is not its own.
+  def sized(dpi : UInt32) : Tuple(Int32, Int32)?
+    return nil if LibIytty.IsZoomed(@hwnd) != 0 || LibIytty.IsIconic(@hwnd) != 0 || LibWin.IsWindowVisible(@hwnd) == 0 || arranged?
+    @renderer.sized(dpi)
   end
 
   # The screen shown.
@@ -711,14 +735,33 @@ pub class Window
       @renderer.show
       return 0_i64
     when WM_SIZE
-      # A window that is shown for the first time is told its size once more.
-      resize unless wp == SIZE_MINIMIZED || @renderer.size == {lo16(lp), hi16(lp)}
+      if @asked
+        # Dragged to a display of another scale it gets another size before WM_DPICHANGED. At the
+        # scale it had, the program would see other columns for a moment: once more, after that.
+        @asked = false
+        LibWin.PostMessageW(@hwnd, msg, wp, lp)
+      elsif wp != SIZE_MINIMIZED && @renderer.size != {lo16(lp), hi16(lp)}
+        # One that is shown for the first time is told its size once more.
+        resize
+      end
       return 0_i64
+    when WM_GETDPISCALEDSIZE
+      there = sized(wp.to_u32)
+      if there
+        size = Pointer(Int32).new(lp.unsafe_to_u64)
+        size[0], size[1] = there
+        @asked = true
+        return 1_i64
+      end
     when WM_DPICHANGED
+      @asked = false
+      there = sized((wp & 0xFFFF).to_u32)
       @renderer.scale((wp & 0xFFFF).to_u32)
       show_icon(@hwnd, (wp & 0xFFFF).to_u32)
       r = Pointer(LibWin::RectI).new(lp.unsafe_to_u64).value
-      LibWin.SetWindowPos(@hwnd, null, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE)
+      # Windows 10 does not take our size for a window that is dragged.
+      w, h = there || {r.right - r.left, r.bottom - r.top}
+      LibWin.SetWindowPos(@hwnd, null, r.left, r.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE)
       resize
       return 0_i64
     when WM_ENTERSIZEMOVE
@@ -1919,6 +1962,8 @@ pub class Window
   @quiet_until : Float64 = 0.0
   # Why the user's shell did not start.
   @no_shell : String = ""
+  # Windows wants to know how large it is to be on a display it comes to.
+  @asked : Bool = false
   # user32's IsWindowArranged, where Windows has it.
   @arranged : Void* = null
   # The window's corners are cut off.
