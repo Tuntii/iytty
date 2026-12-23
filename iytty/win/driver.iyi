@@ -7,7 +7,8 @@ module iytty/win/driver
 
 import std/slice::{Slice, Bytes}
 import std/time::{Time}
-import github.com/tuntii/kilim/kilim/win32::{null, wide}
+import github.com/tuntii/kilim/kilim/win32::{null, wide, from_wide}
+import iytty/command::{parts, places}
 import iytty/win/version::{version, windows}
 
 @[Link("ntdll")]
@@ -97,6 +98,8 @@ lib ::LibDriver
   fun DeleteProcThreadAttributeList(list : Void*) : Void
   fun SetConsoleCtrlHandler(handler : Void*, add : Int32) : Int32
   fun GetLastError : Int32
+  fun GetSystemDirectoryW(path : UInt16*, size : UInt32) : UInt32
+  fun GetWindowsDirectoryW(path : UInt16*, size : UInt32) : UInt32
   fun CloseHandle(handle : Void*) : Int32
   fun CancelIoEx(handle : Void*, overlapped : Void*) : Int32
   fun WaitForSingleObject(handle : Void*, ms : Int32) : Int32
@@ -208,9 +211,34 @@ pub class Driver
     control(SET_SERVER, pointerof(info).as(Void*), 8_u32) ? read(null) : (@ended = true)
   end
 
+  # The folders a program is looked for in: Windows' own, with the one PowerShell is in, and
+  # those of PATH.
+  def folders : Array(String)
+    room = StaticArray(UInt16, 261).new(0_u16)
+    LibDriver.GetSystemDirectoryW(room.to_unsafe, 260_u32)
+    system = from_wide(room.to_unsafe)
+    LibDriver.GetWindowsDirectoryW(room.to_unsafe, 260_u32)
+    [system, "#{system}\\WindowsPowerShell\\v1.0", from_wide(room.to_unsafe)] + (Program.env("PATH") || "").split(";")
+  end
+
+  # The line with its program's full path, or nil if there is no such program.
+  def with_path(line : String) : String?
+    all = places(line, folders)
+    return line unless all
+    all.each do |p|
+      # -1: there is nothing of that name; FILE_ATTRIBUTE_DIRECTORY
+      kind = LibC.GetFileAttributesW(wide(p).to_unsafe)
+      return "\"#{p}\"#{parts(line)[1]}" if kind != -1 && kind & 0x10 == 0
+    end
+    nil
+  end
+
   # Runs a program on this console, in that folder or iytty's own. Its process, or what went
   # wrong.
-  pub def spawn(command : String, folder : String? = nil) : Void* | ConsoleError
+  pub def spawn(line : String, folder : String? = nil) : Void* | ConsoleError
+    full = with_path(line)
+    # ERROR_FILE_NOT_FOUND
+    return ConsoleError.new("cannot run #{line}: error 2") unless full
     size = 0_u64
     LibDriver.InitializeProcThreadAttributeList(null, 1, 0, pointerof(size))
     list = Pointer(UInt8).malloc(size).as(Void*)
@@ -225,14 +253,14 @@ pub class Driver
     startup.flags = 0x100_u32
     startup.attributes = list
     info = LibDriver::ProcessInfo.new
-    line = wide(command)
+    run = wide(full)
     from = folder ? wide(folder) : nil
     # Whoever started iytty may have set it to ignore Ctrl+C, which the program would inherit.
     LibDriver.SetConsoleCtrlHandler(null, 0)
     # EXTENDED_STARTUPINFO_PRESENT
-    ok = LibDriver.CreateProcessW(Pointer(UInt16).new(0_u64), line.to_unsafe, null, null, 0, 0x80000, null,
+    ok = LibDriver.CreateProcessW(Pointer(UInt16).new(0_u64), run.to_unsafe, null, null, 0, 0x80000, null,
       from ? from.to_unsafe : Pointer(UInt16).new(0_u64), pointerof(startup).as(Void*), pointerof(info).as(Void*))
-    err = ok == 0 ? failed("cannot run #{command}") : nil
+    err = ok == 0 ? failed("cannot run #{line}") : nil
     LibDriver.DeleteProcThreadAttributeList(list)
     return err if err
     LibDriver.CloseHandle(info.thread)

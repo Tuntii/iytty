@@ -7,6 +7,38 @@ import std/text
 # What runs when nothing is asked for, and in each further tab.
 pub SHELL = "powershell.exe -NoLogo"
 
+# The program of a line as it is named there, and what comes after it.
+pub def parts(line : String) : Tuple(String, String)
+  if line.starts_with?('"')
+    name, _, rest = line[1, line.bytesize - 1].partition("\"")
+    return {name, rest}
+  end
+  i = 0
+  while i < line.bytesize && line.byte_at(i) != 0x20 && line.byte_at(i) != 0x09
+    i += 1
+  end
+  {line[0, i], line[i, line.bytesize - i]}
+end
+
+# Where the program of a line may be that is named without a folder: in these folders, in their
+# order. Windows itself would first look beside iytty.exe and in the folder iytty was started in,
+# where a download or somebody else's project may have put anything of that name. nil: the line
+# says where it is.
+pub def places(line : String, folders : Array(String)) : Array(String)?
+  first, _ = parts(line)
+  return nil if first.includes?("\\") || first.includes?("/") || first.includes?(":")
+  all = [] of String
+  folders.each do |f|
+    f = f.gsub("\"", "").gsub("/", "\\")
+    # In PATH `.` and other parts without a drive are the folder iytty was started in, too.
+    next unless folder?(f) || f.starts_with?("\\\\")
+    at = "#{f.rstrip('\\')}\\#{first}"
+    all << at if first.includes?(".")
+    all << "#{at}.exe"
+  end
+  all
+end
+
 # The line without the name of the program that starts it, the rest as it was typed: each
 # program splits its own arguments, and cmd does not do it the way the others do.
 pub def command(line : String) : String
@@ -26,7 +58,7 @@ end
 
 # The name of the program a line runs, without its folder and `.exe`.
 pub def program(line : String) : String
-  first = line.starts_with?('"') ? line.split("\"")[1]? || "" : line.split(" ")[0]
+  first, _ = parts(line)
   name = first.split("/")[-1].split("\\")[-1].downcase
   name.ends_with?(".exe") ? name[0, name.bytesize - 4] : name
 end

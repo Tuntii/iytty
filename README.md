@@ -62,7 +62,9 @@ so Windows may ask before it runs it the first time.
 ## Use
 
 `iytty` runs PowerShell, or the shell in your settings. `iytty vim notes.txt` runs that instead,
-and `iytty --version` says which iytty it is.
+and `iytty --version` says which iytty it is. A program without a folder in its name is looked for
+in Windows' own folders and in `PATH`; one in the folder you are in needs `.\` before it, as in
+PowerShell.
 
 | | |
 |---|---|

@@ -81,6 +81,8 @@ jobs:
           if (-not $needs -or $needs -match 'vcruntime|msvcp') { throw 'needs a DLL that Windows does not have' }
           New-Item -ItemType Directory try | Out-Null
           Copy-Item iytty.exe try
+          # It would not start if it took these.
+          'dwmapi', 'dwrite' | ForEach-Object { 'not a library' | Out-File "try\$_.dll" }
           '@echo it ran> "%~dp0ran.txt"' | Out-File -Encoding ascii try\try.cmd
           $p = Start-Process try\iytty.exe -ArgumentList 'cmd.exe /c try.cmd' -WorkingDirectory try -PassThru
           if (-not $p.WaitForExit(30000)) { $p.Kill(); throw 'iytty did not close' }
