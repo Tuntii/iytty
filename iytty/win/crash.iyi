@@ -1,0 +1,276 @@
+# If iytty itself goes wrong: what it was goes into %APPDATA%\iytty\crash.txt and is told.
+#
+# iyi prints a panic to the standard error and ends the program, and so it does with a memory
+# fault, but a window program has no such place: iytty would just be gone. So the standard
+# error is a pipe of its own here, read once iyi has printed a panic into it, and faults are
+# seen before iyi sees them. shortcut: what a panic says is taken from the pipe, until iyi
+# hands it over (iyilang/iyi#394).
+
+@[Unsafe("Windows calls it when memory went wrong; what it writes to was set aside before")]
+module iytty/win/crash
+
+import std/math::{Math}
+import github.com/tuntii/kilim/kilim/win32::{null, wide}
+import iytty/win/version::{version}
+
+@[Link("kernel32")]
+@[Link("ntdll")]
+@[Link("user32")]
+lib ::LibCrash
+  fun CreatePipe(from : Void**, into : Void**, security : Void*, size : UInt32) : Int32
+  fun PeekNamedPipe(pipe : Void*, buffer : Void*, size : UInt32, read : Void*, there : UInt32*, left : Void*) : Int32
+  fun SetStdHandle(which : Int32, handle : Void*) : Int32
+  fun GetModuleHandleExW(flags : UInt32, address : Void*, found : Void**) : Int32
+  fun GetModuleFileNameW(library : Void*, name : UInt16*, size : UInt32) : UInt32
+  fun GetLocalTime(time : UInt16*) : Void
+  fun RtlGetVersion(info : UInt32*) : Int32
+  fun CreateDirectoryW(path : UInt16*, security : Void*) : Int32
+  fun MessageBoxW(hwnd : Void*, text : UInt16*, title : UInt16*, type : UInt32) : Int32
+end
+
+# STD_ERROR_HANDLE
+ERRORS = -12
+# What fits in the pipe, in bytes: more than any panic says, as nobody reads until then.
+PIPE = 65_536_u32
+# The longest text, in bytes, and the most callers named in it.
+ROOM = 8192
+CALLERS = 62
+# How long the text may take, in ms: then iytty ends without it.
+LONGEST = 5000
+# GetModuleHandleExW: the module at an address, not to be kept from going away.
+AT = 6_u32
+# INVALID_HANDLE_VALUE
+NONE = 0xFFFFFFFFFFFFFFFF_u64
+UTF8 = 65001
+
+pub class Crash
+  @[UnsafeReach("set once, before anything can go wrong; then only the thread that crashed and the one that tells of it use it, by turns")]
+  @@one : Crash? = nil
+
+  # From here on nothing goes wrong unseen.
+  pub def self.watch : Nil
+    @@one = Crash.new
+    IyiPanic.resolver = ->(frames : Pointer(Void*), count : Int32) do
+      c = @@one
+      c.panicked(frames, count) if c
+      nil
+    end
+    handler = ->(info : Void*) do
+      c = @@one
+      c ? c.faulted(info.as(Pointer(Pointer(UInt8))).value) : 0
+    end
+    LibC.AddVectoredExceptionHandler(1, Pointer(Void).new(Pointer(UInt64).new(pointerof(handler).address).value))
+  end
+
+  def initialize
+    home = Program.env("APPDATA")
+    @folder = home && !home.empty? ? "#{home}\\iytty" : ""
+    @path = "#{@folder}\\crash.txt"
+    @folder16 = wide(@folder)
+    @path16 = wide(@path)
+    @title = wide("iytty")
+    @version = version
+    @callers = Pointer(Void*).malloc(CALLERS.to_u64)
+    @text = Pointer(UInt8).new(0_u64)
+    @printed = null
+    into = null
+    LibCrash.SetStdHandle(ERRORS, into) if LibCrash.CreatePipe(pointerof(@printed), pointerof(into), null, PIPE) != 0
+  end
+
+  # iyi has printed what it was.
+  def panicked(frames : Pointer(Void*), count : Int32) : Nil
+    return if @crashed
+    @crashed = true
+    @count = Math.min(count, CALLERS)
+    @callers.copy_from(frames, @count)
+    tell
+  end
+
+  # record: an EXCEPTION_RECORD. Answers that others may look at it, if it is not a crash.
+  def faulted(record : Pointer(UInt8)) : Int32
+    code = record.as(Pointer(UInt32)).value
+    return 0 if @crashed || !name(code)
+    @crashed = true
+    @code = code
+    @at = (record + 16).as(Pointer(UInt64)).value
+    @how = (record + 32).as(Pointer(UInt64)).value
+    @address = (record + 40).as(Pointer(UInt64)).value
+    @count = LibC.RtlCaptureStackBackTrace(0, CALLERS, @callers, Pointer(Int32).new(0_u64)) & 0xFFFF
+    tell
+    0
+  end
+
+  # What a program does not survive, or nil.
+  def name(code : UInt32) : String?
+    case code
+    when 0xC0000005_u32 then "memory fault"
+    when 0xC0000006_u32 then "a file it runs from cannot be read"
+    when 0xC000001D_u32 then "illegal instruction"
+    when 0xC0000094_u32 then "division by zero"
+    when 0xC00000FD_u32 then "stack overflow"
+    end
+  end
+
+  # Another thread does it: the stack of this one may be used up, and this one may not answer
+  # its window's messages again, as it would while it shows a box.
+  def tell : Nil
+    teller = ->(x : Void*) do
+      c = @@one
+      c.write if c
+      0
+    end
+    thread = LibC.CreateThread(null, 0_u64, Pointer(Void).new(Pointer(UInt64).new(pointerof(teller).address).value), null, 0, Pointer(Int32).new(0_u64))
+    LibC.WaitForSingleObject(thread, LONGEST)
+    LibC.WaitForSingleObject(thread, -1) if @written
+    LibC.TerminateProcess(LibC.GetCurrentProcess, 1)
+  end
+
+  # Nothing here may ask iyi for memory: it may be what went wrong.
+  def write : Nil
+    text = uninitialized StaticArray(UInt8, ROOM)
+    @text = pointerof(text).as(Pointer(UInt8))
+    add("iytty ")
+    add(@version)
+    add(" has to close: something went wrong in it.\n")
+    now = uninitialized StaticArray(UInt16, 8)
+    time = pointerof(now).as(Pointer(UInt16))
+    LibCrash.GetLocalTime(time)
+    # Year, month, weekday, day, hour, minute, second.
+    number(time[0].to_u64)
+    {1, 3}.each { |i| add("-"); number(time[i].to_u64, 2) }
+    {4, 5, 6}.each { |i| add(i == 4 ? " " : ":"); number(time[i].to_u64, 2) }
+    # OSVERSIONINFOW: its size, then major, minor and build.
+    about = uninitialized StaticArray(UInt32, 69)
+    windows = pointerof(about).as(Pointer(UInt32))
+    windows[0] = 276_u32
+    LibCrash.RtlGetVersion(windows)
+    add(", Windows ")
+    {1, 2, 3}.each { |i| add(".") if i > 1; number(windows[i].to_u64) }
+    add("\n\n")
+    what
+    add("\n")
+    told = @size
+    callers
+    kept = keep
+    @written = true
+    # The box has the same without the callers.
+    @size = told
+    if kept
+      add("This is in ")
+      add(@path)
+      add(" too, with more of it. ")
+    end
+    add("Please send it to https://github.com/Tuntii/iytty/issues")
+    wide = uninitialized StaticArray(UInt16, ROOM)
+    text16 = pointerof(wide).as(Pointer(UInt16))
+    text16[LibC.MultiByteToWideChar(UTF8, 0, @text, @size, text16, ROOM - 1)] = 0_u16
+    # MB_ICONERROR | MB_SETFOREGROUND
+    LibCrash.MessageBoxW(null, text16, @title.to_unsafe, 0x10010_u32)
+  end
+
+  def what : Nil
+    fault = name(@code)
+    if fault
+      add(fault)
+      if @code == 0xC0000005_u32
+        add(@how == 0 ? ": reading " : @how == 1 ? ": writing " : ": running ")
+        hex(@address)
+      end
+      add(" at ")
+      place(@at)
+      add("\n")
+    else
+      there = 0_u32
+      LibCrash.PeekNamedPipe(@printed, null, 0_u32, null, pointerof(there), null)
+      n = 0
+      LibC.ReadFile(@printed, (@text + @size).as(Void*), Math.min(there, 4096_u32).to_i, pointerof(n), null) if there > 0
+      @size += n
+    end
+  end
+
+  def callers : Nil
+    # Of a fault, first those by which Windows told of it.
+    first = 0
+    @count.times { |i| first = i + 1 if @code != 0 && @callers[i].address == @at }
+    add("Called from:\n") if first < @count
+    (first...@count).each do |i|
+      add("  ")
+      place(@callers[i].address)
+      add("\n")
+    end
+  end
+
+  def keep : Bool
+    return false if @folder.empty?
+    LibCrash.CreateDirectoryW(@folder16.to_unsafe, null)
+    # GENERIC_WRITE, others may read it, CREATE_ALWAYS: only the last one is of use.
+    f = LibC.CreateFileW(@path16.to_unsafe, 1073741824, 1, null, 2, 0, null)
+    return false if f.address == NONE
+    n = 0
+    ok = LibC.WriteFile(f, @text.as(Void*), @size, pointerof(n), null)
+    LibC.CloseHandle(f)
+    ok != 0
+  end
+
+  # As `iytty.exe+0x1a2b`: where a program is in memory is different each time.
+  def place(address : UInt64) : Nil
+    library = null
+    name = uninitialized StaticArray(UInt16, 260)
+    path = pointerof(name).as(Pointer(UInt16))
+    n = LibCrash.GetModuleHandleExW(AT, Pointer(Void).new(address), pointerof(library)) == 0 ? 0 : LibCrash.GetModuleFileNameW(library, path, 260_u32).to_i
+    if n > 0
+      start = n
+      while start > 0 && path[start - 1] != 0x5C
+        start -= 1
+      end
+      (start...n).each { |i| put(path[i] < 0x80 ? path[i].to_u8 : 0x3F_u8) }
+      add("+")
+      address = address &- library.address
+    end
+    hex(address)
+  end
+
+  def hex(n : UInt64) : Nil
+    add("0x")
+    digits = 1
+    while digits < 16 && n.unsafe_shr(digits * 4) != 0
+      digits += 1
+    end
+    while digits > 0
+      digits -= 1
+      d = (n.unsafe_shr(digits * 4) & 15).to_u8
+      put(d < 10 ? 0x30_u8 + d : 0x57_u8 + d)
+    end
+  end
+
+  def number(n : UInt64, digits : Int32 = 1) : Nil
+    number(n // 10, digits - 1) if n > 9 || digits > 1
+    put(0x30_u8 + (n % 10).to_u8)
+  end
+
+  def add(s : String) : Nil
+    n = Math.min(s.bytesize, ROOM - @size)
+    (@text + @size).copy_from(s.to_unsafe, n)
+    @size += n
+  end
+
+  def put(b : UInt8) : Nil
+    return if @size == ROOM
+    @text[@size] = b
+    @size += 1
+  end
+
+  @folder16 : Array(UInt16)
+  @path16 : Array(UInt16)
+  @title : Array(UInt16)
+  @version : String
+  @printed : Void*
+  @crashed : Bool = false
+  @written : Bool = false
+  @size : Int32 = 0
+  @count : Int32 = 0
+  @code : UInt32 = 0_u32
+  @at : UInt64 = 0_u64
+  @how : UInt64 = 0_u64
+  @address : UInt64 = 0_u64
+end

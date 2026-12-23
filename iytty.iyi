@@ -5,6 +5,7 @@ module iytty
 
 {% if flag?(:win32) %}
   import iytty/command::{command}
+  import iytty/win/crash::{Crash}
   import iytty/win/host::{command_line}
   import iytty/win/version::{say, version}
   import iytty/win/window::{Window}
@@ -13,6 +14,7 @@ module iytty
   if line.strip == "--version"
     say("iytty #{version}\r\n")
   else
+    Crash.watch
     Window.new(line).run
   end
 {% else %}

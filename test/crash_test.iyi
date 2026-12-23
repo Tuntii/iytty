@@ -1,0 +1,98 @@
+# What iytty leaves behind when it goes wrong: this program does so itself, a copy for each
+# way, and looks at the box and the file. Only on Windows.
+
+@[Unsafe("crashes on purpose, and reads the box of the one that did")]
+module test/crash_test
+
+{% if flag?(:win32) %}
+  import std/file::{File}
+  import std/process::{Process, ChildProcess}
+  import std/time::{Time}
+  import github.com/tuntii/kilim/kilim/win32::{null, wide}
+  import iytty/win/crash::{Crash}
+  import test/helper::*
+
+  @[Link("user32")]
+  lib ::LibSee
+    fun FindWindowExW(parent : Void*, after : Void*, kind : UInt16*, title : UInt16*) : Void*
+    fun GetWindowThreadProcessId(hwnd : Void*, process : UInt32*) : UInt32
+    fun SendMessageW(hwnd : Void*, message : UInt32, wp : UInt64, lp : Int64) : Int64
+    fun PostMessageW(hwnd : Void*, message : UInt32, wp : UInt64, lp : Int64) : Int32
+  end
+
+  # Each call's room is known to the one before, or the compiler would make a loop of it.
+  def deep(above : Pointer(UInt64), left : Int32) : Int32
+    return 0 if left == 0
+    room = uninitialized StaticArray(UInt64, 100)
+    here = pointerof(room).as(Pointer(UInt64))
+    above.value = here.address
+    deep(here, left &- 1) &+ here.value.unsafe_to_i32
+  end
+
+  # The box of that process, once it is there.
+  def box(child : ChildProcess) : Void*
+    start = Time.monotonic
+    while (Time.monotonic - start).total_seconds < 20
+      found = null
+      loop do
+        found = LibSee.FindWindowExW(null, found, wide("#32770").to_unsafe, wide("iytty").to_unsafe)
+        break if found.address == 0
+        id = 0_u32
+        LibSee.GetWindowThreadProcessId(found, pointerof(id))
+        return found if id.to_i64 == child.pid
+      end
+      sleep 50
+    end
+    child.kill
+    expect false, "no box"
+    null
+  end
+
+  def crash(how : String, want : Array(String)) : Nil
+    temp = Program.env("TEMP") || ""
+    file = "#{temp}\\iytty\\crash.txt"
+    child = Process.spawn(Process.executable || "", [how], env: {"APPDATA" => temp})
+    return expect(false, "it does not start") unless child.is_a?(ChildProcess)
+    hwnd = box(child)
+    text = Pointer(UInt16).malloc(4096_u64)
+    # The longest of its texts: the others are an icon and a button.
+    said = ""
+    part = null
+    loop do
+      part = LibSee.FindWindowExW(hwnd, part, wide("Static").to_unsafe, Pointer(UInt16).new(0_u64))
+      break if part.address == 0
+      # WM_GETTEXT
+      n = LibSee.SendMessageW(part, 0x0D_u32, 4096_u64, text.address.to_i64)
+      s = String.build { |b| n.to_i.times { |i| b << text[i].to_i.chr } }
+      said = s if s.bytesize > said.bytesize
+    end
+    kept = File.read?(file)
+    # WM_COMMAND, IDOK, or with one button only IDCANCEL
+    2.times { |i| LibSee.PostMessageW(hwnd, 0x111_u32, (i + 1).to_u64, 0_i64) }
+    status = child.wait
+    puts "#{how}:\n#{kept}\n#{said}\n"
+    expect status.is_a?(Cancelled) || status.exit_code == 1, "#{how}: it ends"
+    kept = kept.is_a?(String) ? kept : ""
+    want.each { |w| expect kept.includes?(w), "#{how}: the file has #{w}" }
+    want.each { |w| expect said.gsub("\r", "").includes?(w), "#{how}: the box has #{w}" }
+    expect kept.includes?("Called from:\n  crash_test") || kept.includes?("Called from:\n  "), "#{how}: the file has the callers"
+    expect said.includes?(file), "#{how}: the box says where the file is"
+    LibC.DeleteFileW(wide(file).to_unsafe)
+  end
+
+  how = Program.args[0]?
+  Crash.watch if how
+  if how == "panic"
+    raise "a test, ğ"
+  elsif how == "fault"
+    Pointer(Int32).new(0x18_u64).value = 1
+  elsif how == "deep"
+    first = 0_u64
+    puts deep(pointerof(first), 1_000_000_000)
+  else
+    crash("panic", ["iytty dev has to close", "panic: a test, ğ\n", "crash_test.iyi:"])
+    crash("fault", ["memory fault: writing 0x18 at ", ".exe+0x"])
+    crash("deep", ["stack overflow at ", ".exe+0x"])
+    puts "crash: ok"
+  end
+{% end %}

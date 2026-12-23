@@ -19,7 +19,8 @@ export default {
     [
       "@semantic-release/github",
       {
-        assets: [{ path: "iytty.exe" }],
+        // The second says which function an address in a crash.txt is in.
+        assets: [{ path: "iytty.exe" }, { path: "iytty.pdb", label: "iytty.pdb, only for reading a crash.txt" }],
         successComment: false,
         failTitle: false,
       },
