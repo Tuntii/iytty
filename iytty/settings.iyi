@@ -4,10 +4,10 @@
 module iytty/settings
 
 import std/float
-import std/slice::{Bytes}
+import std/slice::{Slice, Bytes}
 import std/text
-import std/unicode::{Unicode}
 import iytty/palette::*
+import iytty/codepage::{utf8}
 import iytty/command::{SHELL}
 import iytty/shapes::{blend, face?, face_characters}
 import iytty/shortcuts::{Action, ACTIONS, Chord, chords}
@@ -101,7 +101,11 @@ pub KEYS = [
 pub def plain(raw : String) : String
   b = Bytes.of(raw)
   return raw.lchop('\u{FEFF}') unless b.size >= 2 && b[0] == 0xFF && b[1] == 0xFE
-  Unicode.decode_utf16?(Array(UInt16).new(b.size // 2 - 1) { |i| b[2 * i + 2].to_u16 | b[2 * i + 3].to_u16 << 8 }) || ""
+  units = Slice(UInt16).new(b.size // 2 - 1) { |i| b[2 * i + 2].to_u16 | b[2 * i + 3].to_u16 << 8 }
+  into = Slice(UInt8).new(units.size * 3, 0_u8)
+  # Half a character is one wrong letter, not a file without a word.
+  n, _ = utf8(units, into, 0_u16)
+  String.new(into[0, n])
 end
 
 pub class Settings
@@ -250,6 +254,9 @@ pub class Settings
   end
 
   def tell(file : String, line : Int32, what : String, at : Int32? = nil) : Nil
+    # What is wrong may be a whole file in one line: its start and its end say enough.
+    c = what.chars
+    what = "#{c[0, 200].join} … #{c[c.size - 60, 60].join}" if c.size > 300
     @told << {at || line, "#{file}, line #{line}: #{what}"}
   end
 
