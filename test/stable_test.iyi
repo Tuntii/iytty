@@ -21,7 +21,7 @@ STAY = ("theme background foreground cursor-color cursor-text-color selection-ba
   "title-font-size tab-position window-radius tab-radius heart heart-color heart-idle " \
   "heart-busy heart-failed pane-style pane-unfocused-opacity pane-padding-x pane-padding-y " \
   "pane-border-color pane-gap pane-radius pane-focused-border-color window-columns window-rows " \
-  "scroll-bar scroll-bar-width scroll-bar-color shell start-folder history bell confirm-close confirm-paste").split(" ")
+  "scroll-bar scroll-bar-width scroll-bar-color find-background shell start-folder history bell confirm-close confirm-paste").split(" ")
 
 KEYS_STAY = [
   {"key-copy", "ctrl+shift+c"},
@@ -52,6 +52,7 @@ KEYS_STAY = [
   {"key-resize-down", "alt+shift+down"},
   {"key-scroll-page-up", "shift+pageup"},
   {"key-scroll-page-down", "shift+pagedown"},
+  {"key-find", "ctrl+shift+f"},
   {"key-font-larger", "ctrl+plus"},
   {"key-font-smaller", "ctrl+minus"},
   {"key-font-reset", "ctrl+0"},
@@ -79,7 +80,7 @@ expect_eq THEMES_STAY.reject { |n| THEMES.has_key?(n) }, [] of String, "a theme 
 end
 
 # How names are made.
-OF = ["scroll", "window", "title", "tab", "pane", "heart", "cursor", "selection", "font", "background", "key", "confirm"]
+OF = ["scroll", "find", "window", "title", "tab", "pane", "heart", "cursor", "selection", "font", "background", "key", "confirm"]
 BARE = ["theme", "foreground", "line-height", "shell", "start-folder", "history", "bell"] + (0..15).map { |i| "color#{i}" }
 KEYS.each do |name, value, _|
   expect BARE.includes?(name) || OF.includes?(name.split("-")[0]), "#{name} does not say what it is of"

@@ -10,6 +10,7 @@ import std/slice::{Slice}
 import iytty/bar::{Bar}
 import iytty/cell::*
 import iytty/clusters::{Clusters}
+import iytty/find::{Find}
 import iytty/links::{authority}
 import iytty/panes::{Rect}
 import iytty/palette::{colours, BACK, POINTER, POINTER_TEXT, SELECTION, SELECTED_TEXT, NONE}
@@ -209,6 +210,11 @@ pub class Renderer
     Area.new(v.room.x + v.room.w - w - SLIDE_EDGE * k, v.y + y, w, h)
   end
 
+  # What is looked for, in the pane that has that terminal.
+  pub def find=(@find : Find?) : Nil
+    @all = true
+  end
+
   pub def question=(@question : Question?) : Nil
     @all = true
   end
@@ -289,7 +295,7 @@ pub class Renderer
   # cursor is not to be seen now.
   pub def draw(all : Array(Tuple(View, Term)), front : Int32, focused : Bool, blink : Bool) : Nil
     # What changes may be under it.
-    @all = true if @question || @address || @scrolled
+    @all = true if @question || @address || @scrolled || @find
     whole = @all
     if whole
       @clear = @s.opacity < 1
@@ -298,7 +304,10 @@ pub class Renderer
     end
     all.each_with_index { |p, i| draw_view(p[0], p[1], i == front, focused, blink, whole) }
     return unless @all
-    all.each { |p| paint_slide(p[0], p[1]) if p[0] == @scrolled }
+    all.each do |p|
+      paint_slide(p[0], p[1]) if p[0] == @scrolled
+      paint_find(p[0], p[1])
+    end
     paint_bar
     paint_told
     paint_question
@@ -350,6 +359,14 @@ pub class Renderer
   def paint_slide(v : View, t : Term) : Nil
     a = slide(v, t)
     canvas.round(a.x, a.y, a.w, a.h, a.w / 2, @s.bar.scroll) if a
+  end
+
+  def paint_find(v : View, t : Term) : Nil
+    f = @find
+    return unless f && f.term == t
+    c = canvas
+    f.lay(@s, k, v.room) { |s| @names.width(s) }
+    f.draw(c) { |s, x, y, w, colour| @names.draw(c, s, x, y, w, colour) }
   end
 
   def paint_told : Nil
@@ -474,6 +491,9 @@ pub class Renderer
 
   def draw_row(v : View, t : Term, r : Int32, cursor : Bool, front : Bool, focused : Bool) : Nil
     n = t.top_line + r
+    f = @find
+    # Before the cells: they are only there until the next line is read.
+    marks = f && f.term == t ? f.marks(n) : nil
     cells = t.line(n)
     shown = v.shown + r * v.cols
     from, to = t.selected(n) || {0, 0}
@@ -482,6 +502,7 @@ pub class Renderer
     if front && r >= v.rows - note(v.cols).size
       cells = note(v.cols)[r - v.rows]
       from = to = lit = unlit = 0
+      marks = nil
       at = -2
     end
     pointer = v.mark
@@ -507,6 +528,7 @@ pub class Renderer
       what |= UNDERLINE << SHIFT if x >= lit && x < unlit
       over = fg
       under = bg
+      under = @s.found if marks && marks.any? { |m| x >= m[0] && x < m[1] }
       if x >= from && x < to
         under = chosen
         over = t.palette[SELECTED_TEXT] | OPAQUE unless t.palette[SELECTED_TEXT] == NONE
@@ -637,6 +659,7 @@ pub class Renderer
   @edge_in : UInt8* = Pointer(UInt8).new(0_u64)
   @edge_was : UInt32* = Pointer(UInt32).new(0_u64)
   @scrolled : View? = nil
+  @find : Find? = nil
   # Of a terminal that has the window for itself.
   @only : View = View.new
   # Where a link leads, its lines, and whether they are at the upper edge.

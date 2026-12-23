@@ -238,11 +238,11 @@ pub class Term
 
   # The first and the last line there is. The alternate screen's first row does not go on
   # from the scrollback.
-  def oldest : Int64
+  pub def oldest : Int64
     alternate? ? @scrollback.next : @scrollback.first
   end
 
-  def newest : Int64
+  pub def newest : Int64
     @scrollback.next + rows - 1
   end
 
@@ -285,7 +285,7 @@ pub class Term
   end
 
   # The cells of line n, valid until the next call, and whether it goes on in the next.
-  def row_at(n : Int64) : Tuple(Slice(Cell), Bool)
+  pub def row_at(n : Int64) : Tuple(Slice(Cell), Bool)
     r = n - @scrollback.next
     return {screen.row(r.to_i), @s.wrapped?(r.to_i)} if r >= 0 && r < rows
     {@scratch, @scrollback.read(n, @scratch)}

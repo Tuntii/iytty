@@ -1,0 +1,145 @@
+module test/find_test
+
+import std/float
+import std/math::{Math}
+import std/time::{Time}
+import iytty/find::{Find}
+import iytty/term::{Term, Place}
+import test/helper::*
+
+# Each place it finds going back until it comes round, as "row:from-to", rows from the oldest.
+def all_of(t : Term, text : String, back : Bool = true) : Array(String)
+  f = Find.new(t)
+  f.text = text
+  found = [] of String
+  50.times do
+    f.work(1_000_000)
+    a = f.at
+    break unless a
+    s = "#{a[0].line}:#{a[0].col}-#{a[1].line == a[0].line ? "" : "#{a[1].line}:"}#{a[1].col}"
+    break if found.includes?(s)
+    found << s
+    t.select(a[0], a[1])
+    f.go(back)
+  end
+  expect_eq f.busy?, false, "it is done"
+  found
+end
+
+def finds?(text : String, want : String) : Bool
+  !all_of(term(40, 3, text), want).empty?
+end
+
+# Large and small, and Turkish: ı and i are two letters, and I is the large one of either.
+same = [{"i", "I"}, {"i", "İ"}, {"ı", "I"}, {"ş", "Ş"}, {"ğ", "Ğ"}, {"ü", "Ü"}, {"ö", "Ö"}, {"ç", "Ç"}, {"é", "É"}, {"я", "Я"}, {"ω", "Ω"}, {"a", "A"}, {"z", "Z"}]
+same.each { |a, b| { {a, b}, {b, a}, {a, a}, {b, b} }.each { |x, y| expect finds?(x, y), "#{y} finds #{x}" } }
+{ {"i", "ı"}, {"I", "İ"}, {"ı", "İ"}, {"s", "ş"}, {"g", "ğ"}, {"[", "{"}, {"@", "`"}, {"0", "o"} }.each do |a, b|
+  expect !finds?(a, b) && !finds?(b, a), "#{a} is not #{b}"
+end
+{ {"IŞIK", "ışık"}, {"ışık", "IŞIK"}, {"İSTANBUL", "istanbul"}, {"ISTANBUL", "istanbul"}, {"istanbul", "İstanbul"}, {"DIYARBAKIR", "dıyarbakır"}, {"INFO: file", "info"}, {"Diyarbakır", "DİYARBAKIR"} }.each do |text, want|
+  expect finds?(text, want), "#{want} finds #{text}"
+end
+expect !finds?("sık", "sik") && !finds?("sik", "sık"), "two words"
+
+# One after the other, back and on, and round.
+t = term(20, 3, "one two one\r\nnone\r\nOne")
+expect_eq all_of(t, "one"), ["2:0-2", "1:1-3", "0:8-10", "0:0-2"], "back"
+t.deselect
+expect_eq all_of(t, "one", false), ["2:0-2", "0:0-2", "0:8-10", "1:1-3"], "on"
+t.deselect
+expect_eq all_of(t, "one two"), ["0:0-6"], "with a blank"
+expect_eq all_of(t, "three"), [] of String, "none"
+expect_eq all_of(t, ""), [] of String, "nothing to look for"
+expect_eq all_of(term(20, 1, "aaaa"), "aa"), ["0:2-3", "0:0-1"], "each letter once"
+
+# Over the ends of rows that go on, not of others; two-cell characters; marks do not matter.
+expect_eq all_of(term(5, 4, "abcdefghijkl"), "defghijk"), ["0:3-2:0"], "over three rows"
+expect_eq all_of(term(5, 4, "abcde\r\nfg"), "ef"), [] of String, "two lines"
+expect_eq all_of(term(6, 3, "ab漢字cd"), "漢字"), ["0:2-5"], "two cells each"
+expect_eq all_of(term(5, 3, "ab漢字cd"), "字c"), ["1:0-2"], "one that had no room"
+expect_eq all_of(term(9, 1, "xq\u0323\u0301y"), "xqy"), ["0:0-2"], "a letter with marks"
+expect_eq all_of(term(9, 1, "x🎉y"), "🎉"), ["0:1-2"], "an emoji"
+
+# The columns that a frame marks.
+t = term(5, 4, "abcdeabcdeabc")
+f = Find.new(t)
+f.text = "dea"
+expect_eq (0..2).map { |n| f.marks(n.to_i64).dup }, [[{3, 5}], [{0, 1}, {3, 5}], [{0, 1}]], "over the ends of rows"
+f.text = "e"
+expect_eq (0..2).map { |n| f.marks(n.to_i64).dup }, [[{4, 5}], [{4, 5}], [] of Tuple(Int32, Int32)], "one letter"
+
+# Typed letter by letter: each looks from the same place, and one taken away again.
+t = term(20, 3, "ab\r\nabc\r\nabd")
+f = Find.new(t)
+rows = [] of Int64?
+look = ->do
+  f.work(100)
+  a = f.at
+  t.select(a[0], a[1]) if a
+  a ? a[0].line : nil
+end
+"abc".each_char do |c|
+  f.type(c.ord.to_u16)
+  rows << look.call
+end
+f.back
+rows << look.call
+expect_eq rows, [2_i64, 2_i64, 1_i64, 2_i64], "the nearest each time"
+f.type(0xD83C_u16)
+f.type(0xDF89_u16)
+expect_eq f.text, "ab🎉", "two halves"
+expect_eq({look.call, f.none}, {nil, true}, "nowhere")
+f.back
+expect_eq f.text, "ab", "both are taken away"
+f.type(0xDF89_u16)
+f.type(0xD83C_u16)
+f.type(8_u16)
+expect_eq f.text, "ab", "halves and other things that are no character"
+f.text = "x" * 500
+expect_eq f.text.size, 200, "no longer than that"
+f.text = "x" + "🎉" * 500
+expect_eq f.text, "x" + "🎉" * 99, "and not half of the last one"
+f.offer("one")
+f.type('t'.ord.to_u16)
+expect_eq f.text, "t", "a letter takes the place of what was offered"
+f.offer("one")
+f.back
+expect_eq f.text, "", "and taking away takes all of it"
+f.offer("one")
+f.accept(true)
+f.paste(" two")
+expect_eq f.text, "one two", "unless it was accepted"
+
+# In the scrollback, also while more comes and the oldest lines go.
+t = term(80, 24, (0...3000).map { |i| "line #{i} of many" }.join("\r\n"), 1000)
+f = Find.new(t)
+f.text = "LINE 2500 "
+f.work(100)
+expect f.busy?, "not all at once"
+feed(t, "\r\nmore" * 200)
+f.work(100_000)
+a = f.at
+expect !a.nil? && t.line(a[0].line)[5].cp == '2'.ord && t.line(a[0].line)[6].cp == '5'.ord, "found"
+feed(t, ("\r\n" + "more " * 15) * 4000)
+expect t.oldest > 1, "the first lines are gone"
+f.text = "line 1 "
+f.work(100_000)
+expect f.none && !f.busy?, "a line that is gone"
+
+# 10,000 lines of 120 columns, each looked through to the end.
+text = (0...10_100).map { |i| "\e[32m#{i}\e[m İstanbul'da ışık söndü, the quick brown fox jumps over the lazy dog; #{i * 7919} bytes written to disk C:\\src" }.join("\r\n")
+f = Find.new(term(120, 30, text, 10_000))
+{"not there at all", "ışığa", "e"}.each do |want|
+  f.text = want
+  t0 = Time.monotonic
+  steps = 0
+  slowest = 0.0
+  while f.busy?
+    t1 = Time.monotonic
+    f.work(4000)
+    slowest = Math.max(slowest, (Time.monotonic - t1).total_milliseconds)
+    steps += 1
+  end
+  puts "10,000 lines for #{want.inspect}: #{(Time.monotonic - t0).total_milliseconds.round(1)} ms in #{steps} steps, the slowest #{slowest.round(1)} ms"
+end
+puts "find: ok"

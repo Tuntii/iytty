@@ -34,6 +34,7 @@ pub enum Action
   SizeDown
   ScrollUp
   ScrollDown
+  Find
   FontLarger
   FontSmaller
   FontReset
@@ -69,6 +70,7 @@ pub ACTIONS = [
   {"key-resize-down", "alt+shift+down", ""},
   {"key-scroll-page-up", "shift+pageup", ""},
   {"key-scroll-page-down", "shift+pagedown", ""},
+  {"key-find", "ctrl+shift+f", "Looks for text in all lines of the pane."},
   {"key-font-larger", "ctrl+plus", ""},
   {"key-font-smaller", "ctrl+minus", ""},
   {"key-font-reset", "ctrl+0", ""},

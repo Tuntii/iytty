@@ -31,6 +31,7 @@ its own.
 | `cursor-text-color` | `none` | The character under a block cursor. `none`: it takes the colour of its background. |
 | `selection-background` | the theme's | |
 | `selection-foreground` | `none` | Selected text. `none`: it keeps its colour. |
+| `find-background` | the theme's | Behind what is [found](#finding-text). The one you are at looks as if it were selected. |
 | `color0` to `color15` | the theme's | The sixteen colours programs choose from: black, red, green, yellow, blue, magenta, cyan, white, and the same eight bright. |
 
 A colour is written as `#rrggbb`, or `#rgb` for short. One that you set goes before the theme's,
@@ -208,10 +209,28 @@ changes, more or fewer characters fit.
 | `key-resize-down` | `alt+shift+down` | |
 | `key-scroll-page-up` | `shift+pageup` | Back a screen, |
 | `key-scroll-page-down` | `shift+pagedown` | and forward. |
+| `key-find` | `ctrl+shift+f` | [Find](#finding-text) text. |
 | `key-font-larger` | `ctrl+plus` | Larger text, |
 | `key-font-smaller` | `ctrl+minus` | smaller text, |
 | `key-font-reset` | `ctrl+0` | and as it was. |
 | `key-settings` | `ctrl+comma` | Open the settings file. |
+
+### Finding text
+
+Ctrl+Shift+F opens a box in the corner of the pane you are in. What you type there is looked for
+in all its lines, those above the screen too, from the newest back:
+
+- Enter or the up arrow goes on to older ones, Shift+Enter or the down arrow back to newer ones.
+  After the last one comes the first.
+- Large and small letters are the same, and ı and i are two letters: `ışık` finds IŞIK, `istanbul`
+  finds İSTANBUL and ISTANBUL, and `sık` does not find sik.
+- It is found over the ends of rows, where a line goes on in the next.
+- What you have selected is in the box already, until you type something else. Ctrl+V pastes into
+  the box.
+- Esc or a click into the text closes the box. The one found last stays selected: Ctrl+Shift+C
+  copies it, and typing takes you back to the newest line.
+
+### How keys are written
 
 Keys are `ctrl`, `alt` and `shift`, in any order, and one more, with `+` between them. That is a
 letter, a digit, a sign, `f1` to `f24`, or one of `left`, `right`, `up`, `down`, `home`, `end`,

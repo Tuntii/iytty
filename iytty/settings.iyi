@@ -28,7 +28,7 @@ PLACES = {"background" => BACK, "foreground" => TEXT, "cursor-color" => POINTER,
           "selection-foreground" => SELECTED_TEXT, "cursor-text-color" => POINTER_TEXT}
 
 # The colours of the title bar; without one it comes from the background and the text.
-BAR = ["title-background", "title-foreground", "tab-background", "tab-foreground", "window-border-color", "heart-color", "pane-border-color", "pane-focused-border-color", "scroll-bar-color"]
+BAR = ["title-background", "title-foreground", "tab-background", "tab-foreground", "window-border-color", "heart-color", "pane-border-color", "pane-focused-border-color", "scroll-bar-color", "find-background"]
 HEART = 0xF0323C_u32
 
 # Every setting in the order the file made for the user has them: its name, what it is
@@ -42,6 +42,7 @@ pub KEYS = [
   {"cursor-text-color", "none", "The character under the cursor; none: its background's colour."},
   {"selection-background", "", ""},
   {"selection-foreground", "none", "Selected text; none: the colours it has."},
+  {"find-background", "", "Behind what is found; the one you are at looks selected."},
   {"color0", "", "The sixteen: black, red, green, yellow, blue, magenta, cyan and white, then the same bright."},
   {"color1", "", ""}, {"color2", "", ""}, {"color3", "", ""}, {"color4", "", ""}, {"color5", "", ""}, {"color6", "", ""}, {"color7", "", ""},
   {"color8", "", ""}, {"color9", "", ""}, {"color10", "", ""}, {"color11", "", ""}, {"color12", "", ""}, {"color13", "", ""}, {"color14", "", ""}, {"color15", "", ""},
@@ -201,6 +202,11 @@ pub class Settings
     # From the top of the file to its end, a theme's where it is chosen.
     s.problems = s.told.sorted_by { |t| t[0] }.map { |t| t[1] }
     s
+  end
+
+  # Behind what is found.
+  pub def found : UInt32
+    (@bar[9] || blend(@colours[BACK], @colours[3], 105_u32)) | NONE
   end
 
   pub def bar : BarColours

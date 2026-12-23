@@ -1,0 +1,349 @@
+# Looking for text in all lines of a terminal: the box in a corner of its pane, what is typed
+# there, and where that is.
+#
+# Nothing of what is found is kept but the one place that is shown. A frame looks through the rows
+# it shows, and to go on is to look from there, some rows at a time.
+
+module iytty/find
+
+import std/enumerable
+import std/float
+import std/math::{Math}
+import std/unicode::{Unicode}
+import iytty/cell::*
+import iytty/palette::{SELECTION, NONE}
+import iytty/panes::{Rect}
+import iytty/question::{Area}
+import iytty/settings::{Settings}
+import iytty/shapes::*
+import iytty/term::{Term, Place}
+
+# The most that is looked for, in UTF-16.
+MOST = 200
+# In pixels at 100%: the box, how far it is from its pane's edges, left of the scroll bar, what is
+# around its text, and a button.
+WIDE_BOX = 340.0
+HIGH     =  36.0
+BESIDE   =  20.0
+ABOVE    =   8.0
+PAD_TEXT =  14.0
+BUTTON   =  26.0
+
+LARGE_I   =  0x49_u32
+SMALL_I   =  0x69_u32
+DOTTED_I  = 0x130_u32
+DOTLESS_I = 0x131_u32
+
+# A letter as a small one, by the rules of all and by those of Turkish: I is the large i to the
+# one and the large ı to the other. Two letters are the same if they are by either.
+pub def small(cp : UInt32) : Tuple(UInt32, UInt32)
+  return {SMALL_I, DOTLESS_I} if cp == LARGE_I
+  return {DOTTED_I, SMALL_I} if cp == DOTTED_I
+  if cp < 0x80
+    cp += 32 if cp >= 0x41 && cp <= 0x5A
+  elsif cp < 0x2500 || (cp >= 0x2C00 && cp < 0x3000) || cp >= 0xA640
+    # What is between are lines, signs and letters that are neither large nor small.
+    cp = Unicode.downcase(cp.to_i.chr).ord.to_u32
+  end
+  {cp, cp}
+end
+
+pub class Find
+  getter term : Term
+  # The place shown, and whether it was looked for everywhere and is nowhere.
+  getter at : Tuple(Place, Place)? = nil
+  getter none : Bool = false
+  # The box, its buttons (back, forward and away) and the one the mouse is over.
+  getter box : Area = Area.new(0.0, 0.0, 0.0, 0.0)
+  getter buttons : Array(Area) = [] of Area
+  property hot : Int32? = nil
+
+  def initialize(@term : Term)
+    @from = @term.top_line + @term.rows - 1
+  end
+
+  pub def text : String
+    Unicode.decode_utf16(@units)
+  end
+
+  pub def text=(s : String) : Nil
+    all = Unicode.encode_utf16(s)
+    @units = all.first(Math.min(all.size, MOST))
+    @units.pop if !@units.empty? && @units[-1] & 0xFC00 == 0xD800
+    changed
+  end
+
+  # Puts a text there that the next letter takes the place of.
+  pub def offer(s : String) : Nil
+    self.text = s
+    @offered = !@units.empty?
+  end
+
+  pub def paste(s : String) : Nil
+    accept(false)
+    self.text = text + s
+  end
+
+  # Whether what was offered stays, before something is added.
+  pub def accept(keep : Bool) : Nil
+    @units.clear if @offered && !keep
+    @offered = false
+  end
+
+  # Adds what was typed. A character may come in two halves; one alone is none.
+  pub def type(unit : UInt16) : Nil
+    first = @half
+    @half = unit & 0xFC00 == 0xD800 ? unit : 0_u16
+    return if @half != 0 || unit < 32 || unit == 127
+    low = unit & 0xFC00 == 0xDC00
+    return if low && first == 0
+    accept(false)
+    return if @units.size > MOST - 2
+    @units << first if low
+    @units << unit
+    changed
+  end
+
+  # Takes the last character away.
+  pub def back : Nil
+    return if @units.empty?
+    if @offered
+      accept(false)
+    else
+      last = @units.pop
+      @units.pop if last & 0xFC00 == 0xDC00 && !@units.empty?
+    end
+    changed
+  end
+
+  # From where the view was at first, so that each letter more goes on from the same place.
+  def changed : Nil
+    @want.clear
+    text.each_char { |c| @want << small(c.ord.to_u32) }
+    begin_at(@from, nil, true)
+  end
+
+  # Looks for the next one further back, or further on.
+  pub def go(back : Bool) : Nil
+    a = @at
+    # Something else may be selected by now, or the lines have other numbers.
+    if a && @term.selection == a
+      back ? begin_at(a[0].line, a[0].col - @want.size, true) : begin_at(a[1].line, a[1].col + 1, false)
+    else
+      begin_at(back ? @term.top_line + @term.rows - 1 : @term.top_line, nil, back)
+    end
+  end
+
+  def begin_at(@row : Int64, @limit : Int32?, @back : Bool) : Nil
+    @none = false
+    # The first row twice: what is in it on the other side of the limit comes last.
+    @left = @want.empty? ? 0_i64 : @term.newest - @term.oldest + 2
+    @at = nil if @want.empty?
+  end
+
+  pub def busy? : Bool
+    @left > 0
+  end
+
+  # Looks through so many rows more.
+  pub def work(rows : Int32) : Nil
+    while @left > 0 && rows > 0
+      # From one end it goes on at the other.
+      if @row < @term.oldest
+        @row = @term.newest
+      elsif @row > @term.newest
+        @row = @term.oldest
+      end
+      found = one_in(@row, @limit)
+      if found
+        @at = found
+        @left = 0_i64
+        return
+      end
+      @limit = nil
+      @row += @back ? -1 : 1
+      @left -= 1
+      rows -= 1
+      if @left == 0
+        @none = true
+        @at = nil
+      end
+    end
+  end
+
+  # The one that begins in that row and is the first on the way; limit: at that column or beyond.
+  def one_in(n : Int64, limit : Int32?) : Tuple(Place, Place)?
+    read(n)
+    i = @back ? @own - 1 : 0
+    while i >= 0 && i < @own
+      if here?(i) && (limit.nil? || (@back ? @first[i] <= limit : @first[i] >= limit))
+        return {place(n, @first[i]), place(n, @last[i + @want.size - 1])}
+      end
+      i += @back ? -1 : 1
+    end
+    nil
+  end
+
+  def place(n : Int64, x : Int32) : Place
+    Place.new(n + x // @term.cols, x % @term.cols)
+  end
+
+  def here?(i : Int32) : Bool
+    return false if i + @want.size > @one.size
+    @want.each_with_index { |w, k| return false unless w[0] == @one[i + k] || w[1] == @two[i + k] }
+    true
+  end
+
+  # The characters of a row, and so many of those it goes on with as what is looked for may take.
+  def read(n : Int64) : Nil
+    @one.clear
+    @two.clear
+    @first.clear
+    @last.clear
+    base = 0
+    most = 0x7FFFFFFF
+    loop do
+      cells, goes_on = @term.row_at(n)
+      cells.each_with_index do |c, x|
+        if c.attr & (TAIL | PAD) != 0
+          @last[@last.size - 1] = base + x if c.attr & TAIL != 0 && !@last.empty?
+          next
+        end
+        break if @one.size >= most
+        a, b = small(c.cp == 0 ? 32_u32 : @term.clusters.letter(c.cp))
+        @one << a
+        @two << b
+        @first << base + x
+        @last << base + x
+      end
+      if base == 0
+        @own = @one.size
+        most = @own + @want.size - 1
+      end
+      break if !goes_on || n >= @term.newest || @one.size >= most
+      n += 1
+      base += @term.cols
+    end
+  end
+
+  # The columns of row n where it is found, each with its end, excluded.
+  pub def marks(n : Int64) : Array(Tuple(Int32, Int32))
+    @marks.clear
+    return @marks if @want.empty?
+    cols = @term.cols
+    from = n
+    # It may begin in a row before; a character takes two cells at most.
+    while from > @term.oldest && (n - from) * cols < 2 * @want.size && @term.row_at(from - 1)[1]
+      from -= 1
+    end
+    while from <= n
+      read(from)
+      base = (n - from).to_i * cols
+      @own.times do |i|
+        next unless here?(i)
+        a = @first[i] - base
+        b = @last[i + @want.size - 1] + 1 - base
+        @marks << {Math.max(a, 0), Math.min(b, cols)} if b > 0 && a < cols
+      end
+      from += 1
+    end
+    @marks
+  end
+
+  # ---- The box ----
+
+  # The button there.
+  pub def over(x : Int32, y : Int32) : Int32?
+    @buttons.each_with_index { |b, i| return i if b.has?(x, y) }
+    nil
+  end
+
+  # Finds its place in a pane; k: pixels to one at 100%. The block tells how wide a text is.
+  pub def lay(@s : Settings, k : Float64, room : Rect, & : String -> Int32) : Nil
+    @k = k
+    w = Math.max(Math.min(WIDE_BOX * k, room.w - 2 * BESIDE * k), 1.0)
+    h = HIGH * k
+    a = @at
+    # Not over what it found.
+    low = a && a[0].line - @term.top_line < 3
+    y = low ? room.y + room.h - (ABOVE + HIGH) * k : room.y + ABOVE * k
+    @box = Area.new((room.x + room.w - BESIDE * k - w).floor, y.floor, w.round, h.round)
+    b = BUTTON * k
+    @buttons = Array(Area).new(3) { |i| Area.new(@box.x + @box.w - 6 * k - (3 - i) * b, @box.y + (@box.h - b) / 2, b, b) }
+    @says = @none ? "not found" : ""
+    @says_w = (yield @says).to_f64
+    @room = Math.max(@buttons[0].x - @box.x - (PAD_TEXT + 8) * k - (@none ? @says_w + 8 * k : 0.0), 1.0)
+    # The end of a long one is seen.
+    @seen = text
+    @seen_w = (yield @seen).to_f64
+    while @seen_w > @room && @seen.size > 1
+      @seen = without_first(@seen)
+      @seen_w = (yield @seen).to_f64
+    end
+  end
+
+  def without_first(s : String) : String
+    s.each_char do |c|
+      n = c.to_s.bytesize
+      return s[n, s.bytesize - n]
+    end
+    s
+  end
+
+  # The block puts text there, as for the bar.
+  pub def draw(c : Canvas, & : String, Float64, Float64, Float64, UInt32 -> Nil) : Nil
+    p = @s.bar
+    k = @k
+    b = @box
+    r = Math.min(@s.tab_radius * k, b.h / 2)
+    line = Math.max(k.round, 1.0)
+    c.round(b.x, b.y, b.w, b.h, r, p.edge)
+    c.round(b.x + line, b.y + line, b.w - 2 * line, b.h - 2 * line, Math.max(r - line, 0.0), p.tab)
+    x = b.x + PAD_TEXT * k
+    y = b.y + b.h / 2
+    c.round(x.round, (y - 9 * k).round, Math.min(@seen_w, @room).round, (18 * k).round, 0.0, @term.palette[SELECTION] | NONE) if @offered
+    @seen.empty? ? (yield "Find", x + 4 * k, y, @room, p.text) : (yield @seen, x, y, @room, p.tab_text)
+    c.round((x + Math.min(@seen_w, @room) + k).round, (y - 8 * k).round, line, (16 * k).round, 0.0, p.tab_text)
+    yield @says, @buttons[0].x - @says_w - 6 * k, y, @says_w, p.text if @none
+    @buttons.each_with_index do |o, i|
+      c.round(o.x, o.y, o.w, o.h, Math.min(@s.tab_radius * k, o.h / 2), blend(p.tab, p.tab_text, 34_u32)) if @hot == i
+      mx = (o.x + o.w / 2).floor + 0.5
+      my = (o.y + o.h / 2).floor + 0.5
+      a = 4 * k
+      signs = [
+        [[{mx - a, my + a / 2}, {mx, my - a / 2}, {mx + a, my + a / 2}]],
+        [[{mx - a, my - a / 2}, {mx, my + a / 2}, {mx + a, my - a / 2}]],
+        [[{mx - a, my - a}, {mx + a, my + a}], [{mx - a, my + a}, {mx + a, my - a}]],
+      ]
+      c.lines(signs[i], Math.max(1.2 * k, 1.0), p.button)
+    end
+  end
+
+  @units : Array(UInt16) = [] of UInt16
+  @half : UInt16 = 0_u16
+  @offered : Bool = false
+  @want : Array(Tuple(UInt32, UInt32)) = [] of Tuple(UInt32, UInt32)
+  # The last row of the view when it began.
+  @from : Int64
+  # Where it looks, which way, and how many rows are left.
+  @row : Int64 = 0_i64
+  @limit : Int32? = nil
+  @back : Bool = true
+  @left : Int64 = 0_i64
+  # Of the row that was read its characters by both rules, the first and the last cell of each,
+  # and how many are in the row itself.
+  @one : Array(UInt32) = [] of UInt32
+  @two : Array(UInt32) = [] of UInt32
+  @first : Array(Int32) = [] of Int32
+  @last : Array(Int32) = [] of Int32
+  @own : Int32 = 0
+  @marks : Array(Tuple(Int32, Int32)) = [] of Tuple(Int32, Int32)
+  @s : Settings = Settings.new
+  @k : Float64 = 1.0
+  @room : Float64 = 1.0
+  # What of the text there is room for, and what the box says about it.
+  @seen : String = ""
+  @seen_w : Float64 = 0.0
+  @says : String = ""
+  @says_w : Float64 = 0.0
+end

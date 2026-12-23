@@ -13,6 +13,7 @@ import iytty/bar::{Part}
 import iytty/panes::{Node, Side}
 import iytty/command::{SHELL}
 import iytty/console::{Console}
+import iytty/find::{Find}
 import iytty/input::*
 import iytty/palette::{light?, BACK}
 import iytty/question::{Question, still, lines, first_lines}
@@ -150,6 +151,8 @@ GRIP = 6
 # hold of it, in pixels at 100%.
 SLIDE_MS = 1000.0
 BESIDE   =    6.0
+# So many rows are looked through before programs and keys have their turn again.
+SEEK_ROWS = 4000
 # The smallest window, likewise.
 LEAST_W = 280
 LEAST_H = 120
@@ -445,6 +448,7 @@ pub class Window
       @tabs.all.each { |h| next_ = Math.min(next_, h.due) }
       wait = next_ == Float64::INFINITY ? INFINITE : Math.max(next_ - now, 0.0).ceil.to_u32
       wait = Math.min(wait, CLOSING_MS.to_u32) if @tabs.closing?
+      wait = 0_u32 if finding?
       woke = LibWin.MsgWaitForMultipleObjectsEx(handles.size.to_u32, handles.to_unsafe.as(Void*), wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
       done = woke < @tabs.all.size ? @tabs.all[woke.to_i] : nil
       if watch && woke == handles.size - 1
@@ -459,6 +463,7 @@ pub class Window
       end
       rested if now >= @slid_until
       pump
+      seek if finding?
       work
       # What the program wrote last is on the screen: its calls end before it does.
       done ||= @tabs.all.find { |h| h.ended && !h.trouble.nil? }
@@ -560,7 +565,7 @@ pub class Window
     front = 0
     panes.each_with_index { |p, i| front = i if p.number == @tabs.tab.tree.front }
     @renderer.scrolled = slid
-    @renderer.draw(panes.map { |p| {p.view, p.host.console.term} }, front, @focused, @blink)
+    @renderer.draw(panes.map { |p| {p.view, p.host.console.term} }, front, @focused && @find.nil?, @blink)
     @changed = false
     took = now - start
     # A lone change is drawn at once, and what else a program does for the same key soon after.
@@ -669,6 +674,7 @@ pub class Window
     when WM_MOUSEMOVE
       hover(@anchor || @held != 0 ? nil : @renderer.bar.at(lo16(lp), hi16(lp)), 0x2_u32)
       @renderer.question ? point(lo16(lp), hi16(lp)) : moved(wp, lp)
+      point_find(lo16(lp), hi16(lp))
       @mouse = {lo16(lp), hi16(lp)}
       find_link
       return 0_i64
@@ -785,6 +791,7 @@ pub class Window
         hover(nil)
         @mouse = nil
         @over_slide = false
+        point_find(-1, -1)
         find_link
       end
       0_i64
@@ -825,6 +832,11 @@ pub class Window
     end
     q = @renderer.question
     if q && q.box.has?(p.x, p.y)
+      @over_bar = true
+      return HTCLIENT
+    end
+    f = @find
+    if f && f.box.has?(p.x, p.y)
       @over_bar = true
       return HTCLIENT
     end
@@ -1006,6 +1018,8 @@ pub class Window
 
   # Another one is in front.
   def shown : Nil
+    f = @find
+    stop_finding if f && f.term != term
     console.focus(@focused)
     @anchor = nil
     @held = 0
@@ -1046,6 +1060,70 @@ pub class Window
     return if !@s.scroll_bar || term.above == 0
     @slid = host
     @slid_until = now + SLIDE_MS
+  end
+
+  # ---- Looking for text ----
+
+  def look_for : Nil
+    return if @find
+    @find = f = Find.new(term)
+    @renderer.find = f
+    # What is selected, if that is a few words.
+    text = term.selected_text
+    f.offer(text) if text.size < 100 && !text.includes?("\n")
+    seek
+  end
+
+  def stop_finding : Nil
+    @find = nil
+    @renderer.find = nil
+    @changed = true
+  end
+
+  def finding? : Bool
+    f = @find
+    f ? f.busy? : false
+  end
+
+  # Goes on looking, and shows what was found.
+  def seek : Nil
+    f = @find
+    return unless f
+    f.work(SEEK_ROWS)
+    return if f.busy?
+    @changed = true
+    a = f.at
+    return term.deselect unless a
+    term.select(a[0], a[1])
+    row = (a[0].line - term.top_line).to_i
+    scroll(term.rows // 2 - row) if row < 0 || row >= term.rows
+  end
+
+  # A key for the box. False if it is none.
+  def find_key(f : Find, vk : Int32) : Bool
+    case vk
+    when 0x1B       then stop_finding
+    when 0x0D, 0x72 then f.go(!down?(VK_SHIFT))
+    when 0x26       then f.go(true)
+    when 0x28       then f.go(false)
+    # End and right: what was offered stays.
+    when 0x23, 0x27 then f.accept(true)
+    when 0x08
+      f.back
+      seek
+    else return false
+    end
+    @changed = true
+    true
+  end
+
+  def point_find(x : Int32, y : Int32) : Nil
+    f = @find
+    return unless f
+    at = f.over(x, y)
+    return if at == f.hot
+    f.hot = at
+    @changed = true
   end
 
   # ---- The scroll bar ----
@@ -1161,6 +1239,13 @@ pub class Window
       press_question(q, lo16(lp), hi16(lp), twice) if button == 0
       return
     end
+    f = @find
+    if f && f.box.has?(lo16(lp), hi16(lp))
+      at = f.over(lo16(lp), hi16(lp))
+      at == 2 ? stop_finding : f.go(at == 0) if at && button == 0
+      @changed = true
+      return
+    end
     part = @renderer.bar.at(lo16(lp), hi16(lp))
     return press_bar(part, button) if part
     cut = @over_cut
@@ -1176,6 +1261,8 @@ pub class Window
       LibWin.SetCapture(@hwnd)
       return
     end
+    # Whoever goes to the text is done with the box.
+    stop_finding if @find && button == 0
     enter(@tabs.tab.tree.at(lo16(lp), hi16(lp)))
     link = @link
     # Seen before it was pressed, so the user knows where it leads.
@@ -1324,6 +1411,8 @@ pub class Window
       yes.nil? ? (@changed = true) : answer(yes)
       return true
     end
+    f = @find
+    return true if down && f && !alt && !down?(VK_CONTROL) && find_key(f, vk)
     return true if down && own(vk, alt)
     # The characters a key makes are in the queue once this returns.
     LibWin.TranslateMessage(pointerof(msg))
@@ -1338,7 +1427,11 @@ pub class Window
     extra = msg.lparam >> 24 & 1 != 0 ? ENHANCED : 0_u32
     r = Record.key(down, vk, scan, unit, held | extra, Math.max((msg.lparam & 0xFFFF).to_i, 1))
     # Shift, Ctrl and Alt alone leave the view where it is.
-    down && (vk < 0x10 || vk > 0x12) ? typed(r) : console.key(r)
+    if down && (vk < 0x10 || vk > 0x12)
+      typed(r)
+    elsif @find.nil? || (vk >= 0x10 && vk <= 0x12)
+      console.key(r)
+    end
     more.each { |u| typed(Record.key(true, 0, 0, u, 0_u32)) }
     true
   end
@@ -1377,6 +1470,7 @@ pub class Window
       resize
     when Action::ScrollUp   then scroll(term.rows - 1)
     when Action::ScrollDown then scroll(1 - term.rows)
+    when Action::Find       then look_for
     when Action::FontLarger, Action::FontSmaller, Action::FontReset
       @renderer.zoom(a.font_larger? ? 1 : a.font_smaller? ? -1 : 0)
       resize
@@ -1401,6 +1495,13 @@ pub class Window
 
   def typed(r : Record) : Nil
     return if @renderer.question
+    f = @find
+    if f
+      # Ctrl+V; with Alt alone nothing is typed.
+      return paste if r.unit == 0x16
+      f.type(r.unit) if r.ctrl? || !r.alt?
+      return seek
+    end
     newest
     host.entered(now) if r.vk == 0x0D && r.down?
     console.key(r)
@@ -1449,6 +1550,11 @@ pub class Window
     end
     LibWin.CloseClipboard
     return if text.empty?
+    f = @find
+    if f
+      f.paste(text.split("\n")[0].strip)
+      return seek
+    end
     # A program that asked for it is told where a paste begins and ends, and runs none of it.
     n = @s.confirm_paste && !term.bracketed_paste ? lines(text) : 1
     return ask(Question.new("Paste #{n} lines?", first_lines(text, n), "Paste", ->{ put_in(text) })) if n > 1
@@ -1479,6 +1585,7 @@ pub class Window
   # The mouse is over the bar, and pressed that part of it.
   @over_bar : Bool = false
   @pressed : Tuple(Part, Int32)? = nil
+  @find : Find? = nil
   # The pane whose scroll bar is seen, until when, whether the mouse is there, and how far down
   # in the bar it holds it.
   @slid : Host? = nil

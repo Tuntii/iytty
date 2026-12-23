@@ -8,6 +8,7 @@ module test/renderer_test
   import std/slice::{Slice}
   import github.com/tuntii/kilim/kilim/win32::{null, wide, WS_POPUP}
   import iytty/clusters::{Clusters}
+  import iytty/find::{Find}
   import iytty/palette::{BACK, POINTER, COLOURS}
   import iytty/panes::{Panes}
   import iytty/question::{Question}
@@ -288,6 +289,34 @@ module test/renderer_test
   expect up[0] - v.y <= 1, "at the start"
   barred.scrolled = nil
   expect_eq bars.call(0), [] of Int32, "gone"
+
+  # What is found, over the end of a row, and what is selected goes before it. The box is at the
+  # top, and at the bottom if it would be over the place.
+  s = use.call("find-background = #00ff00")
+  seen = Renderer.new(window, 96_u32, Font.new(96_u32, s: s), s)
+  seen.resize(600, 300)
+  cols, rows = seen.seat(v, seen.area)
+  t = term(cols, rows, " " * (cols - 1) + "abab")
+  f = Find.new(t)
+  f.text = "AB"
+  ground = ->do
+    seen.draw([{v, t}], 0, true, false)
+    [{cols - 1, 0}, {0, 1}, {1, 1}, {2, 1}, {4, 1}].map { |c| at.call(seen, v.x + c[0] * seen.cell_w, v.y + c[1] * seen.cell_h) }
+  end
+  green = 0xFF00FF00_u32
+  blue = 0xFF264F78_u32
+  expect_eq ground.call, [BACKGROUND] * 5, "nobody looks for it"
+  seen.find = f
+  expect_eq ground.call, [green] * 4 + [BACKGROUND], "both"
+  top = f.box.y
+  f.work(100)
+  place = f.at
+  t.select(place[0], place[1]) if place
+  expect_eq ground.call, [green] * 2 + [blue] * 2 + [BACKGROUND], "the last one is shown"
+  expect f.box.y > top && f.box.y + f.box.h <= 300 && f.box.x > v.x && f.box.x + f.box.w < 600, "out of its way"
+  seen.find = nil
+  t.deselect
+  expect_eq ground.call, [BACKGROUND] * 5, "gone"
 
   # At 150% letters go less often over their cells' edges.
   [96_u32, 144_u32].each do |dpi|
