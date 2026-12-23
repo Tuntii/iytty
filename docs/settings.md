@@ -28,7 +28,7 @@ its own.
 | `background` | the theme's | |
 | `foreground` | the theme's | Text for which a program chose no colour. |
 | `cursor-color` | the theme's | |
-| `cursor-text` | `none` | The character under a block cursor. `none`: it takes the colour of its background. |
+| `cursor-text-color` | `none` | The character under a block cursor. `none`: it takes the colour of its background. |
 | `selection-background` | the theme's | |
 | `selection-foreground` | `none` | Selected text. `none`: it keeps its colour. |
 | `color0` to `color15` | the theme's | The sixteen colours programs choose from: black, red, green, yellow, blue, magenta, cyan, white, and the same eight bright. |
@@ -101,12 +101,12 @@ colours come from the theme: these are for those who want others.
 | `title-foreground` | the theme's | The names of the tabs behind. |
 | `tab-background` | the theme's | The tab in front. |
 | `tab-foreground` | the theme's | |
-| `border-color` | the theme's | The line around the window. |
-| `title-bar` | `always` | `tabs`: there is a bar only while there are two tabs or more. Without one, Alt+Space, then M and the arrow keys move the window, and Alt+F4 closes it. |
+| `window-border-color` | the theme's | The line around the window. |
+| `title-bar` | `always` | `auto`: there is a bar only while there are two tabs or more. Without one, Alt+Space, then M and the arrow keys move the window, and Alt+F4 closes it. |
 | `title-height` | `46` | From 24 to 100, in pixels of a display at 100%. |
 | `title-font` | `Segoe UI` | |
 | `title-font-size` | `9.75` | In points, from 6 to 32. |
-| `tabs` | `top` | `bottom`: they have a bar of their own below the text. |
+| `tab-position` | `top` | `bottom`: they have a bar of their own below the text. |
 | `window-radius` | `12` | How round the window's corners are, from 0 to 40, in pixels of a display at 100%. A window that fills the display or half of it has none. |
 | `tab-radius` | `15` | The same for the tabs, from 0 to 40. |
 
@@ -139,23 +139,23 @@ nobody. A shell that marks its commands (OSC 133) tells it of all of them.
 | setting | without the file | |
 |---|---|---|
 | `pane-style` | `line` | `line`: a thin line is between two panes. `card`: each pane is a card with round corners on the colour of the title bar, a lone one too. |
-| `pane-text` | `0.75` | How strong text is in the panes that keys do not go to, from 0.2 to 1. For cards it is `1` without the file: a line is around the one you are in. |
+| `pane-unfocused-opacity` | `0.75` | How strong text is in the panes that keys do not go to, from 0.2 to 1. For cards it is `1` without the file: a line is around the one you are in. |
 | `pane-padding-x` | `14` | Between a pane's edge and its text where another pane or a card's edge is, from 0 to 200, in pixels of a display at 100%. |
 | `pane-padding-y` | `8` | The same above and below. |
 | `pane-border-color` | the theme's | The line between two panes. |
 | `pane-gap` | `8` | Between two cards, and around them, from 0 to 60. |
 | `pane-radius` | `10` | How round cards are, from 0 to 40. |
-| `pane-focus-color` | the theme's | The line around the card that keys go to. |
+| `pane-focused-border-color` | the theme's | The line around the card that keys go to. |
 
 ## Window
 
 | setting | without the file | |
 |---|---|---|
-| `padding-x` | `16` | Between the text and the left and right side, from 0 to 200, in pixels of a display at 100%. |
-| `padding-top` | `6` | The same above. |
-| `padding-bottom` | `16` | The same below. It becomes more when no further line fits. |
-| `columns` | `120` | How many characters wide a new window is, from 10 to 1000. |
-| `rows` | `30` | How many lines high, from 2 to 500. |
+| `window-padding-x` | `16` | Between the text and the left and right side, from 0 to 200, in pixels of a display at 100%. |
+| `window-padding-top` | `6` | The same above. |
+| `window-padding-bottom` | `16` | The same below. It becomes more when no further line fits. |
+| `window-columns` | `120` | How many characters wide a new window is, from 10 to 1000. |
+| `window-rows` | `30` | How many lines high, from 2 to 500. |
 
 An open window keeps its size when the settings change. If the font or the space around it
 changes, more or fewer characters fit.
@@ -167,7 +167,7 @@ changes, more or fewer characters fit.
 | `shell` | `powershell.exe -NoLogo` | What runs in the first tab, if iytty is not told what to run, and in each tab and pane after it. It may have arguments: `wsl.exe -d Debian`, `"C:\Program Files\Git\bin\bash.exe" -i -l`. If it does not start, PowerShell does. |
 | `start-folder` | none | The folder shells start in; `~` is your own. Without it the first one starts where iytty does, and each other one in the folder of the pane you are in, as far as its shell tells. |
 | `history` | `10000` | How many lines above the screen each pane keeps at least, from 0 to 1000000. The oldest go 64 KB at a time, so there are often some more. |
-| `bell` | `flash` | What happens when a program rings the bell. `flash`: iytty flashes on the taskbar, unless it is in front. `sound`: Windows' own sound. `both`, or `off`. |
+| `bell` | `flash` | What happens when a program rings the bell. `flash`: iytty flashes on the taskbar, unless it is in front. `sound`: Windows' own sound. `flash, sound` for both, or `off`. |
 | `confirm-close` | `on` | Before a pane, a tab or the window closes, iytty asks if a program would be cut off by that: one that a shell started, a command of the shell's own that takes long, or what iytty was told to run if that is no shell. A shell at its prompt closes at once. `off`: everything does. |
 | `confirm-paste` | `on` | Before several lines are pasted, iytty shows them and asks: the program takes the end of each for Enter, so a shell runs them. It does not ask where a program told it that it can tell a paste from typing (bracketed paste), as vim and bash do. `off`: it never asks. |
 
@@ -180,7 +180,7 @@ changes, more or fewer characters fit.
 | `key-copy` | `ctrl+shift+c` | Copy what is selected. |
 | `key-paste` | `ctrl+shift+v` | Paste. |
 | `key-new-tab` | `ctrl+shift+t` | Another tab. |
-| `key-close` | `ctrl+shift+w` | Close the pane you are in, and with the last one its tab. |
+| `key-close-pane` | `ctrl+shift+w` | Close the pane you are in, and with the last one its tab. |
 | `key-next-tab` | `ctrl+tab` | Go to the next tab, |
 | `key-previous-tab` | `ctrl+shift+tab` | and to the one before. |
 | `key-tab-1` | `ctrl+alt+1` | Go to a tab by its number, |
@@ -199,12 +199,12 @@ changes, more or fewer characters fit.
 | `key-pane-right` | `alt+right` | |
 | `key-pane-up` | `alt+up` | |
 | `key-pane-down` | `alt+down` | |
-| `key-size-left` | `alt+shift+left` | Move an edge of the pane. |
-| `key-size-right` | `alt+shift+right` | |
-| `key-size-up` | `alt+shift+up` | |
-| `key-size-down` | `alt+shift+down` | |
-| `key-scroll-up` | `shift+pageup` | Back a screen, |
-| `key-scroll-down` | `shift+pagedown` | and forward. |
+| `key-resize-left` | `alt+shift+left` | Move an edge of the pane. |
+| `key-resize-right` | `alt+shift+right` | |
+| `key-resize-up` | `alt+shift+up` | |
+| `key-resize-down` | `alt+shift+down` | |
+| `key-scroll-page-up` | `shift+pageup` | Back a screen, |
+| `key-scroll-page-down` | `shift+pagedown` | and forward. |
 | `key-font-larger` | `ctrl+plus` | Larger text, |
 | `key-font-smaller` | `ctrl+minus` | smaller text, |
 | `key-font-reset` | `ctrl+0` | and as it was. |

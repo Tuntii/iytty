@@ -25,10 +25,10 @@ pub MAX_POINTS = 72.0
 COLOUR = "a colour as #rrggbb"
 # Those a theme sets too, and where in all colours each is.
 PLACES = {"background" => BACK, "foreground" => TEXT, "cursor-color" => POINTER, "selection-background" => SELECTION,
-          "selection-foreground" => SELECTED_TEXT, "cursor-text" => POINTER_TEXT}
+          "selection-foreground" => SELECTED_TEXT, "cursor-text-color" => POINTER_TEXT}
 
 # The colours of the title bar; without one it comes from the background and the text.
-BAR = ["title-background", "title-foreground", "tab-background", "tab-foreground", "border-color", "heart-color", "pane-border-color", "pane-focus-color"]
+BAR = ["title-background", "title-foreground", "tab-background", "tab-foreground", "window-border-color", "heart-color", "pane-border-color", "pane-focused-border-color"]
 HEART = 0xF0323C_u32
 
 # Every setting in the order the file made for the user has them: its name, what it is
@@ -39,7 +39,7 @@ pub KEYS = [
   {"background", "", "The colours one by one, as #rrggbb; they go before the theme's."},
   {"foreground", "", "Text without a colour of its own."},
   {"cursor-color", "", ""},
-  {"cursor-text", "none", "The character under the cursor; none: its background's colour."},
+  {"cursor-text-color", "none", "The character under the cursor; none: its background's colour."},
   {"selection-background", "", ""},
   {"selection-foreground", "none", "Selected text; none: the colours it has."},
   {"color0", "", "The sixteen: black, red, green, yellow, blue, magenta, cyan and white, then the same bright."},
@@ -54,19 +54,19 @@ pub KEYS = [
   {"line-height", "1", "Times the font's own, from 0.8 to 3."},
   {"cursor-shape", "block", "block, bar or underline, until a program asks for another."},
   {"cursor-blink", "off", "on: as fast as Windows is set to."},
-  {"padding-x", "16", "Between the text and the window's sides, in pixels at 100% scale, from 0 to 200."},
-  {"padding-top", "6", "The same above."},
-  {"padding-bottom", "16", "The same below, or more: what is left when no further line fits."},
+  {"window-padding-x", "16", "Between the text and the window's sides, in pixels at 100% scale, from 0 to 200."},
+  {"window-padding-top", "6", "The same above."},
+  {"window-padding-bottom", "16", "The same below, or more: what is left when no further line fits."},
   {"title-background", "", "The bar with the heart and the tabs. Without these it takes its colours from the theme."},
   {"title-foreground", "", ""},
   {"tab-background", "", "The tab in front."},
   {"tab-foreground", "", ""},
-  {"border-color", "", "The line around the window."},
-  {"title-bar", "always", "tabs: there is a bar only while there are two tabs or more."},
+  {"window-border-color", "", "The line around the window."},
+  {"title-bar", "always", "auto: there is a bar only while there are two tabs or more."},
   {"title-height", "46", "In pixels at 100% scale, from 24 to 100."},
   {"title-font", "Segoe UI", ""},
   {"title-font-size", "9.75", "In points, from 6 to 32."},
-  {"tabs", "top", "bottom: they have a bar of their own below the text."},
+  {"tab-position", "top", "bottom: they have a bar of their own below the text."},
   {"window-radius", "12", "How round the corners are, in pixels at 100% scale, from 0 to 40."},
   {"tab-radius", "15", "The same for tabs."},
   {"heart", "on", "off: there is none."},
@@ -75,19 +75,19 @@ pub KEYS = [
   {"heart-busy", ">_<", "Its face while a command runs; off: as at the prompt."},
   {"heart-failed", "T_T", "Its face when a command failed, until the next one; off: as at the prompt."},
   {"pane-style", "line", "card: panes are cards with round corners, and that is so with only one, too."},
-  {"pane-text", "0.75", "How strong the text is in the panes you are not in, from 0.2 to 1; 1 for cards, if this is not set."},
+  {"pane-unfocused-opacity", "0.75", "How strong the text is in the panes you are not in, from 0.2 to 1; 1 for cards, if this is not set."},
   {"pane-padding-x", "14", "Between a pane's edge and its text, next to another pane."},
   {"pane-padding-y", "8", "The same above and below."},
   {"pane-border-color", "", "The line between two panes."},
   {"pane-gap", "8", "Between two cards, in pixels at 100% scale, from 0 to 60."},
   {"pane-radius", "10", "How round cards are, from 0 to 40."},
-  {"pane-focus-color", "", "The line around the card you are in."},
-  {"columns", "120", "The window's size when it opens, in characters."},
-  {"rows", "30", ""},
+  {"pane-focused-border-color", "", "The line around the card you are in."},
+  {"window-columns", "120", "The window's size when it opens, in characters."},
+  {"window-rows", "30", ""},
   {"shell", SHELL, "What runs in the first tab, if iytty is not told what to, and in each other tab and pane."},
   {"start-folder", "", "Where it starts; without this in the folder iytty is started in, and then in that of the pane you are in."},
   {"history", "10000", "Lines kept above the screen of each pane, from 0 to 1000000."},
-  {"bell", "flash", "When a program rings: flash on the taskbar if you are elsewhere, sound, both or off."},
+  {"bell", "flash", "When a program rings: flash on the taskbar if you are elsewhere, sound, or both as flash, sound; or off."},
   {"confirm-close", "on", "Asks before it closes a pane, a tab or the window where a program runs; off: it does not."},
   {"confirm-paste", "on", "Asks before it pastes several lines into a program that takes each for Enter; off: it does not."},
 ] + ACTIONS
@@ -287,32 +287,32 @@ pub class Settings
     when "line-height"      then number(key, v, 0.8, 3.0) { |n| @line_height = n }
     when "cursor-shape"
       choice(key, v, ["block", "bar", "underline"]) { |i| @shape = [CursorShape::Block, CursorShape::Bar, CursorShape::Underline][i] }
-    when "cursor-blink" then choice(key, v, ["off", "on"]) { |i| @blink = i == 1 }
-    when "padding-x"    then number(key, v, 0.0, 200.0) { |n| @pad_x = n.round.to_i }
-    when "padding-top"    then number(key, v, 0.0, 200.0) { |n| @pad_top = n.round.to_i }
-    when "padding-bottom" then number(key, v, 0.0, 200.0) { |n| @pad_low = n.round.to_i }
-    when "title-bar"       then choice(key, v, ["always", "tabs"]) { |i| @bar_always = i == 0 }
-    when "title-height"    then number(key, v, 24.0, 100.0) { |n| @bar_height = n.round.to_i }
+    when "cursor-blink"          then choice(key, v, ["off", "on"]) { |i| @blink = i == 1 }
+    when "window-padding-x"      then number(key, v, 0.0, 200.0) { |n| @pad_x = n.round.to_i }
+    when "window-padding-top"    then number(key, v, 0.0, 200.0) { |n| @pad_top = n.round.to_i }
+    when "window-padding-bottom" then number(key, v, 0.0, 200.0) { |n| @pad_low = n.round.to_i }
+    when "title-bar"             then choice(key, v, ["always", "auto"]) { |i| @bar_always = i == 0 }
+    when "title-height"          then number(key, v, 24.0, 100.0) { |n| @bar_height = n.round.to_i }
     when "title-font"
       return "title-font wants the name of a font" if v.empty?
       @bar_font = v.strip('"')
       nil
-    when "title-font-size" then number(key, v, 6.0, 32.0) { |n| @bar_font_size = n }
-    when "tabs"            then choice(key, v, ["top", "bottom"]) { |i| @tabs_low = i == 1 }
-    when "window-radius"   then number(key, v, 0.0, 40.0) { |n| @radius = n }
-    when "tab-radius"      then number(key, v, 0.0, 40.0) { |n| @tab_radius = n }
-    when "heart"           then choice(key, v, ["off", "on"]) { |i| @heart = i == 1 }
-    when "heart-idle"      then face(key, v, 0)
-    when "heart-busy"      then face(key, v, 1)
-    when "heart-failed"    then face(key, v, 2)
-    when "pane-style"      then choice(key, v, ["line", "card"]) { |i| @cards = i == 1 }
-    when "pane-text"       then number(key, v, 0.2, 1.0) { |n| @faint = n }
-    when "pane-padding-x"  then number(key, v, 0.0, 200.0) { |n| @inner_x = n.round.to_i }
-    when "pane-padding-y"  then number(key, v, 0.0, 200.0) { |n| @inner_y = n.round.to_i }
-    when "pane-gap"        then number(key, v, 0.0, 60.0) { |n| @gap = n.round.to_i }
-    when "pane-radius"     then number(key, v, 0.0, 40.0) { |n| @pane_radius = n }
-    when "columns"      then number(key, v, 10.0, 1000.0) { |n| @cols = n.round.to_i }
-    when "rows"         then number(key, v, 2.0, 500.0) { |n| @rows = n.round.to_i }
+    when "title-font-size"        then number(key, v, 6.0, 32.0) { |n| @bar_font_size = n }
+    when "tab-position"           then choice(key, v, ["top", "bottom"]) { |i| @tabs_low = i == 1 }
+    when "window-radius"          then number(key, v, 0.0, 40.0) { |n| @radius = n }
+    when "tab-radius"             then number(key, v, 0.0, 40.0) { |n| @tab_radius = n }
+    when "heart"                  then choice(key, v, ["off", "on"]) { |i| @heart = i == 1 }
+    when "heart-idle"             then face(key, v, 0)
+    when "heart-busy"             then face(key, v, 1)
+    when "heart-failed"           then face(key, v, 2)
+    when "pane-style"             then choice(key, v, ["line", "card"]) { |i| @cards = i == 1 }
+    when "pane-unfocused-opacity" then number(key, v, 0.2, 1.0) { |n| @faint = n }
+    when "pane-padding-x"         then number(key, v, 0.0, 200.0) { |n| @inner_x = n.round.to_i }
+    when "pane-padding-y"         then number(key, v, 0.0, 200.0) { |n| @inner_y = n.round.to_i }
+    when "pane-gap"               then number(key, v, 0.0, 60.0) { |n| @gap = n.round.to_i }
+    when "pane-radius"            then number(key, v, 0.0, 40.0) { |n| @pane_radius = n }
+    when "window-columns"         then number(key, v, 10.0, 1000.0) { |n| @cols = n.round.to_i }
+    when "window-rows"            then number(key, v, 2.0, 500.0) { |n| @rows = n.round.to_i }
     when "shell"
       return "shell wants a program" if v.empty?
       @shell = v
@@ -320,11 +320,16 @@ pub class Settings
     when "start-folder"
       @start_folder = v.strip('"')
       nil
-    when "history"      then number(key, v, 0.0, 1_000_000.0) { |n| @history = n.round.to_i }
-    when "bell"         then choice(key, v, ["off", "flash", "sound", "both"]) { |i| @flash = i & 1 != 0; @sound = i & 2 != 0 }
+    when "history" then number(key, v, 0.0, 1_000_000.0) { |n| @history = n.round.to_i }
+    when "bell"
+      all = v.split(',').map { |b| b.strip }
+      return "bell wants flash, sound or both with a comma between them, or off, not \"#{v}\"" unless v == "off" || all.all? { |b| b == "flash" || b == "sound" }
+      @flash = all.includes?("flash")
+      @sound = all.includes?("sound")
+      nil
     when "confirm-close" then choice(key, v, ["off", "on"]) { |i| @confirm_close = i == 1 }
     when "confirm-paste" then choice(key, v, ["off", "on"]) { |i| @confirm_paste = i == 1 }
-    else                     "there is no setting \"#{key}\""
+    else "there is no setting \"#{key}\""
     end
   end
 

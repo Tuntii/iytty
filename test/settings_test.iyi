@@ -34,7 +34,7 @@ s = read(<<-FILE)
   background = #102030
     foreground=abc
   color15 = #010203
-  cursor-text = #040506
+  cursor-text-color = #040506
   selection-foreground = none
   background-opacity = 0.85
   background-blur = on
@@ -45,11 +45,11 @@ s = read(<<-FILE)
   line-height = 1.2
   cursor-shape = bar
   cursor-blink = on
-  padding-x = 0
-  padding-top = 200
-  padding-bottom = 1
-  columns = 100
-  rows = 40
+  window-padding-x = 0
+  window-padding-top = 200
+  window-padding-bottom = 1
+  window-columns = 100
+  window-rows = 40
   FILE
 expect_eq s.problems, [] of String, "nothing is wrong"
 expect_eq [BACK, TEXT, 15, POINTER_TEXT, SELECTED_TEXT, POINTER].map { |i| s.colours[i] }, [0x102030_u32, 0xAABBCC_u32, 0x010203_u32, 0x040506_u32, NONE, 0xFFFFFF_u32], "colours"
@@ -59,15 +59,15 @@ expect_eq s.lines["font"], 9, "a setting's line"
 expect_eq read("font-size = 9\nfont-size = 20\n").font_size, 20.0, "the last line of a key"
 
 # What is wrong is told of by its line and changes nothing.
-s = read("rows = 40\r\n\r\nfont-size = abc\r\nnonsense\r\nfoo = 1\r\nbackground = red\r\ncolumns = 90\r\n")
+s = read("window-rows = 40\r\n\r\nfont-size = abc\r\nnonsense\r\nfoo = 1\r\nbackground = red\r\nwindow-columns = 90\r\n")
 expect_eq s.problems, ["settings.txt, line 3: font-size wants a number from 6 to 72, not \"abc\"", "settings.txt, line 4: \"nonsense\" is not \"key = value\"",
                        "settings.txt, line 5: there is no setting \"foo\"", "settings.txt, line 6: background wants a colour as #rrggbb, not \"red\""], "problems"
 expect_eq({s.rows, s.cols, s.font_size, s.colours[BACK]}, {40, 90, 12.0, 0x0C0C0C_u32}, "the other lines count")
 ["font-size = 5.9", "font-size = 73", "font-size = nan", "font-size = inf", "font-size = -12", "font-size =", "background-opacity = 1.1", "background-opacity = 90%",
- "line-height = 1e9", "columns = 99999999999", "cursor-shape = Block!", "cursor-blink = yes", "font = , ", "background = none", "background = #12345", "background = -12345",
+ "line-height = 1e9", "window-columns = 99999999999", "cursor-shape = Block!", "cursor-blink = yes", "font = , ", "background = none", "background = #12345", "background = -12345",
  "color16 = #000000", "color-1 = #000000", "color = #000000", "color01x = #000000", "= 5", "theme = no-such-theme", "\u{1}\u{2} = \u{3}", "şğü = 1"].each { |l| wrong(l) }
 expect_eq wrong("cursor-shape = x"), "settings.txt, line 1: cursor-shape wants block, bar or underline, not \"x\"", "a choice"
-expect_eq wrong("cursor-text = x"), "settings.txt, line 1: cursor-text wants a colour as #rrggbb or none, not \"x\"", "a colour or none"
+expect_eq wrong("cursor-text-color = x"), "settings.txt, line 1: cursor-text-color wants a colour as #rrggbb or none, not \"x\"", "a colour or none"
 
 # Themes.
 THEMES.each do |name, _|
@@ -92,10 +92,10 @@ end
 
 s = read("")
 expect_eq({does(s, 0x43, WITH_CTRL | WITH_SHIFT), does(s, 0x43, WITH_CTRL), does(s, 0xBC, WITH_CTRL), does(s, 0x25, WITH_ALT)}, {Action::Copy, nil, Action::Settings, Action::PaneLeft}, "without a file")
-s = read("key-new-tab = ctrl+shift+c, F2\nkey-paste = none\nkey-close = ctrl+\n")
+s = read("key-new-tab = ctrl+shift+c, F2\nkey-paste = none\nkey-close-pane = ctrl+\n")
 expect_eq({does(s, 0x43, WITH_CTRL | WITH_SHIFT), does(s, 0x71, 0), does(s, 0x54, WITH_CTRL | WITH_SHIFT)}, {Action::NewTab, Action::NewTab, nil}, "the user's keys go before those they had")
 expect_eq({does(s, 0x56, WITH_CTRL | WITH_SHIFT), does(s, 0x57, WITH_CTRL | WITH_SHIFT)}, {nil, Action::Close}, "none, and what stays as it was")
-expect_eq s.problems, ["settings.txt, line 3: key-close wants keys as ctrl+shift+c, or none, not \"ctrl+\""], "keys that are none"
+expect_eq s.problems, ["settings.txt, line 3: key-close-pane wants keys as ctrl+shift+c, or none, not \"ctrl+\""], "keys that are none"
 
 # Ctrl and the font: where a keyboard has + and -, as Windows tells it (Shift is 0x100).
 usual = Settings.new
@@ -126,18 +126,18 @@ french = {0x1BB, 0x36}
 end
 
 # Shells.
-s = read("shell = wsl.exe ~ -d Debian\nstart-folder = \"C:\\a b\"\nhistory = 0\nbell = both")
+s = read("shell = wsl.exe ~ -d Debian\nstart-folder = \"C:\\a b\"\nhistory = 0\nbell = flash, sound")
 expect_eq({s.shell, s.start_folder, s.history, s.sound, s.flash}, {"wsl.exe ~ -d Debian", "C:\\a b", 0, true, true}, "all of it")
 s = read("bell = sound")
 expect_eq({s.sound, s.flash}, {true, false}, "a sound alone")
 expect_eq({read("").confirm_close, read("").confirm_paste, read("confirm-close = off").confirm_close, read("confirm-paste = off").confirm_paste}, {true, true, false, false}, "it asks unless told not to")
-["shell =", "history = -1", "history = all", "bell = on", "confirm-close = no", "confirm-paste = no"].each { |l| wrong(l) }
+["shell =", "history = -1", "history = all", "bell = on", "bell = flash, off", "bell =", "confirm-close = no", "confirm-paste = no"].each { |l| wrong(l) }
 
 # As editors write files.
-expect_eq read(plain("\u{FEFF}rows = 40")).rows, 40, "UTF-8 with a mark"
-utf16 = String.build { |io| [0xFF, 0xFE].each { |b| io.write_byte(b.to_u8) }; "rows = 40\r\n# ş".each_char { |c| io.write_byte((c.ord & 0xFF).to_u8); io.write_byte((c.ord >> 8).to_u8) } }
+expect_eq read(plain("\u{FEFF}window-rows = 40")).rows, 40, "UTF-8 with a mark"
+utf16 = String.build { |io| [0xFF, 0xFE].each { |b| io.write_byte(b.to_u8) }; "window-rows = 40\r\n# ş".each_char { |c| io.write_byte((c.ord & 0xFF).to_u8); io.write_byte((c.ord >> 8).to_u8) } }
 expect_eq({read(plain(utf16)).rows, read(plain(utf16)).problems.size}, {40, 0}, "UTF-16")
-latin = String.build { |io| io << "# "; io.write_byte(0xFE_u8); io << "\nrows = 40\ncolumns = "; io.write_byte(0xFE_u8) }
+latin = String.build { |io| io << "# "; io.write_byte(0xFE_u8); io << "\nwindow-rows = 40\nwindow-columns = "; io.write_byte(0xFE_u8) }
 expect_eq({read(latin).rows, read(latin).problems.size}, {40, 1}, "bytes that are no text")
 
 # The file iytty makes says what holds without it, and nothing else.

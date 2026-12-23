@@ -80,13 +80,13 @@ red = 0
 expect red > 40, "a small heart: #{red}"
 
 # As the settings say.
-b = bar("tabs = bottom", ["cmd", "vim"], front: 1)
+b = bar("tab-position = bottom", ["cmd", "vim"], front: 1)
 expect_eq({b.top, b.low}, {46, 46}, "tabs at the bottom")
 expect_eq({b.at(100, 620), b.at(100, 20), b.at(100, 300)}, {({Part::Tab, 0}), ({Part::Bar, 0}), nil}, "are there")
 expect_eq drawn(b, 1112)[1][0], "vim 51 21", "and the bar has the name of the one in front"
-b = bar("title-bar = tabs", ["cmd"])
+b = bar("title-bar = auto", ["cmd"])
 expect_eq({b.top, b.low, b.at(5, 5)}, {0, 0, nil}, "no bar for one")
-expect_eq bar("title-bar = tabs\ntitle-height = 30", ["cmd", "vim"]).top, 30, "but for two"
+expect_eq bar("title-bar = auto\ntitle-height = 30", ["cmd", "vim"]).top, 30, "but for two"
 expect_eq drawn(bar("heart = off", ["cmd"]), 1112)[1][0], "cmd 14 21", "without the heart its place is the name's"
 b = bar("heart-busy = off\nheart-color = #00ff00", ["cmd"])
 quiet = drawn(b, 1112)[0]

@@ -79,7 +79,7 @@ and `iytty --version` says which iytty it is.
 | Paste | Ctrl+Shift+V, or right click without one. Several lines are shown first, as a shell runs each: Enter pastes, Esc does not |
 | Scroll | wheel, Shift+PageUp, Shift+PageDown |
 | Font size | Ctrl and + or -; Ctrl+0 for the first size |
-| Settings | Ctrl+, opens the file; [docs/settings.md](docs/settings.md) explains each |
+| Settings | Ctrl+, opens the file; [docs/settings.md](docs/settings.md) explains each, [docs/stable.md](docs/stable.md) says what stays as it is |
 
 All of these keys can be [changed](docs/settings.md#keys).
 

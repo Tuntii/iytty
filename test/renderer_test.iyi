@@ -160,7 +160,7 @@ module test/renderer_test
 
   # What the user chose.
   use = ->(text : String) { Settings.read(text) { |_| nil } }
-  s = use.call("background = #102030\nforeground = #ffffff\nbackground-opacity = 0.5\npadding-x = 3\npadding-top = 7\npadding-bottom = 5\nselection-background = #334455\nselection-foreground = #010203\ncursor-color = #445566\ncursor-text = #070809")
+  s = use.call("background = #102030\nforeground = #ffffff\nbackground-opacity = 0.5\nwindow-padding-x = 3\nwindow-padding-top = 7\nwindow-padding-bottom = 5\nselection-background = #334455\nselection-foreground = #010203\ncursor-color = #445566\ncursor-text-color = #070809")
   q = Renderer.new(window, 96_u32, Font.new(96_u32, s: s), s)
   show = ->(text : String) do
     t = Term.new(30, 2, 10)
