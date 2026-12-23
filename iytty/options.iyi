@@ -81,5 +81,16 @@ pub def pages : Array(Tuple(String, Array(Row)))
       number("Opacity", "background-opacity", 0.0, 1.0, 0.05),
       switch("Blur what is behind", "background-blur", "needs an opacity below 1"),
     ]},
+    {"Text", [
+      words("Font", "font", "the first that is installed"),
+      number("Size", "font-size", 6.0, 72.0, 0.5),
+      number("Weight", "font-weight", 100.0, 900.0, 50.0),
+      number("Weight of bold text", "font-weight-bold", 100.0, 900.0, 50.0),
+      number("Line height", "line-height", 0.8, 3.0, 0.05),
+    ]},
+    {"Cursor", [
+      choice("Shape", "cursor-shape", ["block", "bar", "underline"]),
+      switch("Blinks", "cursor-blink"),
+    ]},
   ]
 end
