@@ -43,7 +43,12 @@ if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process e
 [G]::Mode(1920, 1080); Start-Sleep 2
 $dir = "$PWD\show"; New-Item -ItemType Directory -Force $dir | Out-Null; Copy-Item iytty.exe $dir
 function Open-It { $script:p = Start-Process "$dir\iytty.exe" -ArgumentList 'cmd.exe /k prompt $g$s' -PassThru; Start-Sleep 3; $p.Refresh(); $script:h = $p.MainWindowHandle; [G]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1 }
+function Show-Files([string]$n) {
+  $w = @((New-Object -ComObject Shell.Application).Windows())[0]; $w.Document.CurrentViewMode = 1; $w.Document.IconSize = 96
+  [G]::SetWindowPos([IntPtr]$w.HWND, [IntPtr]::Zero, 100, 100, 1100, 620, 0x40) | Out-Null; [G]::SetForegroundWindow([IntPtr]$w.HWND) | Out-Null; [G]::SetWindowPos($h, [IntPtr]::Zero, 1250, 100, 0, 0, 0x11) | Out-Null; Start-Sleep 3
+  [G]::Shot("$out\$n-files.png"); [G]::SetWindowPos($h, [IntPtr]::Zero, 100, 60, 0, 0, 0x11) | Out-Null; [G]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1 }
 function Show-All([string]$n) {
+  if ($n -notmatch 'moved') { Show-Files $n }
   "$n $([G]::Icons($h)) system $([G]::GetDpiForSystem())"
   [G]::Shot("$out\$n.png")
   [G]::Key(0x12, $false); Start-Sleep -Milliseconds 100; [G]::Key(0x09, $false); [G]::Key(0x09, $true); Start-Sleep -Milliseconds 1200
