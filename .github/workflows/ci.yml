@@ -85,6 +85,11 @@ jobs:
           $p = Start-Process try\iytty.exe -ArgumentList 'cmd.exe /c try.cmd' -WorkingDirectory try -PassThru
           if (-not $p.WaitForExit(30000)) { $p.Kill(); throw 'iytty did not close' }
           Get-Content try\ran.txt
+      # Windows 10, which is Server 2022, keeps it away from a window that has all of the display inside.
+      - name: Try it with a taskbar that hides
+        if: runner.arch != 'ARM64'
+        shell: powershell
+        run: ./tools/taskbar.ps1 -Exe "$PWD\iytty.exe"
       # As the release job does it, with a version nobody could take for a real one.
       - name: Give it a version
         shell: pwsh
