@@ -79,6 +79,23 @@ red = 0
 (451...647).each { |x| 46.times { |y| red += 1 if c.pixels[y * 1112 + x] == 0xFFF0323C_u32 } }
 expect red > 40, "a small heart: #{red}"
 
+# The mouse moves the one in front: 1112 wide, three of them.
+b = bar("", ["cmd", "vim", "bash"], front: 1)
+first = spot(b, Part::Tab, 0).x
+each = spot(b, Part::Tab, 1).x - first
+[{0.0, 0}, {0.4, 0}, {0.6, 1}, {1.0, 1}, {1.4, 1}, {1.6, 2}, {2.0, 2}].each do |along, at|
+  to, off = b.place(first + along * each, 3)
+  expect_eq({to, (off - (along - at) * each).abs < 0.01}, {at, true}, "#{along} tabs from the first")
+end
+expect_eq({b.place(-500.0, 3), b.place(5000.0, 3), b.place(5000.0, 2)}, {({0, 0.0}), ({2, 0.0}), ({1, 0.0})}, "no further than the others, or than those that move")
+still = drawn(b, 1112)
+b.shift = 60.0
+c, said = drawn(b, 1112)
+expect_eq c.pixels[20 * 1112 + (first + each + 40).to_i], BLACK, "it has left its place"
+expect_eq c.pixels[20 * 1112 + (first + each + 70).to_i], 0xFF262626_u32, "and is 60 further"
+expect_eq said[-2].split(" ")[1].to_i - still[1][-2].split(" ")[1].to_i, 60, "with its name: #{said}"
+expect_eq middle(b, Part::Tab, 1), middle(bar("", ["cmd", "vim", "bash"], front: 1), Part::Tab, 1), "until it is let go its place is as before"
+
 # As the settings say.
 b = bar("tab-position = bottom", ["cmd", "vim"], front: 1)
 expect_eq({b.top, b.low}, {46, 46}, "tabs at the bottom")

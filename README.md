@@ -79,6 +79,7 @@ PowerShell.
 | New tab | Ctrl+Shift+T, or the +: your shell, in the folder of the tab in front |
 | Close a tab | its ×, or the middle button, or Ctrl+Shift+W in its only pane; the last one closes the window. If a program runs there, iytty asks first: Enter closes, Esc does not |
 | Another tab | Ctrl+Tab, Ctrl+Shift+Tab; the left Ctrl and Alt with 1 to 8, and 9 for the last |
+| Move a tab | drag it to its new place |
 | Another pane | Alt+Shift+D where there is more room; Alt+Shift and + to the right, - below |
 | Go to a pane | Alt and the arrow keys, or click it |
 | Size a pane | Alt+Shift and the arrow keys, or drag its edge |
@@ -290,7 +291,7 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
 
 ## Limits
 
-- There are 30 panes at most, in all tabs. Tabs cannot be moved, nor panes to another tab.
+- There are 30 panes at most, in all tabs. Panes cannot be moved to another tab.
 - A program in a window with panes cannot size it.
 - Before it closes a pane, a tab or the window, iytty asks if a program runs there. It does not
   see what runs inside of `wsl` or on the other side of `ssh`; `ssh` itself counts as a program.

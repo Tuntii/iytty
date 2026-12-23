@@ -197,6 +197,8 @@ NEAR       =  3
 PUSH       = 24
 # What the tab of the settings screen is called.
 SETTINGS = "settings"
+# How far the mouse goes with a tab before that moves, likewise.
+LOOSE = 5
 # So many lines of what is wrong with them are shown.
 NOTES = 3
 # Longest stretch of answering programs before keys and the screen get their turn.
@@ -776,7 +778,7 @@ pub class Window
       release(msg == WM_LBUTTONUP ? 0 : msg == WM_MBUTTONUP ? 1 : 2, wp, lp)
       return 0_i64
     when WM_MOUSEMOVE
-      hover(@anchor || @held != 0 ? nil : @renderer.bar.at(lo16(lp), hi16(lp)), 0x2_u32)
+      hover(@anchor || @held != 0 ? nil : @carried ? {Part::Tab, @tabs.at} : @renderer.bar.at(lo16(lp), hi16(lp)), 0x2_u32)
       p = front_page
       if @renderer.question
         point(lo16(lp), hi16(lp))
@@ -1289,6 +1291,8 @@ pub class Window
     f = @find
     stop_finding if f && f.term != term
     console.focus(@focused && !@paged)
+    @carried = nil
+    @renderer.bar.shift = 0.0
     @anchor = nil
     @held = 0
     @mouse_at = {-1, -1}
@@ -1300,13 +1304,32 @@ pub class Window
     resize
   end
 
-  def press_bar(part : Tuple(Part, Int32), button : Int32) : Nil
-    if part[0].tab? && button < 2
-      button == 0 ? show(part[1]) : close_tab(part[1])
+  def press_bar(part : Tuple(Part, Int32), button : Int32, x : Int32) : Nil
+    if part[0].tab? && button == 0
+      show(part[1])
+      # That of the settings stays the last one.
+      return if @paged
+      s = @renderer.bar.spots.find { |o| o.part.tab? && o.tab == part[1] }
+      @carried = {x, s ? x - s.x : 0.0}
+      LibWin.SetCapture(@hwnd)
+    elsif part[0].tab? && button == 1
+      close_tab(part[1])
     elsif button == 0
       @pressed = part
       LibWin.SetCapture(@hwnd)
     end
+  end
+
+  # The tab in front goes with the mouse, and the others make room.
+  def carry(x : Int32) : Nil
+    c = @carried
+    b = @renderer.bar
+    return if c.nil? || (b.shift == 0 && (x - c[0]).abs < LOOSE * @renderer.k)
+    to, b.shift = b.place(x - c[1], @tabs.tabs.size)
+    return @renderer.show_bar if to == @tabs.at
+    @tabs.move(to)
+    b.hot = {Part::Tab, to}
+    name_tabs
   end
 
   # A button does its work when it is let go where it was pressed.
@@ -1518,14 +1541,14 @@ pub class Window
     p = front_page
     if p
       finish(lo16(lp), hi16(lp) - @renderer.bar.top)
-      return press_bar(part, button) if part
+      return press_bar(part, button, lo16(lp)) if part
       return if button != 0
       p.press(lo16(lp), hi16(lp) - @renderer.bar.top)
       LibWin.SetCapture(@hwnd)
       @changed = true
       return obey
     end
-    return press_bar(part, button) if part
+    return press_bar(part, button, lo16(lp)) if part
     cut = @over_cut
     if cut
       return if button != 0
@@ -1584,8 +1607,10 @@ pub class Window
       LibWin.ReleaseCapture
       return
     end
-    if (@dragged || @grab) && button == 0
-      @dragged = @grab = nil
+    if (@dragged || @grab || @carried) && button == 0
+      @dragged = @grab = @carried = nil
+      @renderer.bar.shift = 0.0
+      @renderer.show_bar
       LibWin.ReleaseCapture
       return
     end
@@ -1605,6 +1630,7 @@ pub class Window
       return resize
     end
     return pull(hi16(lp)) if @grab
+    return carry(lo16(lp)) if @carried
     return if (@over_bar || @over_slide) && @anchor.nil? && @held == 0
     # What moves over another pane is not for the program in this one.
     return if @anchor.nil? && @held == 0 && @tabs.tab.tree.at(lo16(lp), hi16(lp)) != @tabs.tab.tree.front
@@ -1941,6 +1967,8 @@ pub class Window
   # The mouse is over the bar, and pressed that part of it.
   @over_bar : Bool = false
   @pressed : Tuple(Part, Int32)? = nil
+  # Where the mouse took hold of the tab in front, and how far in the tab that is.
+  @carried : Tuple(Int32, Float64)? = nil
   @find : Find? = nil
   # The settings screen, whether it is in front, and what its tab says.
   @page : Page? = nil
