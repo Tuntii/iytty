@@ -1,0 +1,80 @@
+<main id="main">
+<section class="hero">
+  <div class="say">
+    <h1>A small terminal for Windows, with a heart</h1>
+    <p class="lead">A terminal is the window you type commands into. iytty is one file of about 1 MB: download it, run it, and you have tabs, panes side by side and colours of your choice. The heart in its corner shows how your last command went.</p>
+    <p class="do"><a class="get" href="https://github.com/Tuntii/iytty/releases/latest/download/iytty.exe">Download iytty.exe</a> <a class="more" href="use.html">How to use it</a></p>
+    <p class="note">Free, for Windows 10 and 11. The program is not signed, so Windows may ask before it runs it the first time: choose <b>More info</b>, then <b>Run anyway</b>. <a href="help.html#windows-does-not-want-to-run-it">Why it asks</a></p>
+  </div>
+  <img class="big" src="logo.svg" alt="" width="256" height="256">
+  <div class="desk"><!-- first picture: tabs | iytty with three tabs. In the one in front, git lists what was changed in a small project, and its tests have passed. A tab behind has a small red heart: its command is done. --></div>
+</section>
+
+<section class="faces">
+  <h2>The heart tells how things go</h2>
+  <p>It looks after the command you started. If you go to another tab meanwhile, that tab gets a small heart when its command is done, and a broken one when it failed.</p>
+  <ul>
+    <li><!-- picture: heart-idle | The heart smiles --><span>Waiting for you</span></li>
+    <li><!-- picture: heart-busy | The heart has its eyes shut tight --><span>A command is running</span></li>
+    <li><!-- picture: heart-failed | The heart cries --><span>The last command failed</span></li>
+  </ul>
+</section>
+
+<section class="side-by-side">
+  <h2>Several things in one window</h2>
+  <p>Ctrl+Shift+T opens a tab. Alt+Shift+D divides the one you are in, as often as you like, and each part is a shell of its own. Move between them with Alt and the arrow keys, or click. <a href="use.html">All keys</a></p>
+  <!-- picture: panes | A tab divided in three: an editor on the left, the tests of that file at the top right, and git below them. -->
+</section>
+
+<section class="looks">
+  <h2>Make it look the way you like</h2>
+  <p>13 themes come with it, dark and light. The font, the keys, how round the corners are and how much shines through the window are settings too. They are all in one text file: save it, and every open window changes at once. <a href="settings.html">All settings</a></p>
+  <!-- themes: nord gruvbox-light dracula solarized-light tokyo-night catppuccin-latte -->
+  <!-- picture: clear | A window with a clear, blurred background: hills in the evening light shine through it, and the text on it is as easy to read as before. -->
+</section>
+
+<section class="asks">
+  <h2>It asks before something goes wrong</h2>
+  <ul>
+    <li><!-- picture: paste | A box in the window asks: Paste 3 lines? It shows the three commands, with the buttons Paste and Cancel. --><span>A shell runs each line you paste. So several lines are shown to you first.</span></li>
+    <li><!-- picture: close | A box in the window asks whether to close it, as a program still runs there. --><span>If a program still runs in a tab, it does not close by a slip of the hand.</span></li>
+  </ul>
+</section>
+
+<section class="also">
+  <h2>Also in it</h2>
+  <dl>
+    <div><dt>Text that stays whole</dt><dd>Make the window narrower or wider, and the lines wrap anew, old ones too. Nothing is cut off.</dd></div>
+    <div><dt>Search</dt><dd>Ctrl+Shift+F finds text in all that was printed, however far up.</dd></div>
+    <div><dt>Links</dt><dd>Hold Ctrl and click a web address to open it in your browser.</dd></div>
+    <div><dt>Full-screen programs</dt><dd>Editors such as vim get the mouse and its wheel.</dd></div>
+  </dl>
+</section>
+
+<section class="speed">
+  <h2>How fast it is</h2>
+  <p>Next to the console that comes with Windows, iytty prints faster and starts a little faster. It needs more memory.</p>
+  <div class="wide"><table class="numbers">
+    <caption>iytty 0.8.0 and the console of Windows Server 2025, by turns on one of GitHub's machines, in December 2026. <a href="speed.html">All that was measured, and how</a></caption>
+    <thead><tr><th></th><th>iytty</th><th>Windows' console</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Print a file of 50,000 lines</th><td class="ahead">{{= 2.20 s}}</td><td>{{= 2.90 s}}</td></tr>
+      <tr><th scope="row">Open, run a command and close</th><td class="ahead">{{= 41 ms}}</td><td>{{= 45 ms}}</td></tr>
+      <tr><th scope="row">Memory while it waits for you</th><td>{{= 46.1 MB}}</td><td class="ahead">{{= 2.3 MB}}</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="cannot">
+  <h2>What it does not do</h2>
+  <ul>
+    <li>It shows no images, and joins no letters into ligatures.</li>
+    <li>There are no plugins.</li>
+    <li>Tabs cannot be moved to another place, nor panes to another tab.</li>
+    <li>A screen reader cannot read what is in the window yet.</li>
+    <li>It does not update itself: you download the new file.</li>
+    <li>It runs on Windows only.</li>
+  </ul>
+  <p><a href="limits.html">All limits, with the small ones</a></p>
+</section>
+</main>
