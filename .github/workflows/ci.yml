@@ -1,7 +1,7 @@
 # Builds and tests every push and pull request on Windows. A push to main becomes a
 # release, with the program attached, when its commits call for one (release.config.mjs).
 # Once a week main is built and tested on the newest Windows there is, a server and a
-# Windows 11: they change without us.
+# Windows 11: they change without us. Then it is used hard for an hour.
 name: ci
 
 on:
@@ -103,12 +103,27 @@ jobs:
           $shown
           if ($shown -cne 'iytty 1234.5.6-try 1234.5.6-try 1234.5.6.0 1234.5.6.0, iytty, Tuntii, Copyright 2026 Tuntii. Apache License 2.0') { throw 'not its properties' }
       - uses: actions/upload-artifact@v7
-        if: matrix.os == 'windows-2025'
+        if: matrix.os == 'windows-2025' || matrix.os == 'windows-latest'
         with:
           name: iytty
           path: |
             iytty.exe
             iytty.pdb
+
+  # Once a week iytty is used hard for an hour. The run's page then has a table of its memory and
+  # of how long keys take.
+  long:
+    needs: build
+    if: github.event_name == 'schedule'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: iytty
+      - shell: powershell
+        run: ./tools/long.ps1 -Exe "$PWD\iytty.exe"
 
   release:
     needs: build
