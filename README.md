@@ -18,6 +18,7 @@
 </p>
 
 <p align="center">
+  <a href="https://iyitty.tuntii.com">Website</a> ·
   <a href="#install">Install</a> ·
   <a href="#use">Use</a> ·
   <a href="#build">Build</a> ·
@@ -56,8 +57,15 @@ Windows. There are no plugins or ligatures.
 ## Install
 
 Download [iytty.exe](https://github.com/Tuntii/iytty/releases/latest/download/iytty.exe) and
-run it. There is nothing to install and nothing else to download. The program is not signed,
-so Windows may ask before it runs it the first time.
+run it. There is nothing to install and nothing else to download; it needs Windows 10 or 11,
+64-bit. The program is not signed, so Windows may ask before it runs it the first time: choose
+*More info*, then *Run anyway*.
+
+Keep the file where you like, and pin it to the taskbar or to Start. To update iytty, close it
+and put the new file in the place of the old one; your settings are elsewhere and stay. To remove
+it, delete the file, and the folder `%APPDATA%\iytty` with your settings.
+
+If something does not work, [docs/help.md](docs/help.md) may have it.
 
 ## Use
 
@@ -180,7 +188,32 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
 
 ## Measured
 
-On an i5-14400F with Windows 11 (26300) and a 1920x1080 display at 75 Hz.
+### v0.8.0 next to Windows' own console
+
+The released program and that console by turns, on GitHub's machines (AMD EPYC 9V45, four
+threads, no graphics card), in December 2026; the middle of 40 starts and of seven files.
+
+| Windows Server 2025 | iytty | its console |
+|---|---:|---:|
+| `cmd /c exit`, from start to end | 41 ms | 45 ms |
+| `type` of 50,000 lines, 4 MB | 2.20 s | 2.90 s |
+| private memory, idle | 46.1 MB | 2.3 MB |
+| in RAM, with what is shared | 21.9 MB | 16.6 MB |
+
+| Windows Server 2022 | iytty | its console |
+|---|---:|---:|
+| `cmd /c exit`, from start to end | 44 ms | 54 ms |
+| `type` of 50,000 lines, 4 MB | 2.45 s | 4.64 s |
+| private memory, idle | 45.7 MB | 7.0 MB |
+| in RAM, with what is shared | 18.4 MB | 17.9 MB |
+
+Memory is where iytty is behind. Neither used the processor while idle.
+
+### v0.6.0 on a PC
+
+What follows was not measured again since v0.6.0. It is from an i5-14400F with Windows 11 (26300)
+and a 1920x1080 display at 75 Hz. On one of GitHub's machines the core of v0.8.0 is as fast as
+that of v0.6.0, within 3%, and a frame takes 0.74 ms instead of 0.69.
 
 The core, 120x30, best of five (`bench/core.iyi`):
 
@@ -280,6 +313,7 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
   and one that asks for more columns gets a wider window. A window that fills the display keeps
   its size.
 - Escape sequences work for programs that did not ask for them too, where Windows prints them.
+- A screen reader cannot read what is in the window yet.
 - Blinking and overlined text, rectangles, margins at the sides and images are not
   there.
 - A program that sets the console's font is told it worked, and nothing changes.

@@ -47,6 +47,8 @@ The themes that come with iytty:
 - light: `iytty-light`, `catppuccin-latte`, `gruvbox-light`, `one-half-light`,
   `solarized-light`
 
+<!-- themes: iytty catppuccin-mocha dracula gruvbox-dark nord one-half-dark solarized-dark tokyo-night iytty-light catppuccin-latte gruvbox-light one-half-light solarized-light -->
+
 ### A theme of your own
 
 Put a file into the folder `themes` next to the settings, say
@@ -60,6 +62,8 @@ before one of iytty's with the same name. It is read again when you save it, too
 |---|---|---|
 | `background-opacity` | `1` | From 0, clear, to 1. |
 | `background-blur` | `off` | `on`: what is behind the window is blurred. It needs an opacity below 1. |
+
+<!-- picture: clear | `background-opacity = 0.6` and `background-blur = on`, as on Windows 10 -->
 
 Only the background is clear. Text, the cursor, the selection and backgrounds that a program
 sets stay opaque, so text is as easy to read as before.
@@ -116,6 +120,8 @@ the folder it is in.
 
 ### The heart
 
+<!-- picture: heart-busy | The heart while a command runs -->
+
 | setting | without the file | |
 |---|---|---|
 | `heart` | `on` | `off`: there is none in the bar. A tab behind still gets its small one. |
@@ -136,6 +142,8 @@ another number than 0. What is part of the shell itself, such as `dir` or `Get-I
 nobody. A shell that marks its commands (OSC 133) tells it of all of them.
 
 ## Panes
+
+<!-- picture: cards | `pane-style = card` -->
 
 | setting | without the file | |
 |---|---|---|
@@ -216,6 +224,8 @@ changes, more or fewer characters fit.
 | `key-settings` | `ctrl+comma` | Open the settings file. |
 
 ### Finding text
+
+<!-- picture: find | The box, and what it found -->
 
 Ctrl+Shift+F opens a box in the corner of the pane you are in. What you type there is looked for
 in all its lines, those above the screen too, from the newest back:
