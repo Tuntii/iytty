@@ -191,6 +191,8 @@ pub class Scrollback
     c = @last
     if c.nil? || c.room < size
       c = @spare || (drop ? recycle : nil) || Chunk.new
+      # A change of size may have left more than it takes: one more goes with each that comes.
+      recycle if drop
       @spare = nil
       c.first = @first + @all
       c.clear

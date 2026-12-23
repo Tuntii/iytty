@@ -177,3 +177,17 @@ feed(t, "\e[?1049l")
 expect_eq text(t), "x||", "both screens are resized"
 t.resize(0, -5)
 expect_eq({t.cols, t.rows}, {2, 1}, "never too small for a character")
+
+# A change of size cuts the lines anew, into more chunks than it takes; output makes them go again.
+t = term(100, 30, "", 5000)
+wide = "0123456789" * 9
+flood = String.build { |io| 6000.times { |i| io << "\r\n" << i << wide } }
+feed(t, flood)
+before = t.scrollback.bytes
+20.times do |i|
+  t.resize(i.even? ? 80 : 100, 30)
+  feed(t, "\r\nsome more " * 3000)
+end
+feed(t, flood)
+expect t.scrollback.bytes <= before + 131_072, "no more than before: #{before} -> #{t.scrollback.bytes}"
+expect t.scrollback.size >= 5000, "and enough: #{t.scrollback.size}"
