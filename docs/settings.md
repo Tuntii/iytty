@@ -169,6 +169,7 @@ changes, more or fewer characters fit.
 | `history` | `10000` | How many lines above the screen each pane keeps at least, from 0 to 1000000. The oldest go 64 KB at a time, so there are often some more. |
 | `bell` | `flash` | What happens when a program rings the bell. `flash`: iytty flashes on the taskbar, unless it is in front. `sound`: Windows' own sound. `both`, or `off`. |
 | `confirm-close` | `on` | Before a pane, a tab or the window closes, iytty asks if a program would be cut off by that: one that a shell started, a command of the shell's own that takes long, or what iytty was told to run if that is no shell. A shell at its prompt closes at once. `off`: everything does. |
+| `confirm-paste` | `on` | Before several lines are pasted, iytty shows them and asks: the program takes the end of each for Enter, so a shell runs them. It does not ask where a program told it that it can tell a paste from typing (bracketed paste), as vim and bash do. `off`: it never asks. |
 
 `shell` and `start-folder` are for the next tab or pane; the rest is for open ones too.
 

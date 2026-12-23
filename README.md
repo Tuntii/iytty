@@ -74,7 +74,7 @@ so Windows may ask before it runs it the first time.
 | Close a pane | Ctrl+Shift+W, or end its shell |
 | Select | drag; double click for a word, and drag on for more of them |
 | Copy | Ctrl+Shift+C, or right click with a selection |
-| Paste | Ctrl+Shift+V, or right click without one |
+| Paste | Ctrl+Shift+V, or right click without one. Several lines are shown first, as a shell runs each: Enter pastes, Esc does not |
 | Scroll | wheel, Shift+PageUp, Shift+PageDown |
 | Font size | Ctrl and + or -; Ctrl+0 for the first size |
 | Settings | Ctrl+, opens the file; [docs/settings.md](docs/settings.md) explains each |

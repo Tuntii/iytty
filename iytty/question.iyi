@@ -138,6 +138,51 @@ pub class Question
   @wide : Array(Float64) = [] of Float64
 end
 
+# So many lines of what is pasted are shown, and so many characters of each.
+FEW  =   3
+CHARS = 120
+
+# How many lines that is, without empty ones at its end; two or more are asked about.
+pub def lines(text : String) : Int32
+  n = 1
+  seen = 1
+  after = '\n'
+  text.each_char do |c|
+    if c == '\r' || (c == '\n' && after != '\r')
+      n += 1
+    elsif c != '\n'
+      seen = n
+    end
+    after = c
+  end
+  seen
+end
+
+# What to say about them: the first ones, as far as they are text.
+pub def first_lines(text : String, count : Int32) : Array(String)
+  said = ["Each ends with Enter, which may run it."]
+  part = String.build do |io|
+    size = 0
+    left = FEW
+    after = '\n'
+    text.each_char do |c|
+      if c == '\r' || (c == '\n' && after != '\r')
+        left -= 1
+        break if left == 0
+        io << '\n'
+        size = 0
+      elsif c.ord >= 32 && size < CHARS
+        io << c
+        size += 1
+      end
+      after = c
+    end
+  end
+  said += part.split('\n')
+  said << "and #{count - FEW} more" if count > FEW
+  said
+end
+
 # "ping, vim and 2 more are still running."
 pub def still(names : Array(String)) : String
   n = names.size

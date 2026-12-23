@@ -15,7 +15,7 @@ import iytty/command::{SHELL}
 import iytty/console::{Console}
 import iytty/input::*
 import iytty/palette::{light?, BACK}
-import iytty/question::{Question, still}
+import iytty/question::{Question, still, lines, first_lines}
 import iytty/settings::{Settings, FILE}
 import iytty/clusters::{Clusters}
 import iytty/shortcuts::{Action, WITH_CTRL, WITH_ALT, WITH_SHIFT}
@@ -1305,6 +1305,13 @@ pub class Window
     end
     LibWin.CloseClipboard
     return if text.empty?
+    # A program that asked for it is told where a paste begins and ends, and runs none of it.
+    n = @s.confirm_paste && !term.bracketed_paste ? lines(text) : 1
+    return ask(Question.new("Paste #{n} lines?", first_lines(text, n), "Paste", ->{ put_in(text) })) if n > 1
+    put_in(text)
+  end
+
+  def put_in(text : String) : Nil
     newest
     console.paste(text)
   end

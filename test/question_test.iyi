@@ -62,3 +62,10 @@ expect_eq c.pixels[0], 0_u32, "nothing next to it"
 
 expect_eq [["ping"], ["ping", "vim"], ["a", "b", "c", "d"], ["a", "b", "c", "d", "e"]].map { |n| still(n) },
   ["ping is still running.", "ping and vim are still running.", "a, b, c and d are still running.", "a, b, c and 2 more are still running."], "their names"
+
+# What is pasted.
+{ {"dir", 1}, {"dir\r\n", 1}, {"dir\n\n\n", 1}, {"a\r\nb", 2}, {"a\rb\r", 2}, {"a\n\nb\n", 3}, {"\r\n\r\nx", 3}, {"\n", 1} }.each { |text, n| expect_eq lines(text), n, "the lines of #{text.inspect}" }
+said = "Each ends with Enter, which may run it."
+expect_eq first_lines("cd ş\t\r\n\e[31mdir\r\n", 2), [said, "cd ş", "[31mdir", ""], "two of them"
+expect_eq first_lines("a\n\nb\nc\nd", 5), [said, "a", "", "b", "and 2 more"], "more of them"
+expect_eq first_lines("ğ" * 5000 + "\nb", 2), [said, "ğ" * 120, "b"], "a long one"

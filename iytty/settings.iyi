@@ -89,6 +89,7 @@ pub KEYS = [
   {"history", "10000", "Lines kept above the screen of each pane, from 0 to 1000000."},
   {"bell", "flash", "When a program rings: flash on the taskbar if you are elsewhere, sound, both or off."},
   {"confirm-close", "on", "Asks before it closes a pane, a tab or the window where a program runs; off: it does not."},
+  {"confirm-paste", "on", "Asks before it pastes several lines into a program that takes each for Enter; off: it does not."},
 ] + ACTIONS
 
 # A file's text without the mark that some editors begin it with. PowerShell 5.1's `>` and
@@ -138,6 +139,7 @@ pub class Settings
   getter flash : Bool = true
   getter sound : Bool = false
   getter confirm_close : Bool = true
+  getter confirm_paste : Bool = true
   # As `ACTIONS` lists them.
   getter keys : Array(Array(Chord))
   # Those of them that the user chose.
@@ -321,6 +323,7 @@ pub class Settings
     when "history"      then number(key, v, 0.0, 1_000_000.0) { |n| @history = n.round.to_i }
     when "bell"         then choice(key, v, ["off", "flash", "sound", "both"]) { |i| @flash = i & 1 != 0; @sound = i & 2 != 0 }
     when "confirm-close" then choice(key, v, ["off", "on"]) { |i| @confirm_close = i == 1 }
+    when "confirm-paste" then choice(key, v, ["off", "on"]) { |i| @confirm_paste = i == 1 }
     else                     "there is no setting \"#{key}\""
     end
   end
