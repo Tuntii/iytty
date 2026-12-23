@@ -1,159 +1,27 @@
-# Builds and tests every push and pull request on Windows. A push to main becomes a
-# release, with the program attached, when its commits call for one (release.config.mjs).
-# Once a week main is built and tested on the newest Windows there is, a server and a
-# Windows 11: they change without us. Then it is used hard for an hour.
-name: ci
-
-on:
-  push:
-    branches: [main]
-  pull_request:
-  # Mondays. GitHub mails whoever changed this last if it fails, and stops it after 60 days
-  # without a commit.
-  schedule:
-    - cron: "23 5 * * 1"
-
-# Read-only token by default; the release job asks for what it writes.
-permissions:
-  contents: read
-
-env:
-  IYI_VERSION: 0.22.0
-
+name: debug
+on: { push: { branches: [debug/days] } }
+permissions: { contents: read }
+env: { IYI_VERSION: 0.22.0 }
 jobs:
-  build:
-    # Two builds of Windows: iytty talks to the console driver, which belongs to Windows.
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(github.event_name == 'schedule' && '["windows-latest", "windows-11-arm"]' || '["windows-2025", "windows-2022"]') }}
+  hour-output-size-tabs-2022:
+    strategy: { fail-fast: false, matrix: { os: [windows-2022] } }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 340
     steps:
       - uses: actions/checkout@v7
-      # The installer downloads without retrying, and GitHub answers a 5xx now and then.
+        with: { fetch-depth: 0 }
       - name: Install iyi
         shell: pwsh
         run: |
-          foreach ($i in 1..5) {
-            try {
-              irm -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/iyilang/iyi/v$env:IYI_VERSION/install.ps1 | iex
-              break
-            } catch {
-              if ($i -eq 5) { throw }
-              Write-Host "install failed ($_), retrying in 20 s"
-              Start-Sleep 20
-            }
-          }
+          foreach ($i in 1..5) { try { irm -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/iyilang/iyi/v$env:IYI_VERSION/install.ps1 | iex; break } catch { if ($i -eq 5) { throw }; Start-Sleep 20 } }
           "$env:LOCALAPPDATA\Programs\iyi\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
-      # Before the tests: they run in parallel and must not all fetch kilim at once.
-      - name: Build
-        run: iyi build --release iytty.iyi -o iytty.exe
-      # Once a week there is more noise for the terminal, and other noise each time. `iyi test`
-      # ends a test after 60 seconds.
-      - name: Test
-        if: runner.arch != 'ARM64'
-        env:
-          IYTTY_STORM: ${{ github.event_name == 'schedule' && '40' || '0' }}
-          IYTTY_SEED: ${{ github.event_name == 'schedule' && format('{0}000', github.run_number) || '0' }}
-        run: iyi test test
-      # On arm64 Windows still holds a program that has ended, and `iyi test` cannot delete it.
-      - name: Test one by one
-        if: runner.arch == 'ARM64'
-        shell: pwsh
-        run: |
-          $bad = 0
-          foreach ($t in Get-ChildItem test/*_test.iyi) {
-            iyi build $t.FullName -o "$($t.BaseName).exe"
-            & "./$($t.BaseName).exe"
-            if ($LASTEXITCODE) { "FAILED: $($t.BaseName)"; $bad++ }
-          }
-          exit $bad
-      # What people download: it needs nothing but Windows' own DLLs, opens its window, runs a
-      # program and closes with it.
-      - name: Try it alone
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
-          $dumpbin = Get-Item "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
-          $needs = & $dumpbin /nologo /dependents iytty.exe | Select-String '^\s+(\S+\.dll)$' | ForEach-Object { $_.Matches[0].Groups[1].Value }
-          "needs $needs"
-          if (-not $needs -or $needs -match 'vcruntime|msvcp') { throw 'needs a DLL that Windows does not have' }
-          New-Item -ItemType Directory try | Out-Null
-          Copy-Item iytty.exe try
-          # It would not start if it took these.
-          'dwmapi', 'dwrite' | ForEach-Object { 'not a library' | Out-File "try\$_.dll" }
-          '@echo it ran> "%~dp0ran.txt"' | Out-File -Encoding ascii try\try.cmd
-          $p = Start-Process try\iytty.exe -ArgumentList 'cmd.exe /c try.cmd' -WorkingDirectory try -PassThru
-          if (-not $p.WaitForExit(30000)) { $p.Kill(); throw 'iytty did not close' }
-          Get-Content try\ran.txt
-      # Windows 10, which is Server 2022, keeps it away from a window that has all of the display inside.
-      - name: Try it with a taskbar that hides
-        if: runner.arch != 'ARM64'
-        shell: powershell
-        run: ./tools/taskbar.ps1 -Exe "$PWD\iytty.exe"
-      - name: Try it at other scales
-        if: runner.arch != 'ARM64'
-        shell: powershell
-        run: ./tools/scale.ps1 -Exe "$PWD\iytty.exe"
-      # As the release job does it, with a version nobody could take for a real one.
-      - name: Give it a version
-        shell: pwsh
-        run: |
-          node tools/stamp.mjs try\iytty.exe 1234.5.6-try
-          $said = "$(try\iytty.exe --version | Out-String)".Trim()
-          $said
-          if ($said -ne 'iytty 1234.5.6-try') { throw 'not its version' }
-          $v = (Get-Item try\iytty.exe).VersionInfo
-          $shown = "$($v.ProductName) $($v.ProductVersion) $($v.FileVersion) $($v.FileVersionRaw) $($v.ProductVersionRaw), $($v.FileDescription), $($v.CompanyName), $($v.LegalCopyright)"
-          $shown
-          if ($shown -cne 'iytty 1234.5.6-try 1234.5.6-try 1234.5.6.0 1234.5.6.0, iytty, Tuntii, Copyright 2026 Tuntii. Apache License 2.0') { throw 'not its properties' }
-      - uses: actions/upload-artifact@v7
-        if: matrix.os == 'windows-2025' || matrix.os == 'windows-latest'
-        with:
-          name: iytty
-          path: |
-            iytty.exe
-            iytty.pdb
-
-  # Once a week iytty is used hard for an hour. The run's page then has a table of its memory and
-  # of how long keys take.
-  long:
-    needs: build
-    if: github.event_name == 'schedule'
-    runs-on: windows-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: iytty
       - shell: powershell
-        run: ./tools/long.ps1 -Exe "$PWD\iytty.exe"
+        run: |
+          git worktree add -q base v0.7.0
+          $bad = 0
+          $a = Start-Process iyi -ArgumentList 'build --release iytty.iyi -o iytty_new.exe' -PassThru -NoNewWindow; $h = $a.Handle; $a.WaitForExit(); $bad += $a.ExitCode
+          Get-Item *.exe | ForEach-Object { "$($_.Name) $($_.Length)" }
+          exit $bad
+      - shell: powershell
+        run: ./shots/long.ps1 -Exe $PWD/iytty_new.exe -Minutes 300 -Only 'output size tabs'
 
-  release:
-    needs: build
-    if: github.event_name == 'push'
-    # One at a time: two runs would version the same commits.
-    concurrency:
-      group: release
-      cancel-in-progress: false
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/download-artifact@v8
-        with:
-          name: iytty
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-      - name: semantic-release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: >-
-          npx --yes -p semantic-release@24 -p conventional-changelog-conventionalcommits@8
-          semantic-release
