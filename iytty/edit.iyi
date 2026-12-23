@@ -1,0 +1,104 @@
+# Changes a setting in the text of a settings file and leaves every other byte of it as it is:
+# comments, the order, and lines that iytty does not know.
+
+module iytty/edit
+
+import std/slice::{Bytes}
+import std/text
+import std/unicode::{Unicode}
+import iytty/settings::{plain}
+
+# What a line sets, or nil.
+def named(line : String) : String?
+  line = line.strip
+  return nil if line.empty? || line.starts_with?('#')
+  key, equals, _ = line.partition("=")
+  equals.empty? ? nil : key.strip
+end
+
+# What the file has for that setting, or nil. Its last line for it counts.
+pub def written(text : String, key : String) : String?
+  found = nil.as(String?)
+  text.split('\n').each { |l| found = l.partition("=")[2].strip if named(l) == key }
+  found
+end
+
+# With another value in the line that counts; a new line comes below what the file says about that
+# setting, or at its end. nil: without a line for it.
+pub def changed(text : String, key : String, value : String?) : String
+  all = text.split('\n')
+  own = [] of Int32
+  told = nil.as(Int32?)
+  all.each_with_index do |l, i|
+    own << i if named(l) == key
+    told = i if l.strip.starts_with?('#') && named(l.strip.lstrip('#')) == key
+  end
+  unless value
+    return text if own.empty?
+    kept = [] of String
+    all.each_with_index { |l, i| kept << l unless own.includes?(i) }
+    return "" if kept.empty?
+    kept[-1] = kept[-1].chomp('\r') if own[-1] == all.size - 1
+    return kept.join("\n")
+  end
+  if !own.empty?
+    line = all[own[-1]]
+    head, _, rest = line.partition("=")
+    was = rest.strip
+    if was.empty?
+      all[own[-1]] = "#{head}= #{value}#{rest.ends_with?('\r') ? "\r" : ""}"
+    else
+      at = rest.index(was) || 0
+      after = at + was.bytesize
+      all[own[-1]] = "#{head}=#{rest[0, at]}#{value}#{rest[after, rest.bytesize - after]}"
+    end
+    return all.join("\n")
+  end
+  ends = all[0].ends_with?('\r') && all.size > 1 ? "\r" : ""
+  # What follows the last line end is no line if it is empty.
+  at = told ? told + 1 : all[-1].empty? ? all.size - 1 : all.size
+  if at == all.size
+    all[-1] = all[-1] + ends
+    ends = ""
+  end
+  (all[0, at] + ["#{key} = #{value}#{ends}"] + all[at, all.size - at]).join("\n")
+end
+
+# As it was before a change. Where somebody else changed it since, only what the change did is taken
+# back, and only if that is still so.
+pub def undone(text : String, before : String, after : String) : String
+  return before if text == after
+  (before.split('\n') + after.split('\n')).each do |l|
+    key = named(l)
+    next unless key
+    was = written(before, key)
+    is = written(after, key)
+    text = changed(text, key, was) if was != is && written(text, key) == is
+  end
+  text
+end
+
+# The text as the bytes of a file that had these before: in the same encoding, with the same mark.
+# nil: iytty does not know the encoding well enough to write it.
+pub def like(raw : String, text : String) : Array(UInt8)?
+  all = coded(raw, text)
+  # What is not read as it was written would be lost.
+  back = coded(raw, plain(raw))
+  was = Bytes.of(raw)
+  return nil if back.size != was.size || text.includes?("\0")
+  was.size.times { |i| return nil if back[i] != was[i] }
+  all
+end
+
+def coded(raw : String, text : String) : Array(UInt8)
+  b = Bytes.of(raw)
+  all = [] of UInt8
+  if b.size >= 2 && b[0] == 0xFF && b[1] == 0xFE
+    all << 0xFF_u8 << 0xFE_u8
+    Unicode.encode_utf16(text).each { |u| all << (u & 0xFF).to_u8 << (u >> 8).to_u8 }
+    return all
+  end
+  3.times { |i| all << b[i] } if raw.starts_with?('\u{FEFF}')
+  text.each_byte { |c| all << c }
+  all
+end

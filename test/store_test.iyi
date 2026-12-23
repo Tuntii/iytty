@@ -1,0 +1,87 @@
+# The settings' file is changed whole or not at all, in a folder of the test's own. Only on Windows.
+
+@[Unsafe("sets a variable of the process and calls kernel32")]
+module test/store_test
+
+{% if flag?(:win32) %}
+  import std/dir::{Dir}
+  import std/file::{File}
+  import github.com/tuntii/kilim/kilim/win32::{wide}
+  import iytty/settings::{Settings}
+  import iytty/win/store::{Store}
+  import test/helper::*
+
+  @[Link("kernel32")]
+  lib ::LibHome
+    fun SetEnvironmentVariableW(name : UInt16*, value : UInt16*) : Int32
+    fun GetCurrentProcessId : UInt32
+    fun CreateSymbolicLinkW(link : UInt16*, to : UInt16*, how : UInt32) : UInt8
+  end
+
+  home = "#{Dir.tempdir}\\iytty-store-#{LibHome.GetCurrentProcessId}"
+  LibHome.SetEnvironmentVariableW(wide("APPDATA").to_unsafe, wide(home).to_unsafe)
+  Dir.mkdir_p(home)
+  folder = "#{home}\\iytty"
+  path = "#{folder}\\settings.txt"
+  set = [{"font-size", "14".as(String?)}]
+
+  # There is no folder yet.
+  s = Store.new
+  s.read
+  expect_eq s.change(set), nil, "the first change"
+  expect_eq File.read(path), Settings.template.sub("#font-size = 12\n", "#font-size = 12\nfont-size = 14\n"), "makes the file, with all that is said of each"
+  expect_eq({(s.read || Settings.new).font_size, s.text == File.read(path)}, {14.0, true}, "and it counts")
+  expect_eq({s.undo?, s.undo, s.undo?}, {true, nil, false}, "taken back")
+  expect_eq File.read(path), Settings.template, "it is as iytty makes it"
+
+  # What the user has there stays, in every encoding.
+  mine = "# mine\r\nfoo = bar\r\nfont-size = 9\r\n\r\n# end"
+  File.write(path, mine)
+  expect_eq s.change(set), nil, "a change"
+  expect_eq File.read(path), mine.sub("9", "14"), "is all that is different"
+  File.write(path, File.read(path) + "\r\ntheme = nord")
+  expect_eq s.undo, nil, "taken back after somebody else wrote"
+  expect_eq File.read(path), mine + "\r\ntheme = nord", "only the change is"
+  expect_eq Dir.children(folder).sorted, ["settings.txt"], "and nothing else is left there"
+
+  # What is not to be changed.
+  File.write(path, "x" * 70_000)
+  expect !s.change(set).nil?, "too large to be read"
+  expect_eq File.size(path), 70_000_i64, "it stays"
+  File.write(path, "\u{0}a\u{0}b")
+  expect !s.change(set).nil?, "another encoding"
+  expect_eq File.read(path), "\u{0}a\u{0}b", "stays, too"
+  File.write(path, "font-size = 9\n")
+  LibC.SetFileAttributesW(wide(path).to_unsafe, 1)
+  expect !s.change(set).nil?, "a file that must not be written"
+  LibC.SetFileAttributesW(wide(path).to_unsafe, 128)
+  expect_eq({File.read(path), Dir.children(folder)}, {"font-size = 9\n", ["settings.txt"]}, "is as it was")
+
+  # Many at once, as a held key does; whoever reads meanwhile finds all of it.
+  200.times do |i|
+    expect_eq s.change([{"font-size", (10 + i % 40).to_s.as(String?)}]), nil, "change #{i}"
+    expect_eq File.read(path), "font-size = #{10 + i % 40}\n", "all of it is there"
+  end
+
+  # A link goes on being one: some keep all their settings in one place.
+  real = "#{home}\\real.txt"
+  File.write(real, "font-size = 9\n")
+  File.delete(path)
+  # SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
+  if LibHome.CreateSymbolicLinkW(wide(path).to_unsafe, wide(real).to_unsafe, 2_u32) != 0
+    expect_eq s.change(set), nil, "through a link"
+    # FILE_ATTRIBUTE_REPARSE_POINT
+    expect_eq({File.read(real), LibC.GetFileAttributesW(wide(path).to_unsafe) & 0x400}, {"font-size = 14\n", 0x400}, "what it leads to is changed")
+  else
+    puts "no links here"
+  end
+
+  # The user's own themes.
+  Dir.mkdir_p("#{folder}\\themes\\not.txt")
+  File.write("#{folder}\\themes\\Mine.txt", "background = #101010")
+  File.write("#{folder}\\themes\\other.md", "")
+  expect_eq s.themes, {"mine" => "background = #101010"}, "by their names"
+  ["#{folder}\\themes\\Mine.txt", "#{folder}\\themes\\other.md", path, real].each { |f| File.delete(f) }
+  ["#{folder}\\themes\\not.txt", "#{folder}\\themes", folder, home].each { |f| Dir.delete(f) }
+{% end %}
+puts "store: ok"
