@@ -1,0 +1,36 @@
+# What a change of size drops must not make the collector open more memory each time: in
+# private bytes that never comes back.
+
+@[Unsafe("asks the collector how far each of its arenas is open")]
+module test/memory_test
+
+import std/gc::{GC}
+import test/helper::*
+import iytty/term::{Term}
+
+def opened : Int32
+  sum = 0_u64
+  IyiHeap.lock
+  arena = IyiHeap.first_arena
+  while arena != 0_u64
+    sum += IyiHeap.arena_high(arena) - arena
+    arena = IyiHeap.arena_next(arena)
+  end
+  IyiHeap.unlock
+  (sum >> 20).to_i
+end
+
+history = String.build do |io|
+  5000.times { |i| io << i << " \e[3" << i % 8 << "mçay ocağı 漢字\e[0m " << "and a longer line now and then " * (i % 6) << "\r\n" }
+end
+terms = Array(Term).new(10) { term(134, 34, history, 5000) }
+2.times { GC.collect }
+before = opened
+60.times do |k|
+  cols = 75 + 16 * ((k // 5 + k % 5) % 6)
+  rows = 18 + 5 * ((k // 5 + 2 * k) % 5)
+  terms.each { |t| t.resize(cols, rows) }
+end
+grown = opened - before
+puts "#{grown} MB more after 60 sizes, #{before} before"
+expect grown < 30, "the sizes left #{grown} MB open"

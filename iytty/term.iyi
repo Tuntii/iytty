@@ -549,10 +549,14 @@ pub class Term
       above = Slice(Cell).new(cols, Cell.new)
       @scrollback.pop(above)
     end
+    main = @main
+    alt = @alt
     @main, room = @main.reflowed(cols, rows, above) { |cells, wrapped| @scrollback.push(cells, wrapped, false) }
     @main.lower(Math.min(room, @scrollback.size)) { |cells| @scrollback.pop(cells) } if @view == 0
     @alt = @alt.resized(cols, rows, Math.max(0, @alt.y - rows + 1))
     @s = @on_alt ? @alt : @main
+    main.free
+    alt.free
     @tabs = default_tabs(cols)
     @scratch = Slice(Cell).new(cols, Cell.new)
     @lot = cols * rows
