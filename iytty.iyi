@@ -1,13 +1,20 @@
-# iytty, a terminal for Windows. `iytty` runs PowerShell, `iytty vim a.txt` runs that.
+# iytty, a terminal for Windows. `iytty` runs PowerShell, `iytty vim a.txt` runs that,
+# `iytty --version` says which iytty it is.
 
 module iytty
 
 {% if flag?(:win32) %}
   import iytty/command::{command}
   import iytty/win/host::{command_line}
+  import iytty/win/version::{say, version}
   import iytty/win/window::{Window}
 
-  Window.new(command(command_line)).run
+  line = command(command_line)
+  if line.strip == "--version"
+    say("iytty #{version}\r\n")
+  else
+    Window.new(line).run
+  end
 {% else %}
   puts "iytty runs on Windows only"
   exit 1

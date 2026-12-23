@@ -61,6 +61,14 @@ jobs:
           $p = Start-Process try\iytty.exe -ArgumentList 'cmd.exe /c try.cmd' -WorkingDirectory try -PassThru
           if (-not $p.WaitForExit(30000)) { $p.Kill(); throw 'iytty did not close' }
           Get-Content try\ran.txt
+      # As the release job does it, with a version nobody could take for a real one.
+      - name: Give it a version
+        shell: pwsh
+        run: |
+          node tools/stamp.mjs try\iytty.exe 1234.5.6-try
+          $said = "$(try\iytty.exe --version | Out-String)".Trim()
+          $said
+          if ($said -ne 'iytty 1234.5.6-try') { throw 'not its version' }
       - uses: actions/upload-artifact@v7
         if: matrix.os == 'windows-2025'
         with:

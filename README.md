@@ -61,7 +61,8 @@ so Windows may ask before it runs it the first time.
 
 ## Use
 
-`iytty` runs PowerShell, or the shell in your settings. `iytty vim notes.txt` runs that instead.
+`iytty` runs PowerShell, or the shell in your settings. `iytty vim notes.txt` runs that instead,
+and `iytty --version` says which iytty it is.
 
 | | |
 |---|---|
@@ -159,7 +160,7 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
   shell and hands its calls to the core, `font.iyi` gets the letters from DirectWrite and
   emoji from Direct2D, `names.iyi` writes the names in the bar, `renderer.iyi` puts frames
   together in memory, `shadow.iyi` is the window's shadow, `store.iyi` finds the settings file
-  and notices when it changes, `tabs.iyi` answers the shells of all panes by turns, `view.iyi` is what the frame has of one,
+  and notices when it changes, `version.iyi` says the version, `tabs.iyi` answers the shells of all panes by turns, `view.iyi` is what the frame has of one,
   `window.iyi` is the window and its one thread. `iytty.res` is `assets/iytty.ico` as the
   linker takes it, made by `rc iytty.rc`.
 

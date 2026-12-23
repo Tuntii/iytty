@@ -1,0 +1,39 @@
+# `iytty --version`.
+
+@[Unsafe("writes to the console it was started from, or to where its output goes")]
+module iytty/win/version
+
+import std/text
+import github.com/tuntii/kilim/kilim/win32::{null, wide}
+
+@[Link("kernel32")]
+lib ::LibVersion
+  fun AttachConsole(process : UInt32) : Int32
+end
+
+# The version is known only after the program is built: `tools/stamp.mjs` writes it over what
+# is behind the colon, blanks included.
+STAMP = "iytty-version:dev                     "
+# STD_OUTPUT_HANDLE
+OUT = -11
+# INVALID_HANDLE_VALUE
+NONE = 0xFFFFFFFFFFFFFFFF_u64
+# ATTACH_PARENT_PROCESS
+PARENT = 0xFFFFFFFF_u32
+
+pub def version : String
+  STAMP.partition(":")[2].strip
+end
+
+# A window program has no console of its own: it borrows that of the shell it was started
+# from, unless its output goes to a file or another program. Without either nobody reads it.
+pub def say(text : String) : Nil
+  to = LibC.GetStdHandle(OUT)
+  if to.address == 0 || to.address == NONE
+    return if LibVersion.AttachConsole(PARENT) == 0
+    # GENERIC_READ and WRITE, shared with others, OPEN_EXISTING
+    to = LibC.CreateFileW(wide("CONOUT$").to_unsafe, -1073741824, 3, null, 3, 0, null)
+  end
+  n = 0
+  LibC.WriteFile(to, text.to_unsafe.as(Void*), text.bytesize, pointerof(n), null)
+end

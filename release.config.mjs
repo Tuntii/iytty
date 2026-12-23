@@ -14,6 +14,8 @@ export default {
       { preset: "conventionalcommits", parserOpts, releaseRules: [{ breaking: true, release: "minor" }] },
     ],
     ["@semantic-release/release-notes-generator", { preset: "conventionalcommits", parserOpts }],
+    // Before the program is uploaded: `iytty --version` is the release's.
+    ["./tools/stamp.mjs", { path: "iytty.exe" }],
     [
       "@semantic-release/github",
       {
