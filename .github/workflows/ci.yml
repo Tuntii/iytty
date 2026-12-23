@@ -48,8 +48,13 @@ jobs:
       # Before the tests: they run in parallel and must not all fetch kilim at once.
       - name: Build
         run: iyi build --release iytty.iyi -o iytty.exe
+      # Once a week there is more noise for the terminal, and other noise each time. `iyi test`
+      # ends a test after 60 seconds.
       - name: Test
         if: runner.arch != 'ARM64'
+        env:
+          IYTTY_STORM: ${{ github.event_name == 'schedule' && '40' || '0' }}
+          IYTTY_SEED: ${{ github.event_name == 'schedule' && format('{0}000', github.run_number) || '0' }}
         run: iyi test test
       # On arm64 Windows still holds a program that has ended, and `iyi test` cannot delete it.
       - name: Test one by one

@@ -2,6 +2,7 @@
 
 module test/term_test
 
+import std/time::{Time}
 import iytty/palette::{COLOURS, TEXT, BACK, POINTER, colours_of}
 import iytty/term::{Term, CursorShape, MouseAct, MAX_TITLE}
 import iytty/cell::*
@@ -55,6 +56,7 @@ expect_eq text(term(5, 1, "abcde\e[2G\e[2P")), "ade", "DCH"
 expect_eq text(term(5, 1, "abcde\e[2G\e[2@")), "a  bc", "ICH"
 expect_eq text(term(6, 1, "abc\e[2G\e[4hXY\e[4l")), "aXYbc", "insert mode"
 expect_eq text(term(9, 1, "ab\e[3b")), "abbbb", "REP"
+expect_eq text(term(4, 3, "ab\e[65535b")), "abbb|bb|", "REP, no more than a row"
 expect_eq cell(term(5, 1, "\e[44m\e[K"), 3, 0).bg, PALETTE | 4, "erased cells take the background"
 
 # Regions and lines.
@@ -235,6 +237,22 @@ feed(t, "\e]52;;#{"QUJD" * 30_000}\e\\")
 expect_eq (t.take_copied || "").size, 90_000, "a long text"
 feed(t, "\e]2;#{"a" * 5000}\a")
 expect_eq t.title.size, MAX_TITLE, "a title has an end"
+feed(t, "\e]2;a\u{9B}2J\u{7F}b\u{85}ş\u{202E}\a\e]9;9;C:\\a\u{9C}b\a")
+expect_eq({t.title, t.take_folder}, {"a2Jbş", "C:\\ab"}, "nor control characters, in one byte or two")
+
+# Questions that nobody takes the answers of are not answered without end.
+t = term(5, 1, "\e[c" * 20_000)
+expect t.take_reply.bytesize < 50_000, "so many answers"
+expect_eq feed(t, "\e[5n").take_reply, "\e[0n", "and on it goes once they are taken"
+
+# What takes little room is read in little time: each of these took many seconds.
+{"\e[m" => 100_000, "\r" => 300_000, "\e[m\e[K" => 50_000, "\e[c" => 100_000, "x\e[65535b" => 6000, "漢\e[65535b" => 6000}.each do |s, n|
+  t = term(400, 100, "a line that has been there\r\n" * 3000)
+  from = Time.monotonic
+  feed(t, s * n)
+  took = (Time.monotonic - from).total_milliseconds
+  expect took < 2000, "#{s.inspect} #{n} times: #{took.round.to_i} ms"
+end
 
 # A frame in parts.
 t = term(5, 1, "\e[?2026$p\e[?2026h\e[?2026$p")
