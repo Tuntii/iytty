@@ -2,7 +2,7 @@
 
 module test/command_test
 
-import iytty/command::{command, program, called, prompt_folder}
+import iytty/command::{command, parts, places, program, called, prompt_folder, SHELL}
 import test/helper::*
 
 [
@@ -17,6 +17,27 @@ import test/helper::*
   {"iytty cmd /c \"\"C:\\a b\\x.cmd\" 1\"", "cmd /c \"\"C:\\a b\\x.cmd\" 1\""},
   {"iytty echo ığü  漢", "echo ığü  漢"},
 ].each { |c| expect_eq command(c[0]), c[1], c[0] }
+
+# A line with its program's full path in the place of its name is otherwise as it was.
+[
+  {SHELL, {"powershell.exe", " -NoLogo"}},
+  {"cmd", {"cmd", ""}},
+  {"cmd\t/c  echo  \"a b\" ", {"cmd", "\t/c  echo  \"a b\" "}},
+  {"\"C:\\Program Files\\x.exe\" -a \"b\"", {"C:\\Program Files\\x.exe", " -a \"b\""}},
+  {"\"cmd\"/k dir", {"cmd", "/k dir"}},
+  {"\"cmd", {"cmd", ""}},
+  {"", {"", ""}},
+].each { |c| expect_eq parts(c[0]), c[1], "the parts of #{c[0]}" }
+
+# Where a program is looked for: never beside iytty or in the folder it was started in.
+path = ["C:\\Windows\\System32", "D:\\", "", ".", "tools", "\\tools", "C:tools", "/tools", "\"C:/a b/\"", "\\\\server\\bin"]
+[
+  {SHELL, ["C:\\Windows\\System32\\powershell.exe", "C:\\Windows\\System32\\powershell.exe.exe", "D:\\powershell.exe", "D:\\powershell.exe.exe", "C:\\a b\\powershell.exe", "C:\\a b\\powershell.exe.exe", "\\\\server\\bin\\powershell.exe", "\\\\server\\bin\\powershell.exe.exe"]},
+  {"\"cmd\" /k", ["C:\\Windows\\System32\\cmd.exe", "D:\\cmd.exe", "C:\\a b\\cmd.exe", "\\\\server\\bin\\cmd.exe"]},
+  {".\\cmd.exe", nil},
+  {"C:/tools/vim notes.txt", nil},
+  {"\"C:\\Program Files\\Git\\bin\\bash.exe\" -i", nil},
+].each { |c| expect_eq places(c[0], path), c[1], "where #{c[0]} may be" }
 
 # What a tab says.
 [

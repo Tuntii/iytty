@@ -37,6 +37,8 @@ import iytty/win/view::{View}
 @[Link(ldflags: "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup")]
 @[Link(ldflags: "/INCLUDE:__C_specific_handler /INCLUDE:__current_exception /INCLUDE:__current_exception_context /INCLUDE:__std_type_info_destroy_list libvcruntime.lib")]
 @[Link(ldflags: "\"#{__DIR__}/iytty.res\"")]
+# LOAD_LIBRARY_SEARCH_SYSTEM32: DLLs come from Windows' own folder, not from beside iytty.exe.
+@[Link(ldflags: "/DEPENDENTLOADFLAG:0x800")]
 @[Link("user32")]
 lib ::LibIytty
   # TRACKMOUSEEVENT

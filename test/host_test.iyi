@@ -146,6 +146,18 @@ module test/host_test
     missing = Host.start("iytty-no-such-program.exe", 60, 20)
     expect missing.is_a?(ConsoleError) && missing.message.starts_with?("cannot run"), "a program that is not there"
 
+    # Nor what lies where iytty was started, unless the line says so.
+    h = start("cmd.exe /c copy /y %SystemRoot%\\System32\\whoami.exe iytty-planted.exe & echo copied")
+    see(h, "copied", "a program in this folder")
+    h.close
+    expect Host.start("iytty-planted.exe", 60, 20).is_a?(ConsoleError), "it does not run by its name alone"
+    h = start(".\\iytty-planted.exe")
+    see(h, "\\", "but with its folder")
+    h.close
+    h = start("cmd.exe /c del iytty-planted.exe & echo gone")
+    see(h, "gone", "it is away again")
+    h.close
+
     h = start("cmd.exe /f:on /k echo Merhaba ığüşöçİ 漢字& prompt $$")
     t = h.console.term
     see(h, "Merhaba ığüşöçİ 漢字|", "output")

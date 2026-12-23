@@ -168,7 +168,7 @@ changes, more or fewer characters fit.
 
 | setting | without the file | |
 |---|---|---|
-| `shell` | `powershell.exe -NoLogo` | What runs in the first tab, if iytty is not told what to run, and in each tab and pane after it. It may have arguments: `wsl.exe -d Debian`, `"C:\Program Files\Git\bin\bash.exe" -i -l`. If it does not start, PowerShell does. |
+| `shell` | `powershell.exe -NoLogo` | What runs in the first tab, if iytty is not told what to run, and in each tab and pane after it. It may have arguments: `wsl.exe -d Debian`, `"C:\Program Files\Git\bin\bash.exe" -i -l`. One that is not in `PATH` needs its full path. If it does not start, PowerShell does. |
 | `start-folder` | none | The folder shells start in; `~` is your own. Without it the first one starts where iytty does, and each other one in the folder of the pane you are in, as far as its shell tells. |
 | `history` | `10000` | How many lines above the screen each pane keeps at least, from 0 to 1000000. The oldest go 64 KB at a time, so there are often some more. |
 | `bell` | `flash` | What happens when a program rings the bell. `flash`: iytty flashes on the taskbar, unless it is in front. `sound`: Windows' own sound. `flash, sound` for both, or `off`. |
