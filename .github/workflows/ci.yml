@@ -1,11 +1,17 @@
 # Builds and tests every push and pull request on Windows. A push to main becomes a
 # release, with the program attached, when its commits call for one (release.config.mjs).
+# Once a week main is built and tested on the newest Windows there is, a server and a
+# Windows 11: they change without us.
 name: ci
 
 on:
   push:
     branches: [main]
   pull_request:
+  # Mondays. GitHub mails whoever changed this last if it fails, and stops it after 60 days
+  # without a commit.
+  schedule:
+    - cron: "23 5 * * 1"
 
 # Read-only token by default; the release job asks for what it writes.
 permissions:
@@ -20,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, windows-2022]
+        os: ${{ fromJSON(github.event_name == 'schedule' && '["windows-latest", "windows-11-arm"]' || '["windows-2025", "windows-2022"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -43,7 +49,20 @@ jobs:
       - name: Build
         run: iyi build --release iytty.iyi -o iytty.exe
       - name: Test
+        if: runner.arch != 'ARM64'
         run: iyi test test
+      # On arm64 Windows still holds a program that has ended, and `iyi test` cannot delete it.
+      - name: Test one by one
+        if: runner.arch == 'ARM64'
+        shell: pwsh
+        run: |
+          $bad = 0
+          foreach ($t in Get-ChildItem test/*_test.iyi) {
+            iyi build $t.FullName -o "$($t.BaseName).exe"
+            & "./$($t.BaseName).exe"
+            if ($LASTEXITCODE) { "FAILED: $($t.BaseName)"; $bad++ }
+          }
+          exit $bad
       # What people download: it needs nothing but Windows' own DLLs, opens its window, runs a
       # program and closes with it.
       - name: Try it alone

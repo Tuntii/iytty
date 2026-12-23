@@ -57,14 +57,19 @@ module test/crash_test
     text = Pointer(UInt16).malloc(4096_u64)
     # The longest of its texts: the others are an icon and a button.
     said = ""
-    part = null
-    loop do
-      part = LibSee.FindWindowExW(hwnd, part, wide("Static").to_unsafe, Pointer(UInt16).new(0_u64))
-      break if part.address == 0
-      # WM_GETTEXT
-      n = LibSee.SendMessageW(part, 0x0D_u32, 4096_u64, text.address.to_i64)
-      s = String.build { |b| n.to_i.times { |i| b << text[i].to_i.chr } }
-      said = s if s.bytesize > said.bytesize
+    # The box is there a moment before what is in it.
+    100.times do
+      part = null
+      loop do
+        part = LibSee.FindWindowExW(hwnd, part, wide("Static").to_unsafe, Pointer(UInt16).new(0_u64))
+        break if part.address == 0
+        # WM_GETTEXT
+        n = LibSee.SendMessageW(part, 0x0D_u32, 4096_u64, text.address.to_i64)
+        s = String.build { |b| n.to_i.times { |i| b << text[i].to_i.chr } }
+        said = s if s.bytesize > said.bytesize
+      end
+      break unless said.empty?
+      sleep 50
     end
     kept = File.read?(file)
     # WM_COMMAND, IDOK, or with one button only IDCANCEL
