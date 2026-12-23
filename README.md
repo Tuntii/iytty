@@ -179,7 +179,7 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
   `width.iyi` has the width of each character, `keys.iyi` what keys send, `palette.iyi` the
   colours, `links.iyi` finds addresses, `themes.iyi` those of the themes, `ink.iyi` puts letters on them, `settings.iyi`
   reads the settings file, `edit.iyi` changes a line of it, `options.iyi` lists the settings by pages, `page.iyi` is the screen for them, `field.iyi` a line one types there, `shortcuts.iyi` its keys, `command.iyi` finds what to run and what to call it. `bar.iyi` is
-  the title bar, `panes.iyi` how a tab is divided, `question.iyi` the box in which iytty asks, `scroll.iyi` knows how far down a scroll bar is, `find.iyi` looks for text and is the box for that, `reader.iyi` goes through the text as a screen reader does, `shapes.iyi` draws round things, the heart too, and `mood.iyi` knows its face.
+  the title bar, `panes.iyi` how a tab is divided, `question.iyi` the box in which iytty asks, `scroll.iyi` knows how far down a scroll bar is, `find.iyi` looks for text and is the box for that, `reader.iyi` goes through the text as a screen reader does, `things.iyi` lists what else is in the window for one, `shapes.iyi` draws round things, the heart too, and `mood.iyi` knows its face.
 - `iytty/win/`: `driver.iyi` exchanges messages with the console driver, `host.iyi` starts the
   shell and hands its calls to the core, `font.iyi` gets the letters from DirectWrite and
   emoji from Direct2D, `names.iyi` writes the names in the bar, `renderer.iyi` puts frames
@@ -326,8 +326,8 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
   unless the program made it a link.
 - What Ctrl and + or - changed is gone when iytty is closed; `font-size` in the settings
   stays.
-- A screen reader is told of the text and nothing else yet: not of the tabs, the buttons, the
-  search box, questions or the settings, nor of colours. Narrator and JAWS were not tried.
+- A screen reader is not told of the settings yet, nor of colours. Narrator and JAWS were not
+  tried.
 - To screen readers the text is a `TermControl`, as that of Windows Terminal: by that name NVDA
   knows that letters which do not show are a password. A star is said with what comes after it.
 - Behind a clear window, blur is Windows' own: on Windows 11 it may be a plain grey, when the

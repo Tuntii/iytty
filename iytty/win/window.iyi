@@ -24,6 +24,7 @@ import iytty/clusters::{Clusters}
 import iytty/links::{address}
 import iytty/shortcuts::{Action, NAMED, SIGNS, WITH_CTRL, WITH_ALT, WITH_SHIFT}
 import iytty/term::{Term, Place, Weblink, MouseAct, CursorShape}
+import iytty/things::{PLUS, MINIMIZE, MAXIMIZE, EXIT, PAGE, FIND, SEEK, ANSWER}
 import iytty/win/access::{Access}
 import iytty/win/driver::{ConsoleError}
 import iytty/win/host::{Host}
@@ -596,7 +597,44 @@ pub class Window
     a = @access
     return unless a
     heed(a)
+    w = a.wanted
+    if w
+      a.wanted = nil
+      reach(w[0], w[1])
+      heed(a)
+    end
     a.tell(now)
+  end
+
+  # Does with a thing what a press on it does, for a screen reader; text: puts that into it.
+  def reach(id : UInt64, text : String?) : Nil
+    @changed = true
+    if @renderer.question
+      return answer(id == ANSWER) if id == ANSWER || id == ANSWER + 1
+      return
+    end
+    f = @find
+    case id
+    when PLUS     then another
+    when MINIMIZE then LibWin.ShowWindow(@hwnd, SW_MINIMIZE)
+    when MAXIMIZE then zoom
+    when EXIT     then leave(@tabs.all)
+    when PAGE     then show(@tabs.tabs.size)
+    when FIND
+      f.text = text if f && text
+      seek
+    when SEEK, SEEK + 1 then f.go(id == SEEK) if f
+    when SEEK + 2       then stop_finding
+    when PAGE + 1       then close_page
+    else
+      i = @tabs.tabs.index { |t| t.object_id == id & ~1_u64 }
+      id & 1 == 0 ? show(i) : close_tab(i) if i
+    end
+  end
+
+  # Fills the display, or no longer.
+  def zoom : Nil
+    LibWin.ShowWindow(@hwnd, LibIytty.IsZoomed(@hwnd) != 0 ? SW_RESTORE : SW_MAXIMIZE)
   end
 
   # What a screen reader has to know of the window.
@@ -976,7 +1014,7 @@ pub class Window
       0_i64
     when WM_NCLBUTTONUP
       return nil unless wp == HTMAXBUTTON
-      LibWin.ShowWindow(@hwnd, LibIytty.IsZoomed(@hwnd) != 0 ? SW_RESTORE : SW_MAXIMIZE) if @pressed == {Part::Maximize, 0}
+      zoom if @pressed == {Part::Maximize, 0}
       @pressed = nil
       0_i64
     else nil
