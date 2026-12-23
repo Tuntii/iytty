@@ -24,7 +24,7 @@ import iytty/clusters::{Clusters}
 import iytty/links::{address}
 import iytty/shortcuts::{Action, NAMED, SIGNS, WITH_CTRL, WITH_ALT, WITH_SHIFT}
 import iytty/term::{Term, Place, Weblink, MouseAct, CursorShape}
-import iytty/things::{PLUS, MINIMIZE, MAXIMIZE, EXIT, PAGE, FIND, SEEK, ANSWER}
+import iytty/things::{PLUS, MINIMIZE, MAXIMIZE, EXIT, PAGE, FIND, SEEK, ANSWER, OPEN, UNDO, CLEAR, on_page}
 import iytty/win/access::{Access}
 import iytty/win/driver::{ConsoleError}
 import iytty/win/host::{Host}
@@ -588,6 +588,17 @@ pub class Window
     if @renderer.question
       return answer(id == ANSWER) if id == ANSWER || id == ANSWER + 1
       return
+    end
+    s = on_page(id)
+    p = front_page
+    if p && (s || id == OPEN || id == UNDO)
+      finish(-1, -1)
+      if s
+        s[2] == CLEAR ? p.clear(s[1]) : p.take(s[0], s[1], s[2], text)
+      else
+        p.wish = id == OPEN ? Wish::OpenFile : Wish::Undo
+      end
+      return obey
     end
     f = @find
     case id
