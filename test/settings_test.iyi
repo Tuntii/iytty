@@ -137,8 +137,14 @@ expect_eq({read("").confirm_close, read("").confirm_paste, read("confirm-close =
 expect_eq read(plain("\u{FEFF}window-rows = 40")).rows, 40, "UTF-8 with a mark"
 utf16 = String.build { |io| [0xFF, 0xFE].each { |b| io.write_byte(b.to_u8) }; "window-rows = 40\r\n# ş".each_char { |c| io.write_byte((c.ord & 0xFF).to_u8); io.write_byte((c.ord >> 8).to_u8) } }
 expect_eq({read(plain(utf16)).rows, read(plain(utf16)).problems.size}, {40, 0}, "UTF-16")
+# Half a character, and half a unit at the end.
+half = utf16 + String.build { |io| [0x0A, 0x00, 0x78, 0xD8, 0x78, 0x00, 0x78].each { |b| io.write_byte(b.to_u8) } }
+expect_eq({read(plain(half)).rows, read(plain(half)).problems}, {40, ["settings.txt, line 3: \"\u{FFFD}x\" is not \"key = value\""]}, "UTF-16 with a mistake in it")
 latin = String.build { |io| io << "# "; io.write_byte(0xFE_u8); io << "\nwindow-rows = 40\nwindow-columns = "; io.write_byte(0xFE_u8) }
 expect_eq({read(latin).rows, read(latin).problems.size}, {40, 1}, "bytes that are no text")
+
+expect wrong("shell-#{"x" * 60_000} = 1").size < 400, "what is wrong is said in short"
+expect wrong("font-size = #{"9" * 60_000}").starts_with?("settings.txt, line 1: font-size wants a number from 6 to 72, "), "and from its start"
 
 # The file iytty makes says what holds without it, and nothing else.
 expect_eq({read(Settings.template).problems.size, read(Settings.template).lines.size}, {0, 0}, "a new file changes nothing")
