@@ -290,6 +290,11 @@ pub class Find
     s
   end
 
+  # Where the next letter goes.
+  pub def caret : Area
+    Area.new((@box.x + PAD_TEXT * @k + Math.min(@seen_w, @room) + @k).round, (@box.y + @box.h / 2 - 8 * @k).round, Math.max(@k.round, 1.0), (16 * @k).round)
+  end
+
   # The block puts text there, as for the bar.
   pub def draw(c : Canvas, & : String, Float64, Float64, Float64, UInt32 -> Nil) : Nil
     p = @s.bar
@@ -303,7 +308,8 @@ pub class Find
     y = b.y + b.h / 2
     c.round(x.round, (y - 9 * k).round, Math.min(@seen_w, @room).round, (18 * k).round, 0.0, @term.palette[SELECTION] | NONE) if @offered
     @seen.empty? ? (yield "Find", x + 4 * k, y, @room, p.text) : (yield @seen, x, y, @room, p.tab_text)
-    c.round((x + Math.min(@seen_w, @room) + k).round, (y - 8 * k).round, line, (16 * k).round, 0.0, p.tab_text)
+    at = caret
+    c.round(at.x, at.y, at.w, at.h, 0.0, p.tab_text)
     yield @says, @buttons[0].x - @says_w - 6 * k, y, @says_w, p.text if @none
     @buttons.each_with_index do |o, i|
       c.round(o.x, o.y, o.w, o.h, Math.min(@s.tab_radius * k, o.h / 2), blend(p.tab, p.tab_text, 34_u32)) if @hot == i

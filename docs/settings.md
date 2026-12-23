@@ -224,6 +224,7 @@ in all its lines, those above the screen too, from the newest back:
   After the last one comes the first.
 - Large and small letters are the same, and ı and i are two letters: `ışık` finds IŞIK, `istanbul`
   finds İSTANBUL and ISTANBUL, and `sık` does not find sik.
+- Microsoft's Chinese input method keeps Ctrl+Shift+F for itself. `key-find` can be another.
 - It is found over the ends of rows, where a line goes on in the next.
 - What you have selected is in the box already, until you type something else. Ctrl+V pastes into
   the box.

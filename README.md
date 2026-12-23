@@ -272,6 +272,8 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
   eight marks at most, and a program that reads the screen back gets it without those that
   do not combine with it.
 - Programs get no mouse events while the view is scrolled back.
+- What you are typing with a Chinese, Japanese or Korean input method is black on white until it
+  is done: Windows draws it, at the cursor, not iytty.
 - The buffer is as large as the window: a program that asks for more rows is told it has them,
   and one that asks for more columns gets a wider window. A window that fills the display keeps
   its size.

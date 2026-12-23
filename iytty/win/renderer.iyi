@@ -97,6 +97,11 @@ pub class Renderer
     @font.cell_h
   end
 
+  # The font next to where the next letter goes: the find box's or the terminal's.
+  pub def like : Tuple(String, Int32)
+    @find ? @names.like : @font.like
+  end
+
   # Whether one of the user's fonts is installed.
   pub def font? : Bool
     @font.found
