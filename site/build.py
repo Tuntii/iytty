@@ -22,6 +22,7 @@ SITE = os.path.join(ROOT, "site")
 OUT = os.path.join(ROOT, "_site")
 URL = "https://iyitty.tuntii.com/"
 REPO = "https://github.com/Tuntii/iytty"
+ABOUT = "A small, fast terminal for Windows in one file, with tabs, panes, themes and a heart that shows how things go."
 
 # page, title, what it is about, where it comes from: a file, or sections of the README.
 DOCS = [
@@ -193,7 +194,7 @@ def main():
         shutil.copy(os.path.join(SITE, f), OUT)
     shutil.copy(os.path.join(ROOT, "assets", "logo.svg"), OUT)
     home = re.sub(r"\{\{= (.+?)\}\}", measured, pictures(read(SITE, "home.html")))
-    page("index.html", "iytty, a small terminal for Windows", "A small, fast terminal for Windows in one file, with tabs, panes, themes and a heart that shows how things go.", keycaps(home), "home")
+    page("index.html", "iytty, a small terminal for Windows", ABOUT, keycaps(home), "home")
     for out, title, about, src in DOCS:
         page(out, title + " · iytty", about, doc(title, src), "doc")
     page("404.html", "Not found · iytty", "There is no such page.", pictures(read(SITE, "404.html")), "lost")
@@ -202,6 +203,10 @@ def main():
             "<url><loc>%s%s</loc></url>\n" % (URL, p) for p in [""] + [d[0] for d in DOCS]))
     with open(os.path.join(OUT, "robots.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("User-agent: *\nAllow: /\n\nSitemap: %ssitemap.xml\n" % URL)
+    # The pages for language models: llmstxt.org.
+    with open(os.path.join(OUT, "llms.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("# iytty\n\n> %s\n\nSource: %s\n\n## Docs\n\n%s" % (ABOUT, REPO, "".join(
+            "- [%s](%s%s): %s\n" % (title, URL, out, about) for out, title, about, _ in DOCS)))
     check()
     print("%d pages in %s, %d KB with the pictures" % (len(DOCS) + 2, OUT, sum(
         os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(OUT) for f in fs) // 1024))
