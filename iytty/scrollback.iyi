@@ -19,10 +19,11 @@ CHUNK = 65_536
 STYLED  = 0x4000
 WRAPPED = 0x8000
 CELLS   = 0x3FFF
-# A run is cells (2 bytes), attributes (2), foreground (4) and background (4). A link's
-# number is where these leave room: nine bits over the attributes and six over the foreground.
+# A run is cells (2 bytes), attributes (2), foreground (4) and background (4). Where these
+# leave room is the rest: nine bits of a link's number over the attributes and six over the
+# foreground, and how lines look, OVERLINE and KIND, over the background.
 RUN = 12
-STYLES  = 0x7F_u32
+FIRST = 0x7F_u32
 COLOUR  = 0x03FFFFFF_u32
 # Text is copied eight bytes at a time, so up to seven more than there are.
 SPARE = 8
@@ -163,7 +164,7 @@ pub class Scrollback
         @count &-= 1
       end
       # Blanks at the end that show nothing go.
-      break if wrapped || text[size &- 1] != 32 || last[3] != 0 || last[1] & (UNDERLINE | INVERSE | STRIKE) != 0
+      break if wrapped || text[size &- 1] != 32 || last[3] != 0 || last[1] & (UNDERLINE | OVERLINE | INVERSE | STRIKE) != 0
       size &-= 1
       x &-= 1
     end
@@ -177,9 +178,9 @@ pub class Scrollback
         stop = k &+ 1 < @count ? r[4].unsafe_to_i32 : x
         put16(@into, size, stop &- r[0].unsafe_to_i32)
         link = r[1] >> LINK_AT
-        put16(@into, size &+ 2, (r[1] & STYLES | (link & 0x1FF) << 7).unsafe_to_i32)
+        put16(@into, size &+ 2, (r[1] & FIRST | (link & 0x1FF) << 7).unsafe_to_i32)
         put32(@into, size &+ 4, r[2] | (link >> 9) << 26)
-        put32(@into, size &+ 8, r[3])
+        put32(@into, size &+ 8, r[3] | (r[1] & OVERLINE) << 19 | (r[1] & KIND) << 16)
         size &+= RUN
         k &+= 1
       end
@@ -454,7 +455,9 @@ pub class Scrollback
   def run(d : UInt8*, at : Int32) : Tuple(Int32, UInt32, UInt32, UInt32)
     attr = get16(d, at + 2).to_u32
     fg = get32(d, at + 4)
-    {get16(d, at), attr & STYLES | (attr >> 7 | (fg >> 26) << 9) << LINK_AT, fg & COLOUR, get32(d, at + 8)}
+    bg = get32(d, at + 8)
+    lines = bg >> 19 & OVERLINE | bg >> 16 & KIND
+    {get16(d, at), attr & FIRST | lines | (attr >> 7 | (fg >> 26) << 9) << LINK_AT, fg & COLOUR, bg & COLOUR}
   end
 
   # Takes a chunk whose lines stay as they are.

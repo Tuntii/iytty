@@ -14,8 +14,10 @@ pub struct Look
   getter what : UInt32
   getter fg : UInt32
   getter bg : UInt32
+  # 0, or what the lines over and under it are if not a plain one in the text's colour.
+  getter lines : UInt32
 
-  def initialize(@what : UInt32, @fg : UInt32, @bg : UInt32)
+  def initialize(@what : UInt32, @fg : UInt32, @bg : UInt32, @lines : UInt32 = 0_u32)
   end
 
   pub def attr : UInt32

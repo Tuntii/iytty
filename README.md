@@ -46,8 +46,9 @@ Windows. There are no plugins or ligatures.
   select text instead.
 - **Fast.** `cat` prints 4 MB in 0.07 s, where Windows' own console takes 1.2 s. In `cmd` a
   letter is in the window 0.1 ms after its key.
-- **Colours and Unicode.** 16, 256 and 24-bit colours; bold, dim, italic, underline, strike
-  and inverse; two-cell characters and colour emoji.
+- **Colours and Unicode.** 16, 256 and 24-bit colours; bold, dim, italic, strike and
+  inverse; lines under the text of five kinds and any colour, and over it; two-cell
+  characters and colour emoji.
 - **Yours.** Colours, 13 themes and your own, a clear or blurred background, the font, the
   cursor: one text file, and iytty changes as you save it.
 - **One language.** There is no C here: iyi calls the console driver, Direct2D and
@@ -314,8 +315,7 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
   its size.
 - Escape sequences work for programs that did not ask for them too, where Windows prints them.
 - A screen reader cannot read what is in the window yet.
-- Blinking and overlined text, rectangles, margins at the sides and images are not
-  there.
+- Blinking text, rectangles, margins at the sides and images are not there.
 - A program that sets the console's font is told it worked, and nothing changes.
 - Git Bash drops the first key typed after a resize, 17 times in 20 here. iytty hands it the
   key; it does the same with no terminal involved.
