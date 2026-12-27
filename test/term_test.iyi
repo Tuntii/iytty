@@ -113,7 +113,7 @@ expect_eq term(5, 5, "\e]4;1;?\a\e]12;?\a").take_reply, "\e]4;1;rgb:c5c5/0f0f/1f
 expect_eq term(5, 5, "\e]4;256;?\a\e]4;x;?\a\e]4;-1;?\a\e]4;?\a\e]11;#fff\a\e]13;?\a\e]?\a\e]\a").take_reply, "", "no such colour"
 expect_eq term(5, 5, "\e[?25$p\e[?25l\e[?25$p\e[?2027$p").take_reply, "\e[?25;1$y\e[?25;2$y\e[?2027;0$y", "a mode on, off and unknown"
 expect_eq term(5, 5, "\e[4h\e[4$p\e[20$p\e[1$p").take_reply, "\e[4;1$y\e[20;2$y\e[1;0$y", "ANSI's modes"
-{1, 6, 7, 25, 1047, 1000, 1002, 1003, 1004, 1006, 2004, 9001}.each do |n|
+{1, 6, 7, 25, 1047, 1000, 1002, 1003, 1004, 1006, 1007, 2004, 2031, 9001}.each do |n|
   expect_eq term(5, 5, "\e[?#{n}h\e[?#{n}$p\e[?#{n}l\e[?#{n}$p").take_reply, "\e[?#{n};1$y\e[?#{n};2$y", "mode #{n}"
 end
 expect_eq term(5, 5, "\eP$qm\e\\").take_reply, "\eP1$r0m\e\\", "a plain look"
@@ -298,3 +298,23 @@ expect_eq t.scrollback.size, 0, "none after that"
 t.history = 100
 feed(t, "\r\nd\r\ne\r\nf")
 expect_eq t.scrollback.size, 3, "again"
+
+# What a program is told unasked, if it wants to be: the size, and that dark colours are light now.
+t = term(10, 5, "\e[14t\e[16t")
+expect_eq t.take_reply, "", "no pixels without a window"
+t.cell = {8, 16}
+expect_eq feed(t, "\e[14t\e[16t\e[?2048h\e[?2048$p").take_reply, "\e[4;80;80t\e[6;16;8t\e[48;5;10;80;80t\e[?2048;1$y", "sizes"
+t.resize(12, 4)
+expect_eq t.take_reply, "\e[48;4;12;64;96t", "a new size"
+dark = t.palette.dup
+light = t.palette.dup
+light[BACK] = 0xFFFFFF_u32
+t.defaults(light, CursorShape::Block)
+expect_eq t.take_reply, "", "nobody asked for the colours"
+feed(t, "\e[?2031h\e[?2048l")
+t.resize(11, 4)
+t.defaults(light, CursorShape::Bar)
+expect_eq t.take_reply, "", "nothing new"
+t.defaults(dark, CursorShape::Bar)
+expect_eq t.take_reply, "\e[?997;1n", "dark ones"
+expect_eq term(9, 1, "\eP+q544e;524742;5858\e\\").take_reply, "\eP1+r544e=787465726D2D323536636F6C6F72\e\\\eP1+r524742=38\e\\\eP0+r\e\\", "what it can do"

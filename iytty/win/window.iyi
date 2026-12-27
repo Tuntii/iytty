@@ -797,6 +797,7 @@ pub class Window
       c = p.host.console
       size = @renderer.seat(p.view, tab.tree.rects[p.number])
       c.largest = tab.panes.size > 1 ? size : largest
+      c.cell = {@renderer.cell_w, @renderer.cell_h}
       c.resize(size[0], size[1]) if size != {c.term.cols, c.term.rows}
       p.fits = {c.term.cols, c.term.rows}
     end
@@ -1474,7 +1475,7 @@ pub class Window
     @wheel = @wheel % step
     if told
       n.abs.times { tell(MouseAct::Press, n > 0 ? 64 : 65, wp, x, y) }
-    elsif !ours && term.alternate?
+    elsif !ours && term.alternate? && term.wheel_keys
       vk = n > 0 ? 0x26 : 0x28
       n.abs.times { {true, false}.each { |down| console.key(Record.key(down, vk, n > 0 ? 0x48 : 0x50, 0_u16, ENHANCED)) } }
     else

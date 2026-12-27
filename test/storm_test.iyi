@@ -91,7 +91,7 @@ def cut(a : Array(UInt8), from : Int32, n : Int32) : Bytes
 end
 
 # What the shell may be told: these answers and nothing else, no text that came from a program.
-ANSWERS = Regex.compile("(?:\\x1B\\[[?>]?[0-9;]*\\$?[Rcnyt]|\\x1B\\](?:4;[0-9]{1,3}|1[012]);rgb:[0-9a-f]{4}/[0-9a-f]{4}/[0-9a-f]{4}\\x1B\\\\|\\x1BP(?:0\\$r|1\\$r[0-9;:]*(?:m|r| q)|>\\|iytty)\\x1B\\\\)*")
+ANSWERS = Regex.compile("(?:\\x1B\\[[?>]?[0-9;]*\\$?[Rcnyt]|\\x1B\\](?:4;[0-9]{1,3}|1[012]);rgb:[0-9a-f]{4}/[0-9a-f]{4}/[0-9a-f]{4}\\x1B\\\\|\\x1BP(?:0\\+r|1\\+r[0-9a-fA-F]+=[0-9A-F]+|0\\$r|1\\$r[0-9;:]*(?:m|r| q)|>\\|iytty)\\x1B\\\\)*")
 WEB     = Regex.compile("https?://[-A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%]+")
 
 def control?(c : Char) : Bool

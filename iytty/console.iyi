@@ -157,6 +157,7 @@ pub class Console
   # The user's colours and cursor, for every screen (see `Term#defaults`).
   pub def defaults(@colours : Array(UInt32), @shape : CursorShape) : Nil
     @buffers.each { |b| b.term.defaults(@colours, @shape) }
+    hand_on
   end
 
   # The lines its first screen keeps; others have none.
@@ -192,6 +193,7 @@ pub class Console
     when 3
       b = Buffer.new(@buffers.max_by { |x| x.id }.id + 1, Term.new(term.cols, term.rows, 0, term.clusters))
       b.term.defaults(@colours, @shape)
+      b.term.cell = term.cell
       @buffers << b
     when 2, 4
       # GENERIC_READ alone is the input.
@@ -274,9 +276,22 @@ pub class Console
     line = @line
     line.hide if line
     @buffers.each { |b| b.term.resize(cols, rows) }
+    hand_on
     @asked = @shrunk = nil
     line.show if line
     @input.push(Record.new(4_u32, term.cols.to_u32 | term.rows.to_u32 << 16), false)
+  end
+
+  # How wide and high a cell is, in pixels.
+  pub def cell=(size : Tuple(Int32, Int32)) : Tuple(Int32, Int32)
+    @buffers.each { |b| b.term.cell = size }
+    size
+  end
+
+  # What the terminal has to say unasked, to a program that reads sequences.
+  def hand_on : Nil
+    said = term.take_reply
+    @input.write(said) if @input.on?(VT_INPUT) && @input.records.size < MOST_UNREAD
   end
 
   # A program sizes the window: false if there is no room for it. The window follows the
