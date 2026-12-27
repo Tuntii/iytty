@@ -162,6 +162,7 @@ pub class Host
 
   # Enter was pressed: what comes next may be quick, and leave the shell in another folder.
   pub def entered(now : Float64) : Nil
+    @console.term.entered
     @mood.entered
     @name_at = now + CALM_MS
   end

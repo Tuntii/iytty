@@ -21,7 +21,7 @@ WRAPPED = 0x8000
 CELLS   = 0x3FFF
 # A run is cells (2 bytes), attributes (2), foreground (4) and background (4). Where these
 # leave room is the rest: nine bits of a link's number over the attributes and six over the
-# foreground, and how lines look, OVERLINE and KIND, over the background.
+# foreground, and OVERLINE, KIND and PROMPT over the background.
 RUN = 12
 FIRST = 0x7F_u32
 COLOUR  = 0x03FFFFFF_u32
@@ -180,7 +180,7 @@ pub class Scrollback
         link = r[1] >> LINK_AT
         put16(@into, size &+ 2, (r[1] & FIRST | (link & 0x1FF) << 7).unsafe_to_i32)
         put32(@into, size &+ 4, r[2] | (link >> 9) << 26)
-        put32(@into, size &+ 8, r[3] | (r[1] & OVERLINE) << 19 | (r[1] & KIND) << 16)
+        put32(@into, size &+ 8, r[3] | (r[1] & OVERLINE) << 19 | (r[1] & (KIND | PROMPT)) << 16)
         size &+= RUN
         k &+= 1
       end
@@ -456,8 +456,8 @@ pub class Scrollback
     attr = get16(d, at + 2).to_u32
     fg = get32(d, at + 4)
     bg = get32(d, at + 8)
-    lines = bg >> 19 & OVERLINE | bg >> 16 & KIND
-    {get16(d, at), attr & FIRST | lines | (attr >> 7 | (fg >> 26) << 9) << LINK_AT, fg & COLOUR, bg & COLOUR}
+    more = bg >> 19 & OVERLINE | bg >> 16 & (KIND | PROMPT)
+    {get16(d, at), attr & FIRST | more | (attr >> 7 | (fg >> 26) << 9) << LINK_AT, fg & COLOUR, bg & COLOUR}
   end
 
   # Takes a chunk whose lines stay as they are.

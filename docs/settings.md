@@ -217,6 +217,8 @@ changes, more or fewer characters fit.
 | `key-resize-down` | `alt+shift+down` | |
 | `key-scroll-page-up` | `shift+pageup` | Back a screen, |
 | `key-scroll-page-down` | `shift+pagedown` | and forward. |
+| `key-last-prompt` | `ctrl+shift+pageup` | To the command before what you see, |
+| `key-next-prompt` | `ctrl+shift+pagedown` | and to the one after. |
 | `key-find` | `ctrl+shift+f` | [Find](#finding-text) text. |
 | `key-font-larger` | `ctrl+plus` | Larger text, |
 | `key-font-smaller` | `ctrl+minus` | smaller text, |
