@@ -179,6 +179,8 @@ pub class Console
     c = @clients.find { |x| x.pid == pid }
     return unless c
     @clients = @clients.reject { |x| x.pid == pid }
+    # Back at the shell nothing is under way.
+    @buffers.each { |b| b.term.no_progress } if @clients.size == 1
     drop(@waiting.find { |w| w.process == pid && w.id == @reading })
     @waiting = @waiting.reject { |w| w.process == pid }
     @rest = Slice(UInt8).new(0, 0_u8) if @rest_owner == pid

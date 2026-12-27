@@ -317,8 +317,10 @@ c.close(b)
 expect_eq text(c.term), "birinci||||", "and the first again"
 say(c, "y\u{301}")
 expect c.term.line(c.term.top_line)[7].cp != mine, "one number is one character"
+say(c, "\e]9;4;1;50\a")
 c.disconnect(200_u64)
 expect_eq c.clients.size, 1, "a program gone"
+expect c.term.progress[0].none?, "and what it had under way"
 
 # ---- What Windows' own console answers, measured on Windows Server 2025 ----
 

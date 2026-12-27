@@ -22,13 +22,14 @@ import iytty/settings::{Settings, FILE}
 import iytty/clusters::{Clusters}
 import iytty/links::{address}
 import iytty/shortcuts::{Action, WITH_CTRL, WITH_ALT, WITH_SHIFT}
-import iytty/term::{Term, Place, Weblink, MouseAct, CursorShape}
+import iytty/term::{Term, Progress, Place, Weblink, MouseAct, CursorShape}
 import iytty/win/driver::{ConsoleError}
 import iytty/win/host::{Host}
 import iytty/win/font::{fail, Font}
 import iytty/win/renderer::{Renderer}
 import iytty/win/shadow::{Shadow}
 import iytty/win/store::{Store, SYSTEM}
+import iytty/win/taskbar::{Taskbar}
 import iytty/win/tabs::{Tabs, Pane, CLOSING_MS}
 import iytty/win/view::{View}
 
@@ -546,6 +547,7 @@ pub class Window
   def work : Nil
     @tabs.work(due > now ? Math.min(due - now, READ_MS) : READ_MS)
     look_at_tabs
+    tell_progress
     if term.title != @title
       @title = term.title
       t = wide(@title)
@@ -573,6 +575,18 @@ pub class Window
       term.synchronized = false
     end
     draw if @changed && now >= due
+  end
+
+  # In the taskbar: that of the tab in front, or of another one.
+  def tell_progress : Nil
+    p = term.progress
+    if p[0].none?
+      other = @tabs.all.find { |h| !h.console.term.progress[0].none? }
+      p = other.console.term.progress if other
+    end
+    return if p == @progress
+    @progress = p
+    @taskbar.show(@hwnd, p[0], p[1])
   end
 
   # A program rang. A file with thousands of bells is heard as a few.
@@ -1749,6 +1763,9 @@ pub class Window
   @asked : Bool = false
   # user32's IsWindowArranged, where Windows has it.
   @arranged : Void* = null
+  @taskbar : Taskbar = Taskbar.new
+  # As the taskbar has it.
+  @progress : Tuple(Progress, Int32) = {Progress::None, 0}
   # The window's corners are cut off.
   @cut : Bool = false
   # The mouse is over the bar, and pressed that part of it.

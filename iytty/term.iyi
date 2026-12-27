@@ -89,6 +89,16 @@ pub struct Weblink
   end
 end
 
+# How far a program is, in ConEmu's numbers.
+pub enum Progress
+  None
+  Going
+  Failed
+  # There is no telling how far.
+  Busy
+  Paused
+end
+
 pub class Term
   getter scrollback : Scrollback
   # What the cells' numbers past the last code point stand for.
@@ -114,6 +124,8 @@ pub class Term
   getter selection : Tuple(Place, Place)? = nil
   # The program wants to know when the window gets the keyboard and when it loses it.
   getter focus_events : Bool = false
+  # How far the program is that runs, and in percent.
+  getter progress : Tuple(Progress, Int32) = {Progress::None, 0}
   # The program is in the middle of a frame.
   property synchronized : Bool = false
   # The colours in use, as in `COLOURS`; programs may change them.
@@ -473,7 +485,13 @@ pub class Term
     s
   end
 
-  # The folder a shell told that it is in, since the last call.
+  # The program that told how far it is has ended.
+  pub def no_progress : Nil
+    @progress = {Progress::None, 0}
+  end
+
+  # The folder a shell told that it is in, since the last call: a path, or an address that
+  # `address_folder` reads.
   pub def take_folder : String?
     s = @folder
     @folder = nil
@@ -1092,6 +1110,7 @@ pub class Term
     @sgr_mouse = @utf8_mouse = @focus_events = @key_records = @synchronized = false
     @tracking = 0
     @autowrap = @cursor_visible = true
+    no_progress
     @cursor_shape = @shape
     @s.top = 0
     @s.bottom = rows - 1
@@ -1141,7 +1160,11 @@ pub class Term
       n = TEXT + words[0].to_i - 110
       @palette[n] = @colours[n]
       touch_all
+    when "7"
+      # An address: file://computer/folder.
+      @folder = named(2)
     when "9"
+      going(words) if words.size > 2 && words[1] == "4"
       # ConEmu's and Windows Terminal's way to tell the shell's folder.
       @folder = named(4).gsub("\"", "") if words.size > 2 && words[1] == "9"
     when "133"
@@ -1149,6 +1172,15 @@ pub class Term
       @code = words.size > 2 ? words[2].to_i? : nil if words.size > 1 && words[1] == "D"
     when "52" then copied(words[2]) if words.size == 3
     end
+  end
+
+  # ConEmu's way to tell how far a program is.
+  def going(words : Array(String)) : Nil
+    p = Progress.from_value?(words[2].to_i? || -1)
+    return unless p
+    n = words.size > 3 ? words[3].to_i? : nil
+    # A failure and a pause leave it where it was.
+    @progress = {p, p.none? || p.busy? ? 0 : (n || @progress[1]).clamp(0, 100)}
   end
 
   # OSC 8 ; parameters ; address: the text to come leads there, or with no address nowhere.
