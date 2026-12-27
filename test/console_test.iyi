@@ -284,6 +284,20 @@ c.paste("ğ\n")
 say(c, "\e[6n")
 r = ask(c)
 expect_eq got16(r), "\e[A\u{7f}ğ\r\e[1;1R", "sequences"
+# Whole keys, for a program that asks; until the one that let it takes sequences back.
+c.input.signs = ->(vk : Int32, shift : Bool) { vk >= 0x41 && vk <= 0x5A && !shift ? vk + 32 : 0 }
+say(c, "\e[>1u")
+press(c, 0x49, LEFT_CTRL, 9)
+press(c, 0x09, 0_u32, 9)
+press(c, 0x0D, SHIFT, 13)
+press(c, 0x41, 0_u32, 97)
+r = ask(c)
+expect_eq got16(r), "\e[105;5u\t\e[13;2ua", "Ctrl+I is not Tab"
+call(c, 0x1000002, packed("4", 0x1F7), NONE, 0, INPUT)
+call(c, 0x1000002, packed("4", 0x200), NONE, 0, INPUT)
+press(c, 0x49, LEFT_CTRL, 9)
+r = ask(c)
+expect_eq got16(r), "\t", "the next program gets them as ever"
 c.focus(true)
 expect c.input.records.empty?, "focus is not told unasked"
 say(c, "\e[?1004h")

@@ -103,7 +103,10 @@ than where it leads, iytty shows the address. It opens in your browser; anything
 such as a file, is no link.
 
 Every other key goes to the program, Ctrl+C and Ctrl+V too; with only one tab or pane, those
-for another one as well. Shift+Enter is not Enter to a program that reads keys, as PowerShell does, or that asks for whole keys (mode 9001).
+for another one as well. Shift+Enter is not Enter to a program that
+reads keys, as PowerShell does, or that asks for whole keys: with
+[kitty's keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/), all five parts
+of it, inside of `wsl` and `ssh` too, or with mode 9001.
 
 A program that asks for the mouse gets its clicks, drags and wheel; with Shift held they
 stay iytty's, as in the table: a link opens with Ctrl, Shift and click there. On the alternate screen of a program that does not ask, the

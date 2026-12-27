@@ -23,6 +23,8 @@ MIN_COLS = 2
 pub MAX_COLS = 1000
 pub MAX_ROWS = 500
 MAX_PARAMS = 32
+# Of the ways keys were sent before, the oldest goes first.
+MOST_KEPT = 16
 pub MAX_TITLE = 1024
 # Of a string from the shell: text for the clipboard is the longest.
 MAX_TEXT   = 1_400_000
@@ -109,6 +111,9 @@ pub class Term
   getter bracketed_paste : Bool = false
   # The program wants keys whole (see `key_record`).
   getter key_records : Bool = false
+  # Whether a program was told that it gets keys as kitty sends them, and how: the last is
+  # what holds. The main screen's and the alternate's (see `kitty_key`).
+  @key_flags : Array(Array(Int32)) = [[0], [0]]
   # Lines the view is scrolled back from the newest.
   getter view : Int32 = 0
   getter selection : Tuple(Place, Place)? = nil
@@ -144,6 +149,35 @@ pub class Term
 
   pub def alternate? : Bool
     @on_alt
+  end
+
+  # What the program wants of kitty's keyboard protocol, or 0.
+  pub def key_flags : Int32
+    @key_flags[@on_alt ? 1 : 0].last
+  end
+
+  # As if none had asked for it.
+  pub def plain_keys : Nil
+    @key_flags = [[0], [0]]
+  end
+
+  # CSI = sets it, > keeps what was and sets it, < goes back.
+  def keep_keys : Nil
+    all = @key_flags[@on_alt ? 1 : 0]
+    flags = arg(0) & 31
+    case @mark
+    when '='.ord
+      now = all.pop
+      all << (arg(1) == 2 ? now | flags : arg(1) == 3 ? now & ~flags : flags)
+    when '>'.ord
+      all.shift if all.size == MOST_KEPT
+      all << flags
+    when '<'.ord
+      Math.min(Math.max(arg(0), 1), all.size).times { all.pop }
+      all << 0 if all.empty?
+    when '?'.ord
+      answer("\e[?#{key_flags}u")
+    end
   end
 
   # ---- What the window draws ----
@@ -1085,6 +1119,7 @@ pub class Term
   end
 
   def soft_reset : Nil
+    plain_keys
     @attr = @fg = @bg = 0_u32
     use_sets(ASCII, false)
     @s.saved = Saved.new
@@ -1363,6 +1398,7 @@ pub class Term
       return
     end
     if @mark != 0
+      return keep_keys if b == 'u'.ord
       if @mark == '>'.ord
         return if arg(0) != 0
         answer("\e[>0;0;0c") if b == 'c'.ord
