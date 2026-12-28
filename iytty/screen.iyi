@@ -1,5 +1,5 @@
 # The visible cells, their cursor and which rows changed. Rows are reached through an
-# index that is a ring, so scrolling the whole screen moves one number.
+# index of which the part that scrolls is a ring, so scrolling moves one number.
 
 @[Unsafe("rows are written through a raw pointer once their bounds are checked: the parser's inner loop")]
 module iytty/screen
@@ -35,6 +35,9 @@ pub struct Saved
   end
 end
 
+# No row at all.
+NONE = -2147483648
+
 pub class Screen
   getter cols : Int32
   getter rows : Int32
@@ -65,6 +68,7 @@ pub class Screen
     GC.free(@cells.to_unsafe.as(Void*))
     @cells = Slice(Cell).new(0, Cell.new)
     @rows = 0
+    @near = NONE
   end
 
   # Where row r is in @cells, in rows; what is left there of a row that scrolled off goes.
@@ -79,11 +83,15 @@ pub class Screen
 
   # The same, with what is left there.
   def place(r : Int32) : Int32
+    return @near_at if r == @near
     raise "row #{r} of #{@rows}" if r < 0 || r >= @rows
+    @near = r
     i = r &- @from
-    return @index[r] if i < 0 || i >= @span
-    i = @first &+ i
-    @index[@from &+ (i >= @span ? i &- @span : i)]
+    if i >= 0 && i < @span
+      i = @first &+ i
+      r = @from &+ (i >= @span ? i &- @span : i)
+    end
+    @near_at = @index[r]
   end
 
   # The cells of row r, to read.
@@ -143,10 +151,11 @@ pub class Screen
   # cursor ends behind them, which may be past the last column. Stops at what is not a
   # whole character with cells of its own, or does not fit. Answers where in p that is.
   pub def write(p : UInt8*, i : Int32, n : Int32, attr : UInt32, fg : UInt32, bg : UInt32) : Int32
-    r = @x > @used[place(@y)] ? at(@y) : place(@y)
+    r = place(@y)
+    used = @used[r]
+    at(@y) if @x > used
     line = @cells.to_unsafe + r &* @cols
     from = x = @x
-    used = @used[r]
     cut = x > 0 && x < used && line[x].attr & TAIL != 0
     # A cell as two words: the character and flags, and the colours.
     words = line.as(UInt64*)
@@ -281,6 +290,7 @@ pub class Screen
       if top < bottom
         @first = up ? @first &+ 1 : @first &+ @span &- 1
         @first &-= @span if @first >= @span
+        @near = NONE
       end
       # What comes next is most often written over the old text: `at` clears what is left.
       @old[gone] = @used[gone] if @used[gone] > @old[gone]
@@ -419,6 +429,9 @@ pub class Screen
   @index : Slice(Int32)
   @spare : Slice(Int32)
   @first : Int32 = 0
+  # The row asked for last, and where it is: most often it is the next one too.
+  @near : Int32 = NONE
+  @near_at : Int32 = 0
   @from : Int32 = 0
   @span : Int32
   # By row in @cells, as is @wrapped: its cells from here on are blank.
