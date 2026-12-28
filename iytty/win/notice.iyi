@@ -1,0 +1,91 @@
+# What a program has to tell while nobody looks at it, as one of Windows' notifications.
+
+@[Unsafe("fills in a struct for the shell and calls it")]
+module iytty/win/notice
+
+import std/math::{Math}
+import std/static_array
+import github.com/tuntii/kilim/kilim/win32::{com, null, wide}
+import iytty/win/store::{SYSTEM}
+
+# What Windows sends the window about it: WM_APP
+pub TOLD = 0x8000_u32
+
+lib ::LibNotice
+  # NOTIFYICONDATAW
+  struct Data
+    size : UInt32
+    hwnd : Void*
+    id : UInt32
+    flags : UInt32
+    message : UInt32
+    icon : Void*
+    tip : UInt16[128]
+    state : UInt32[2]
+    text : UInt16[256]
+    version : UInt32
+    title : UInt16[64]
+    kind : UInt32
+    guid : UInt32[4]
+    large : Void*
+  end
+end
+
+pub class Notice
+  @call : Void* = Pointer(Void).new(0_u64)
+  @there : Bool = false
+
+  # In place of the last one.
+  pub def show(hwnd : Void*, icon : Void*, title : String, text : String) : Nil
+    if @call.address == 0
+      shell = LibStore.LoadLibraryExA("shell32.dll".to_unsafe, null, SYSTEM)
+      return if shell.address == 0
+      @call = LibStore.GetProcAddress(shell, "Shell_NotifyIconW".to_unsafe)
+      return if @call.address == 0
+    end
+    hide(hwnd)
+    d = data(hwnd)
+    # NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_INFO
+    d.flags = 0x17_u32
+    d.message = TOLD
+    d.icon = icon
+    d.large = icon
+    all = pointerof(d).as(UInt8*)
+    letters(all + offsetof(LibNotice::Data, @tip), 128, "iytty")
+    letters(all + offsetof(LibNotice::Data, @title), 64, title)
+    letters(all + offsetof(LibNotice::Data, @text), 256, text)
+    # NIIF_USER | NIIF_LARGE_ICON
+    d.kind = 0x24_u32
+    # NIM_ADD
+    @there = tell(0_u32, pointerof(d))
+  end
+
+  # Its icon beside the clock goes too.
+  pub def hide(hwnd : Void*) : Nil
+    return unless @there
+    d = data(hwnd)
+    # NIM_DELETE
+    tell(2_u32, pointerof(d))
+    @there = false
+  end
+
+  def data(hwnd : Void*) : LibNotice::Data
+    d = LibNotice::Data.new
+    d.size = sizeof(LibNotice::Data).to_u32
+    d.hwnd = hwnd
+    d.id = 1_u32
+    d
+  end
+
+  def tell(what : UInt32, d : LibNotice::Data*) : Bool
+    com(Proc(UInt32, LibNotice::Data*, Int32), @call).call(what, d) != 0
+  end
+end
+
+# As much of s as fits before the zero at the end, no character cut in two.
+def letters(to : UInt8*, room : Int32, s : String) : Nil
+  from = wide(s)
+  n = Math.min(from.size, room) - 1
+  n -= 1 if n > 0 && n < from.size - 1 && from[n - 1] >= 0xD800 && from[n - 1] < 0xDC00
+  n.times { |i| to.as(UInt16*)[i] = from[i] }
+end

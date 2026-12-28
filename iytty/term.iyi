@@ -563,6 +563,13 @@ pub class Term
     @reply << s if @reply.size < MAX_REPLIES
   end
 
+  # The title, or "", and the text of what a program wants to notify of, once.
+  pub def take_notice : Tuple(String, String)?
+    n = @notice
+    @notice = nil
+    n
+  end
+
   # The text a program put on the clipboard since the last call. None can read it.
   pub def take_copied : String?
     s = @copied
@@ -1254,9 +1261,17 @@ pub class Term
       # An address: file://computer/folder.
       @folder = named(2)
     when "9"
+      # iTerm2's way to notify. A number first is one of ConEmu's commands.
+      return @notice = {"", named(2, TURNS)} if words.size > 1 && (words[1].to_i? || 0).clamp(1, 12) != words[1].to_i?
       going(words) if words.size > 2 && words[1] == "4"
       # ConEmu's and Windows Terminal's way to tell the shell's folder.
       @folder = named(4).gsub("\"", "") if words.size > 2 && words[1] == "9"
+    when "777"
+      # And rxvt's: notify, a title and the text.
+      if words.size > 2 && words[1] == "notify"
+        said = named(11, TURNS).split(";")
+        @notice = said.size == 1 ? {"", said[0]} : {said[0], said[1, said.size - 1].join(";")}
+      end
     when "133"
       # FinalTerm's way to tell where a prompt begins and ends, and how a command did.
       case words[1]? || ""
@@ -1798,6 +1813,7 @@ pub class Term
   # What `reset` goes back to.
   @colours : Array(UInt32) = COLOURS
   @shape : CursorShape = CursorShape::Block
+  @notice : Tuple(String, String)? = nil
   @copied : String? = nil
   @folder : String? = nil
   # The line where a prompt began that is not at its end yet, and whether the shell tells of them.

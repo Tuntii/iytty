@@ -120,7 +120,8 @@ Left or Right takes it to change it, Esc closes the list. `doskey` macros work.
 Programs may size the window (`mode con cols=100 lines=40`, or `CSI 8 t`), change its colours
 (OSC 4 and 10 to 12) and put text on the clipboard (OSC 52), from the far end of `ssh` too.
 None can read the clipboard. One that tells how far it is (OSC 9;4), as `winget` does, fills iytty's
-button in the taskbar.
+button in the taskbar. One that has something to tell (OSC 9 and 777) gets one
+of Windows' notifications if you are elsewhere.
 
 If iytty itself goes wrong it says so, and leaves what it was in `%APPDATA%\iytty\crash.txt`:
 of help in an [issue](https://github.com/Tuntii/iytty/issues). There is no text of yours in it
