@@ -539,6 +539,8 @@ pub class Window
       @renderer.note = said(why) if why
     end
     @notice.hide(@hwnd)
+    # Hiding sends messages, such as that the keyboard is gone: there is no tab left for them.
+    LibWin.SetWindowLongPtrW(@hwnd, GWLP_USERDATA, 0_i64)
     @tabs.close_all(10.0)
     # Hiding takes longer than the end of a program that is gone, so only while one is not.
     LibWin.ShowWindow(@hwnd, SW_HIDE) if @tabs.closing?
