@@ -1,0 +1,111 @@
+# What is in the window, as a screen reader goes through it: of each thing what it is, what it
+# says and where it is.
+
+module iytty/things
+
+import std/enumerable
+import iytty/bar::{Bar, Label, Part}
+import iytty/find::{Find}
+import iytty/question::{Area, Question}
+
+pub enum Kind
+  # The text of a pane.
+  Text
+  Tabs
+  Tab
+  Button
+  # What is typed in.
+  Field
+  # Something that has to be answered first, and what it says.
+  Box
+  Words
+end
+
+pub class Thing
+  # No other thing has it as long as this one is there.
+  getter id : UInt64
+  # The thing it is in, or 0: the window.
+  getter up : UInt64
+  getter kind : Kind
+  getter name : String
+  getter at : Area
+  # What there is to say besides, and what is in a field.
+  property about : String = ""
+  property value : String? = nil
+  # Whether it is the one in front, or on; nil: it cannot be.
+  property on : Bool? = nil
+  # Which one it is, of how many.
+  property place : Tuple(Int32, Int32)? = nil
+
+  def initialize(@id : UInt64, @up : UInt64, @kind : Kind, @name : String, @at : Area)
+  end
+end
+
+# What there is once at most. The tabs and panes have the address of what they are, a tab's × the
+# number after its tab's.
+pub WINDOW   =  0_u64
+pub TABS     =  1_u64
+pub PLUS     =  2_u64
+pub MINIMIZE =  3_u64
+pub MAXIMIZE =  4_u64
+pub EXIT     =  5_u64
+# The tab of the settings.
+pub PAGE     =  6_u64
+pub FIND     =  8_u64
+# Its buttons, in the order of `Find#buttons`.
+pub SEEK     =  9_u64
+pub BOX      = 16_u64
+# Those of a question, as `Question#buttons`, and its lines.
+pub ANSWER   = 17_u64
+LINES        = 32_u64
+
+NOWHERE = Area.new(0.0, 0.0, 0.0, 0.0)
+
+# The bar with the tabs. ids: of each tab, in their order.
+pub def in_bar(b : Bar, ids : Array(UInt64)) : Array(Thing)
+  all = [] of Thing
+  tabs = b.spots.select { |s| s.part.tab? }
+  unless tabs.empty?
+    x = tabs[0].x
+    all << Thing.new(TABS, WINDOW, Kind::Tabs, "Tabs", Area.new(x, tabs[0].y, tabs[-1].x + tabs[-1].w - x, tabs[0].h))
+  end
+  tabs.each do |s|
+    l = b.labels[s.tab]?
+    id = ids[s.tab]?
+    # Closed since the bar was laid out.
+    next unless l && id
+    t = Thing.new(id, TABS, Kind::Tab, called(l), Area.new(s.x, s.y, s.w, s.h))
+    t.on = s.tab == b.front
+    t.place = {s.tab + 1, tabs.size}
+    all << t
+    c = b.spots.find { |o| o.part.close? && o.tab == s.tab }
+    all << Thing.new(t.id + 1, t.id, Kind::Button, "Close #{l.name}", Area.new(c.x, c.y, c.w, c.h)) if c
+  end
+  [{Part::Plus, PLUS, "New tab"}, {Part::Minimize, MINIMIZE, "Minimize"}, {Part::Maximize, MAXIMIZE, b.zoomed ? "Restore" : "Maximize"}, {Part::Exit, EXIT, "Close"}].each do |p|
+    s = b.spots.find { |o| o.part == p[0] }
+    all << Thing.new(p[1], WINDOW, Kind::Button, p[2], Area.new(s.x, s.y, s.w, s.h)) if s
+  end
+  all
+end
+
+# What the hearts at a tab show is said in words.
+def called(l : Label) : String
+  "#{l.name}#{l.folder.empty? ? "" : ", #{l.folder}"}#{l.mark.done? ? ", done" : l.mark.broken? ? ", failed" : ""}"
+end
+
+pub def in_search(f : Find) : Array(Thing)
+  t = Thing.new(FIND, WINDOW, Kind::Field, "Find", f.box)
+  t.value = f.text
+  all = [t]
+  ["Find above", "Find below", "Close the search"].each_with_index { |s, i| all << Thing.new(SEEK + i.to_u64, WINDOW, Kind::Button, s, f.buttons[i]? || NOWHERE) }
+  all
+end
+
+pub def in_question(q : Question) : Array(Thing)
+  t = Thing.new(BOX, WINDOW, Kind::Box, q.asks, q.box)
+  t.about = q.said.join("\n")
+  all = [t]
+  q.said.each_with_index { |s, i| all << Thing.new(LINES + i.to_u64, BOX, Kind::Words, s, q.box) }
+  q.names.each_with_index { |s, i| all << Thing.new(ANSWER + i.to_u64, BOX, Kind::Button, s, q.buttons[i]? || NOWHERE) }
+  all
+end

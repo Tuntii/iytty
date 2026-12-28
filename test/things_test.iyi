@@ -1,0 +1,49 @@
+# What is in the window has the name, the place and the state that is seen.
+
+module test/things_test
+
+import iytty/bar::{Bar, Label}
+import iytty/find::{Find}
+import iytty/mood::{Mark}
+import iytty/question::{Question}
+import iytty/settings::{Settings}
+import iytty/term::{Term}
+import iytty/things::*
+import test/helper::*
+
+def told(all : Array(Thing)) : Array(String)
+  all.map do |t|
+    p = t.place
+    "#{t.up}>#{t.id} #{t.kind} #{t.name}#{t.value ? "=#{t.value}" : ""}#{t.about.empty? ? "" : " (#{t.about})"}#{p ? " #{p[0]}/#{p[1]}" : ""}#{t.on ? " on" : ""}"
+  end
+end
+
+b = Bar.new(Settings.new, 1.0)
+b.labels = ["build", "logs", "settings"].map_with_index do |n, i|
+  l = Label.new
+  l.name = n
+  l.folder = "poise" if i == 0
+  l.mark = [Mark::Broken, Mark::Done, Mark::None][i]
+  l
+end
+b.front = 1
+b.lay(1112, 638)
+all = in_bar(b, [1000_u64, 2000_u64, PAGE])
+expect_eq told(all), ["0>1 Tabs Tabs", "1>1000 Tab build, poise, failed 1/3", "1000>1001 Button Close build", "1>2000 Tab logs, done 2/3 on", "2000>2001 Button Close logs",
+                      "1>6 Tab settings 3/3", "6>7 Button Close settings", "0>2 Button New tab", "0>3 Button Minimize", "0>4 Button Maximize", "0>5 Button Close"], "the bar"
+expect all.all? { |t| t.at.w > 0 && t.at.h > 0 }, "each is somewhere"
+expect_eq all[0].at.w, all[1].at.w * 3, "the list is as wide as its tabs"
+expect_eq in_bar(b, [1000_u64]).count { |t| t.kind.tab? }, 1, "tabs that are closed, but still drawn, are not there"
+b.lay(260, 638)
+expect in_bar(b, [1000_u64, 2000_u64, PAGE]).none? { |t| t.id == 1001 }, "a narrow tab has no button"
+b.labels = [Label.new]
+b.front = 0
+b.lay(1112, 638)
+expect in_bar(b, [1000_u64]).none? { |t| t.kind.tab? || t.kind.tabs? }, "one alone is no list"
+
+f = Find.new(Term.new(20, 5))
+f.text = "ağaç"
+expect_eq told(in_search(f)), ["0>8 Field Find=ağaç", "0>9 Button Find above", "0>10 Button Find below", "0>11 Button Close the search"], "the search box"
+
+q = Question.new("Close the window?", ["ping is still running."], "Close", ->{ nil })
+expect_eq told(in_question(q)), ["0>16 Box Close the window? (ping is still running.)", "16>32 Words ping is still running.", "16>17 Button Close", "16>18 Button Cancel"], "a question"

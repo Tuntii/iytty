@@ -1,5 +1,5 @@
 # What a screen reader is told. Windows asks for it through UI Automation, and gets objects of
-# ours: the window, in it the text of each pane, and pieces of that text. Nothing of this is
+# ours: the window, what is in it, the text of each pane and pieces of that. Nothing of this is
 # made, nor the DLLs it takes loaded, before something asks.
 
 @[Unsafe("hands objects of its own to Windows through COM")]
@@ -10,10 +10,13 @@ import std/box::{Box}
 import std/float
 import std/math::{Math}
 import std/slice::{Slice}
-import github.com/tuntii/kilim/kilim/win32::{com, null, wide}
+import github.com/tuntii/kilim/kilim/win32::{com, from_wide, null, wide}
+import iytty/find::{Find}
 import iytty/panes::{Rect}
+import iytty/question::{Area}
 import iytty/reader::{Reader, Span, Unit}
 import iytty/term::{Term, Place}
+import iytty/things::*
 import iytty/win/host::{Host}
 import iytty/win/renderer::{Renderer}
 import iytty/win/store::{SYSTEM}
@@ -25,16 +28,24 @@ lib ::LibAccess
 end
 
 # What the objects answer to, two words each: IRawElementProviderSimple, -Fragment and
-# -FragmentRoot, ITextProvider, ITextRangeProvider.
+# -FragmentRoot, ITextProvider, ITextRangeProvider, IInvokeProvider, IValueProvider,
+# ISelectionItemProvider.
 SIMPLE   = 0
 FRAGMENT = 1
 ROOT     = 2
 TEXT     = 3
 RANGE    = 4
+PRESS    = 5
+VALUE    = 6
+PICK     = 7
 @[SafeReach("only read")]
 IIDS = [{0x4332_86FD_D6DD_68D1_u64, 0x4CD2_A2DE_BE9A_6686_u64}, {0x439C_8359_F706_3DA8_u64, 0x877D_9A29_C5BB_9792_u64},
         {0x40A9_AB8F_620C_E2A5_u64, 0x589B_5975_3CDE_CB86_u64}, {0x4367_63F3_3589_C92C_u64, 0xF27C_B753_A6AD_BB99_u64},
-        {0x46F8_C355_5347_AD7B_u64, 0x632F_5833_9090_F5AF_u64}]
+        {0x46F8_C355_5347_AD7B_u64, 0x632F_5833_9090_F5AF_u64}, {0x47A2_E18E_54FC_B24B_u64, 0xA299_75E7_CBEC_D3B4_u64},
+        {0x4201_6FB3_C793_5180_u64, 0x4AF6_DB3A_F77D_74B1_u64}, {0x452D_B2D4_2ACA_D808_u64, 0xB267_D11A_FF91_07A4_u64}]
+# The interface for a pattern that is asked for (UIA_..PatternId).
+@[SafeReach("only read")]
+PATTERNS = {10000 => PRESS, 10002 => VALUE, 10010 => PICK, 10014 => TEXT}
 IUNKNOWN = {0_u64, 0x4600_0000_0000_00C0_u64}
 
 # UIA_E_ELEMENTNOTAVAILABLE, UIA_E_INVALIDOPERATION, E_NOINTERFACE, E_NOTIMPL, E_INVALIDARG
@@ -205,40 +216,59 @@ class Held
   end
 end
 
-# The window, or the text of a pane in it.
+# The window, or something in it.
 class Element < Held
-  # nil: the window.
+  # As in `Thing`.
+  getter id : UInt64
+  # The pane it is.
   getter host : Host?
 
-  def initialize(access : Access, @host : Host?)
-    super(access, @host ? [SIMPLE, FRAGMENT, TEXT] : [SIMPLE, FRAGMENT, ROOT])
+  def initialize(access : Access, @id : UInt64)
+    @host = access.host(@id)
+    t = access.thing(@id)
+    all = [SIMPLE, FRAGMENT]
+    all << ROOT if @id == WINDOW
+    all << DOES[t.kind.value] if t && DOES[t.kind.value] >= 0
+    super(access, all)
   end
 
   def there? : Bool
-    h = @host
-    h.nil? || !@access.pane(h).nil?
+    @id == WINDOW || !@access.thing(@id).nil?
   end
 
   # A property (UIA_..PropertyId) as a VARIANT: its type and its value, a word each. What is
   # left empty Windows asks the window, or there is none.
   def fill(id : Int32, to : UInt64*) : Nil
     if id == 30008
-      return bool(to, @access.front && @host == @access.typing)
+      return bool(to, @access.front && @id == @access.focus)
+    end
+    t = @access.thing(@id)
+    return unless t
+    case id
+    when 30003 then number(to, TYPES[t.kind.value])
+    when 30005 then text(to, t.name)
+    # It is enabled, and is in the views without decoration.
+    when 30010, 30016, 30017 then bool(to, true)
+    # It takes keys.
+    when 30009 then bool(to, t.kind.text? || t.kind.field? || t.up == BOX)
+    # What is not seen, a pane's place among others, and what there is to say besides.
+    when 30022 then bool(to, t.at.w <= 0)
+    when 30152, 30153
+      p = t.place
+      number(to, id == 30152 ? p[0] : p[1]) if p
+    when 30013, 30159 then text(to, t.about) unless t.about.empty?
+    # It has to be answered.
+    when 30174 then bool(to, true) if t.kind.box?
     end
     h = @host
     return unless h
     case id
-    # UIA_DocumentControlTypeId
-    when 30003 then number(to, 50030)
     when 30004 then text(to, "terminal")
-    when 30005 then text(to, h.console.term.title)
     # NVDA and others know Windows Terminal by this name, and take what is typed for a password
     # as long as nothing of it shows. Under another they say each letter of one.
     when 30012 then text(to, "TermControl")
     # What is typed is a password.
     when 30019 then bool(to, h.console.hides?)
-    # It takes keys, is enabled, and is in the views without decoration.
-    when 30009, 30010, 30016, 30017 then bool(to, true)
     end
   end
 
@@ -279,6 +309,12 @@ class Piece < Held
     which == 0 ? @span.from : @span.to
   end
 end
+
+# UIA_..ControlTypeId of each kind: a document, a list of tabs, one of them, a button, a field, a
+# pane and text.
+TYPES = [50030, 50018, 50019, 50000, 50004, 50033, 50020]
+# What each answers to besides, or -1.
+DOES = [TEXT, -1, PICK, PRESS, VALUE, -1, -1]
 
 def held(me : Face) : Held
   Box(Held).unbox(Pointer(Void).new(me[1]))
@@ -346,16 +382,13 @@ def simple : Void**
     # get_ProviderOptions: ServerSideProvider | UseComThreading: all but those three are called on
     # the window's thread.
     code(->(me : Face, to : Int32*) { to.value = 0x22; 0 }),
-    # GetPatternProvider: UIA_TextPatternId
+    # GetPatternProvider
     code(->(me : Face, id : Int32, to : Void**) do
       e = element(me)
-      to.value = null
-      if id == 10014 && e.host
-        e.hold
-        give(to, e, TEXT)
-      else
-        0
-      end
+      k = PATTERNS[id]?
+      to.value = k ? e.face(k) : null
+      e.hold unless to.value.address == 0
+      0
     end),
     # GetPropertyValue
     code(->(me : Face, id : Int32, to : UInt64*) do
@@ -372,7 +405,7 @@ def simple : Void**
     code(->(me : Face, to : Void**) do
       e = element(me)
       to.value = null
-      e.host ? 0 : e.access.calls.window(e.access.window, to)
+      e.id == WINDOW ? e.access.calls.window(e.access.window, to) : 0
     end),
   ])
 end
@@ -384,45 +417,31 @@ def fragment : Void**
       e = element(me)
       to.value = null
       if e.there?
-        all = e.access.panes
-        h = e.host
-        at = h ? all.index { |p| p.host == h } : nil
-        i = h.nil? ? (way == 3 ? 0 : way == 4 ? all.size - 1 : -1) : at && way == 1 ? at + 1 : at && way == 2 ? at - 1 : -1
-        if h && way == 0
-          give(to, Element.new(e.access, nil), FRAGMENT)
-        elsif i >= 0 && i < all.size
-          give(to, Element.new(e.access, all[i].host), FRAGMENT)
-        else
-          0
-        end
+        n = e.access.beside(e.id, way)
+        n ? give(to, Element.new(e.access, n), FRAGMENT) : 0
       else
         GONE
       end
     end),
-    # GetRuntimeId: the same for all elements of one pane. UiaAppendRuntimeId, then ours.
+    # GetRuntimeId: the same for all elements of one thing. UiaAppendRuntimeId, then ours.
     code(->(me : Face, to : Void**) do
       e = element(me)
       to.value = null
-      if h = e.host
-        id = h.object_id
-        to.value = e.access.calls.numbers([3, (id & 0x7FFF_FFFF_u64).to_i32, (id >> 31 & 0x7FFF_FFFF_u64).to_i32])
-      end
+      id = e.id
+      to.value = e.access.calls.numbers([3, (id & 0x7FFF_FFFF_u64).to_i32, (id >> 31 & 0x7FFF_FFFF_u64).to_i32]) unless id == WINDOW
       0
     end),
     # get_BoundingRectangle, in pixels of the display; the window's own is Windows' to say.
     code(->(me : Face, to : Float64*) do
       e = element(me)
       4.times { |i| to[i] = 0.0 }
-      if h = e.host
-        p = e.access.pane(h)
-        if p
-          x, y = e.access.corner
-          r = p.view.room
-          to[0] = (x + r.x).to_f64
-          to[1] = (y + r.y).to_f64
-          to[2] = r.w.to_f64
-          to[3] = r.h.to_f64
-        end
+      t = e.access.thing(e.id)
+      if t && t.at.w > 0
+        x, y = e.access.corner
+        to[0] = x + t.at.x
+        to[1] = y + t.at.y
+        to[2] = t.at.w
+        to[3] = t.at.h
       end
       0
     end),
@@ -431,7 +450,7 @@ def fragment : Void**
     # SetFocus: the window has it by then.
     code(->(me : Face) { element(me).there? ? 0 : GONE }),
     # get_FragmentRoot
-    code(->(me : Face, to : Void**) { give(to, Element.new(element(me).access, nil), ROOT) }),
+    code(->(me : Face, to : Void**) { give(to, Element.new(element(me).access, WINDOW), ROOT) }),
   ])
 end
 
@@ -441,16 +460,14 @@ def root : Void**
     code(->(me : Face, x : Float64, y : Float64, to : Void**) do
       a = element(me).access
       left, top = a.corner
-      x -= left
-      y -= top
-      p = a.panes.find { |o| r = o.view.room; x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
-      give(to, Element.new(a, p ? p.host : nil), FRAGMENT)
+      # What lies over the others comes after them.
+      t = a.things.reversed.find { |o| o.at.has?((x - left).floor.to_i, (y - top).floor.to_i) }
+      give(to, Element.new(a, t ? t.id : WINDOW), FRAGMENT)
     end),
     # GetFocus: nil is the window.
     code(->(me : Face, to : Void**) do
       a = element(me).access
-      h = a.typing
-      give(to, h ? Element.new(a, h) : nil, FRAGMENT)
+      give(to, a.focus == WINDOW ? nil : Element.new(a, a.focus), FRAGMENT)
     end),
   ])
 end
@@ -557,7 +574,7 @@ def range : Void**
     # GetEnclosingElement
     code(->(me : Face, to : Void**) do
       o = held(me).as(Piece)
-      give(to, Element.new(o.access, o.host), SIMPLE)
+      give(to, Element.new(o.access, o.host.object_id), SIMPLE)
     end),
     # GetText: at most that much, or -1
     code(->(me : Face, most : Int32, to : Void**) do
@@ -610,6 +627,61 @@ def range : Void**
   ])
 end
 
+# What a reader wants done with a thing. The window does it once this call is over, as it may ask
+# something first.
+def want(me : Face, text : String? = nil) : Int32
+  e = element(me)
+  return GONE unless e.there?
+  e.access.wanted = {e.id, text}
+  0
+end
+
+# IInvokeProvider
+def press : Void**
+  methods([code(->(me : Face) { want(me) })])
+end
+
+# IValueProvider
+def value : Void**
+  methods([
+    # SetValue
+    code(->(me : Face, text : UInt16*) { want(me, from_wide(text)) }),
+    # get_Value
+    code(->(me : Face, to : Void**) do
+      e = element(me)
+      t = e.access.thing(e.id)
+      w = wide((t ? t.value : nil) || "")
+      to.value = e.access.calls.string(Slice(UInt16).new(w.to_unsafe, w.size - 1))
+      0
+    end),
+    # get_IsReadOnly
+    code(->(me : Face, to : Int32*) { to.value = 0; 0 }),
+  ])
+end
+
+# ISelectionItemProvider
+def pick : Void**
+  methods([
+    # Select, AddToSelection, RemoveFromSelection: there is always one, and no more.
+    code(->(me : Face) { want(me) }),
+    code(->(me : Face) { REFUSED }),
+    code(->(me : Face) { REFUSED }),
+    # get_IsSelected
+    code(->(me : Face, to : Int32*) do
+      e = element(me)
+      t = e.access.thing(e.id)
+      to.value = t && t.on ? 1 : 0
+      0
+    end),
+    # get_SelectionContainer
+    code(->(me : Face, to : Void**) do
+      e = element(me)
+      up = e.access.beside(e.id, 0)
+      give(to, up ? Element.new(e.access, up) : nil, SIMPLE)
+    end),
+  ])
+end
+
 # The window's side of it.
 pub class Access
   getter window : Void*
@@ -620,20 +692,22 @@ pub class Access
   # the settings, a question or the text to find.
   property front : Bool = false
   property typing : Host? = nil
+  # What a reader wants done: with which thing, and what to put into it.
+  property wanted : Tuple(UInt64, String?)? = nil
   # The settings are shown, and no text.
   property hidden : Bool = false
 
   def initialize(@window : Void*, @tabs : Tabs, @renderer : Renderer)
     @kept = [] of Held
     @loose = Atomic(Int32).new(0)
-    @methods = [simple, fragment, root, words, range]
+    @methods = [simple, fragment, root, words, range, press, value, pick]
     @calls.start if @calls.there?
   end
 
   # The answer to WM_GETOBJECT; nil: something else is asked for.
   pub def answer(wp : UInt64, lp : Int64) : Int64?
     return nil unless @calls.there?
-    e = Element.new(self, nil)
+    e = Element.new(self, WINDOW)
     r = @calls.answer(@window, wp, lp, e.face(SIMPLE))
     e.let_go
     r
@@ -654,6 +728,56 @@ pub class Access
 
   def pane(h : Host) : Pane?
     panes.find { |p| p.host == h }
+  end
+
+  def host(id : UInt64) : Host?
+    p = panes.find { |o| o.host.object_id == id }
+    p ? p.host : nil
+  end
+
+  # All that is in the window, in the order a reader goes through it.
+  def things : Array(Thing)
+    ids = @tabs.tabs.map { |t| t.object_id }
+    ids << PAGE
+    all = in_bar(@renderer.bar, ids)
+    seen = panes
+    seen.each_with_index do |p, i|
+      r = p.view.room
+      name = p.host.console.term.title
+      name = "#{name}, pane #{i + 1} of #{seen.size}" if seen.size > 1
+      all << Thing.new(p.host.object_id, WINDOW, Kind::Text, name, Area.new(r.x.to_f64, r.y.to_f64, r.w.to_f64, r.h.to_f64))
+    end
+    f = @renderer.find
+    all.concat(in_search(f)) if f
+    q = @renderer.question
+    all.concat(in_question(q)) if q
+    all
+  end
+
+  def thing(id : UInt64) : Thing?
+    id == WINDOW ? nil : things.find { |t| t.id == id }
+  end
+
+  # The thing that is up, next, before, first in it or last in it.
+  def beside(id : UInt64, way : Int32) : UInt64?
+    all = things
+    t = all.find { |o| o.id == id }
+    return nil if t.nil? && way < 3
+    up = t && way < 3 ? t.up : id
+    return up if way == 0
+    near = all.select { |o| o.up == up }
+    i = way == 3 ? 0 : way == 4 ? near.size - 1 : (near.index { |o| o.id == id } || 0) + (way == 1 ? 1 : -1)
+    i >= 0 && i < near.size ? near[i].id : nil
+  end
+
+  # Where the keys go.
+  def focus : UInt64
+    q = @renderer.question
+    return ANSWER + q.at.to_u64 if q
+    return WINDOW if @hidden
+    return FIND if @renderer.find
+    h = @typing
+    h ? h.object_id : WINDOW
   end
 
   # The window's upper left pixel on the display.
@@ -718,22 +842,26 @@ pub class Access
     @drawn ? @next : Float64::INFINITY
   end
 
-  # Tells what the user has to know of: another place takes the keys, there is another text, the
-  # cursor or the selection moved.
+  # Tells what the user has to know of: another place takes the keys, something was found, there is
+  # another text, the cursor or the selection moved.
   pub def tell(now : Float64) : Nil
     if @loose.swap(0) == 1
       @kept = @kept.select { |o| o.held? }
     end
     h = @front ? @typing : nil
-    if {@front, h} != @told
-      @told = {@front, h}
-      tell(h, FOCUS_CHANGED) if @front
+    if {@front, focus} != @told
+      @told = {@front, focus}
+      tell(focus, FOCUS_CHANGED) if @front
       @drawn = true
       @next = now
       @sum = nil
+      @found = ""
     end
-    return unless h && @drawn && now >= @next
+    return unless @front && @drawn && now >= @next
     @drawn = false
+    f = @renderer.find
+    found(f) if f && focus == FIND
+    return unless h
     # A reader keeps what is typed to itself until there is another text. So as long as a password
     # is read there is none.
     return if @letters && h.console.hides?
@@ -751,9 +879,9 @@ pub class Access
     if was[0] != sum
       say(h, r, r.fresh(old, now - @typed_at < ECHO_MS && old.line <= @typed_in)) if old && !t.alternate?
       @letters = false
-      tell(h, TEXT_CHANGED)
+      tell(h.object_id, TEXT_CHANGED)
     end
-    tell(h, SELECTION_CHANGED) if was[1] != chosen
+    tell(h.object_id, SELECTION_CHANGED) if was[1] != chosen
   end
 
   # The new text itself, for a reader that does not go and look for it.
@@ -766,13 +894,30 @@ pub class Access
       all = Slice(UInt16).new(text.size + tail.size - 1) { |i| i < text.size ? text[i] : tail[i - text.size] }
       text = all
     end
-    e = Element.new(self, h)
-    @calls.say(e.face(SIMPLE), text, more <= 0)
+    say(h.object_id, text, more <= 0)
+  end
+
+  def say(id : UInt64, text : Slice(UInt16), all : Bool) : Nil
+    e = Element.new(self, id)
+    @calls.say(e.face(SIMPLE), text, all)
     e.let_go
   end
 
-  def tell(h : Host?, event : Int32) : Nil
-    e = Element.new(self, h)
+  # The line that was found, or that there is none.
+  def found(f : Find) : Nil
+    return if f.busy?
+    r = Reader.new(f.term)
+    a = f.at
+    w = wide("not found")
+    text = a ? r.text(r.unit(a[0], Unit::Paragraph), SAID) : Slice(UInt16).new(w.to_unsafe, w.size - 1)
+    this = a ? "#{a[0].line} #{a[0].col}" : f.none ? "none" : ""
+    return if this == @found
+    @found = this
+    say(FIND, text, false) if a || f.none
+  end
+
+  def tell(id : UInt64, event : Int32) : Nil
+    e = Element.new(self, id)
     @calls.tell(e.face(SIMPLE), event)
     e.let_go
   end
@@ -785,7 +930,9 @@ pub class Access
   @kept : Array(Held)
   @loose : Atomic(Int32)
   # What was told last: where the keys go, what stands for the text, and what is selected.
-  @told : Tuple(Bool, Host?) = {false, nil}
+  @told : Tuple(Bool, UInt64) = {false, WINDOW}
+  # What was said last of what was looked for.
+  @found : String = ""
   @sum : UInt64? = nil
   @chosen : Span? = nil
   # Where the cursor was then; nil: in a program that has the whole screen.

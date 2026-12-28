@@ -104,12 +104,43 @@ Check 'nothing is told of it' ([Reader]::Take()) ''
 [Reader]::Type($h, "`r"); Wait-For '\n>'; Check 'then it is over' $text.Current.IsPassword $false
 [Reader]::Press(0x11, 0x10, 0x46); Start-Sleep -Milliseconds 500
 Check 'the search box takes the keyboard' $text.Current.HasKeyboardFocus $false
-[Reader]::Press(0x1B); Start-Sleep -Milliseconds 500
+function Focused { $f = [Windows.Automation.AutomationElement]::FocusedElement.Current; "$($f.Name), $($f.ControlType.ProgrammaticName -replace '.*\.')" }
+function Named([string]$name) { $w.FindFirst('Descendants', (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), $name)) }
+function Does([string]$name) { (Named $name).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep -Milliseconds 700 }
+Check 'as a field' (Focused) 'Find, Edit'
+[void][Reader]::Take(); [Reader]::Type($h, 'hidden'); Start-Sleep -Milliseconds 700
+$v = (Named 'Find').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern); Check 'what is typed in it' $v.Current.Value 'hidden'
+$heard = [Reader]::Take(); Hears 'the line that was found' ($heard -match 'said > powershell .*hidden\.ps1') $heard
+$v.SetValue('nowhere'); Start-Sleep -Milliseconds 700; $heard = [Reader]::Take(); Hears 'or that there is none' ($heard -match 'said not found') $heard
+Does 'Close the search'
 Check 'and gives it back' $text.Current.HasKeyboardFocus $true
 # A second pane is a second text, and the first is still there.
 [Reader]::Press(0x12, 0x10, 0xBB); Start-Sleep 1
 $n = 0; $k = $walk.GetFirstChild($w); while ($k) { if ($k.Current.ClassName -eq 'TermControl') { $n++; if ($k.Current.HasKeyboardFocus) { $front = $n } }; $k = $walk.GetNextSibling($k) }
 Check 'two panes' "$n, $front has the keyboard" '2, 2 has the keyboard'
+Check 'each says which one it is' "$($text.Current.Name -replace '.*, '), $((Focused) -replace '^.*(?=, pane)')" 'pane 1 of 2, , pane 2 of 2, Document'
+# Tabs, and what a press on them and on the buttons does.
+$one = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::TabItem)
+function Tabs { @($w.FindAll('Descendants', $one)) }
+function Chosen($t) { $t.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern) }
+Check 'one tab is no list' (Tabs).Count 0
+Does 'New tab'; Start-Sleep 1; $tabs = Tabs
+Check 'two tabs, the second in front' (@($tabs | ForEach-Object { (Chosen $_).Current.IsSelected }) -join ' ') 'False True'
+Check 'they lie side by side' ($tabs[0].Current.BoundingRectangle.Right -le $tabs[1].Current.BoundingRectangle.Left + 1 -and $tabs[0].Current.BoundingRectangle.Width -gt 20) $true
+Check 'the first one is at its place' ([Windows.Automation.AutomationElement]::FromPoint((New-Object Windows.Point ($tabs[0].Current.BoundingRectangle.X + 20), ($tabs[0].Current.BoundingRectangle.Y + 12))).Current.Name) $tabs[0].Current.Name
+(Chosen $tabs[0]).Select(); Start-Sleep -Milliseconds 700
+Check 'the first in front' (@(Tabs | ForEach-Object { (Chosen $_).Current.IsSelected }) -join ' ') 'True False'
+$last = $walk.GetFirstChild($tabs[1]); Check 'its button' $last.Current.ControlType.ProgrammaticName 'ControlType.Button'
+$last.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 1; Check 'closes it' (Tabs).Count 0
+# A question: it has the keyboard, and is answered.
+[Reader]::Type($h, "ping -n 60 127.0.0.1`r"); Start-Sleep 2
+$b = @($w.FindAll('Children', (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::Button))))
+Check 'the buttons of the window' (@($b | ForEach-Object { $_.Current.Name }) -join ', ') 'New tab, Minimize, Maximize, Close'
+$b[3].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 1
+Check 'it asks' (Focused) 'Close, Button'
+$q = Named 'Close the window?'; $said = @(); $k = $walk.GetFirstChild($q); while ($k) { $said += $k.Current.Name; $k = $walk.GetNextSibling($k) }
+Check 'all of the question' ($said -join ' | ') 'ping is still running. | Close | Cancel'
+Does 'Cancel'; Check 'nothing was closed' "$($p.HasExited)$((Focused) -replace '^.*(?=, pane)')" 'False, pane 2 of 2, Document'
 [Windows.Automation.Automation]::RemoveAllEventHandlers()
 if ($p.HasExited) { "FAIL iytty is gone: $($p.ExitCode)"; $script:bad++ } else { Stop-Process -Id $p.Id -Force }
 "$script:bad failed"; exit $script:bad

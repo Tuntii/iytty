@@ -75,6 +75,15 @@ Secret 'a line that is not shown' "powershell -NoProfile -ExecutionPolicy Bypass
 Secret 'a password as stars' 'powershell -NoProfile -Command Read-Host -AsSecureString Word' 'Word'
 '$n = 0; [Console]::Write("Token: "); while (($k = [Console]::ReadKey($true)).KeyChar -ne 13) { $n++; [Console]::Write("`r" + " " * 30 + "`r"); [Threading.Thread]::Sleep(3); [Console]::Write("Token: "); [Console]::Write("*" * $n) }; [Console]::WriteLine()' | Out-File -Encoding ascii "$at\anew.ps1"
 Secret 'a password that is drawn anew' "powershell -NoProfile -ExecutionPolicy Bypass -File $at\anew.ps1" 'Token'
+# The rest of the window.
+[Hand]::Press(0x11, 0x10, 0x46); $s = Said; Check 'the search box' ($s -match 'Find' -and $s -match 'edit') $s
+[Hand]::Type('apples', 60); $s = Said; Check 'the line that was found' ($s -match 'green apples') $s
+[Hand]::Press(0x1B); $s = Said; Check 'back in the text' ($s -match 'terminal') $s
+[Hand]::Press(0x11, 0x10, 0x54); $s = Said 2500; Check 'another tab' ($s -match 'terminal') $s
+[Hand]::Type('ping -n 60 127.0.0.1', 20); [Hand]::Press(0x0D); [void](Said 2500)
+[Hand]::Press(0x12, 0x73); $s = Said 2500; Check 'a question' ($s -match 'Close the window\?' -and $s -match 'ping is still running' -and $s -match 'button') $s
+[Hand]::Press(0x09); $s = Said; Check 'its other button' ($s -match 'Cancel') $s
+[Hand]::Press(0x1B); $s = Said; Check 'and back' ($s -match 'terminal') $s
 $s = Log; $wrong = @([regex]::Matches($s, '(?m)^(ERROR|CRITICAL) - .*$') | ForEach-Object Value); "$($wrong.Count) errors in its log"; $wrong | Select-Object -First 10
 if ($p.HasExited) { "FAIL iytty is gone: $($p.ExitCode)"; $script:bad++ } else { Stop-Process -Id $p.Id -Force }
 Stop-Process -Id $n.Id -Force -ErrorAction SilentlyContinue; Get-Process nvda*, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
