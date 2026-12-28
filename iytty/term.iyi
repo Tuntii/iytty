@@ -9,12 +9,12 @@ import std/slice::{Slice, Bytes}
 import std/static_array
 import std/text
 import iytty/cell::*
-import iytty/clusters::{Clusters, MAX_MARKS, MAX_PARTS}
+import iytty/clusters::{Clusters, MAX_MARKS, MAX_PARTS, cluster?}
 import iytty/links::{Links, LONGEST, ON, address, find}
 import iytty/palette::{COLOURS, TEXT, BACK, light?}
 import iytty/screen::{Screen, Saved, ASCII}
-import iytty/scrollback::{Scrollback}
-import iytty/utf8::{character, copy}
+import iytty/scrollback::{Scrollback, put_char}
+import iytty/utf8::{character, copy, length}
 import iytty/width::{width, flag?, joins?, picture?, tone?}
 
 # Two, so that every character fits.
@@ -737,6 +737,7 @@ pub class Term
       b = p[i]
       if b >= 0x20
         to = write(p, i, n)
+        to = whole(p, i, n) if to == i && b >= 0x80
       elsif b == 0x1B
         to = sequence(p, i, n)
       end
@@ -926,12 +927,78 @@ pub class Term
         s.look(x, @attr, @fg, @bg)
         i &+= 1
       else
-        break
+        was_at = i
+        i, at, x, mark = parts(p, i, n, text, at, x, mark)
+        break if i == was_at
       end
     end
     self.pen = was
     @stuck = i
     from
+  end
+
+  # For `pack`: joins what comes next to the character that ends at `mark`, as `char` would, if
+  # both are there and it takes two cells then. A flag's first letter is copied. Answers where
+  # it ends in p, the text and the row, and the new mark.
+  @[NoInline]
+  def parts(p : UInt8*, i : Int32, n : Int32, text : UInt8*, at : Int32, x : Int32, mark : Int32) : Tuple(Int32, Int32, Int32, Int32)
+    none = {i, at, x, mark}
+    part = character(p, i, n)
+    return none if part < 0 || !@clustered
+    from = i
+    start = at
+    c = 0_u32
+    if mark == i && at > 0
+      start = at &- 1
+      while text[start] & 0xC0 == 0x80
+        start &-= 1
+      end
+      c = text[start] < 0x80 ? text[start].to_u32 : character(text, start, at).to_u32
+    end
+    wide = c >= 0x300 && width(c.to_i) == 2
+    while part >= 0
+      if width(part) == 0
+        break unless wide || (part == COLOURED && sign?(c.to_i))
+      else
+        break unless fits?(c, part)
+      end
+      break if !wide && x == @s.cols
+      both = @clusters.join(c, part, MAX_PARTS)
+      # Full, or one character for the two: `char` knows what to do.
+      return none unless both != c && cluster?(both)
+      x &+= 1 unless wide
+      wide = true
+      c = both
+      i &+= length(part)
+      # The cursor is in the next row by now: what comes next joins nothing.
+      break if @eager && x == @s.cols
+      part = character(p, i, n)
+    end
+    if i > from
+      at = put_char(text, start, c)
+    elsif flag?(part) && x &+ width(part) <= @s.cols
+      at = put_char(text, at, part.to_u32)
+      x &+= width(part)
+      i &+= length(part)
+      mark = i
+      c = part.to_u32
+    end
+    # New colours do not close what is open.
+    return none if i < n && p[i] == 0x1B && (flag?(c.to_i) || @clusters.last(c) == JOINER)
+    {i, at, x, mark}
+  end
+
+  # Whether that character with cells of its own may join the one before it: a skin's colour, a
+  # flag's second letter, or a picture after a joiner.
+  def fits?(c : UInt32, part : Int32) : Bool
+    return picture?(@clusters.letter(c).to_i) if tone?(part)
+    return flag?(c.to_i) if flag?(part)
+    picture?(part) && @clusters.last(c) == JOINER && picture?(@clusters.letter(c).to_i)
+  end
+
+  # A sign that is an emoji once it is told to be one, or a key's: a digit, # or *.
+  def sign?(letter : Int32) : Bool
+    picture?(letter) || (letter >= 0x30 && letter <= 0x39) || letter == 0x23 || letter == 0x2A
   end
 
   # ---- Characters ----
@@ -953,6 +1020,15 @@ pub class Term
       next_row if @eager
     end
     to
+  end
+
+  # Takes the character at p[i] if it is all there, and answers where it ends.
+  @[NoInline]
+  def whole(p : UInt8*, i : Int32, n : Int32) : Int32
+    cp = character(p, i, n)
+    return i if cp < 0
+    char(cp)
+    i &+ length(cp)
   end
 
   # Whether a character with cells of its own begins at p[i].
@@ -1049,7 +1125,7 @@ pub class Term
   # The column of the character before the cursor, or -1.
   def before : Int32
     x = @s.wrap_next ? @s.x : @s.x - 1
-    x > 0 && @s.edit(@s.y)[x].attr & TAIL != 0 ? x - 1 : x
+    x > 0 && @s.cell(x).attr & TAIL != 0 ? x - 1 : x
   end
 
   # Whether cp became a part of the character before the cursor: a flag's second letter, a
@@ -1060,26 +1136,17 @@ pub class Term
     return false unless tone?(cp) || (open && (flag?(cp) || picture?(cp)))
     x = before
     return false if x < 0
-    c = @s.edit(@s.y)[x]
-    fits = if tone?(cp)
-             picture?(@clusters.letter(c.cp).to_i)
-           elsif flag?(cp)
-             flag?(c.cp.to_i)
-           else
-             @clusters.last(c.cp) == JOINER
-           end
-    fits && grow(x, cp)
+    fits?(@s.cell(x).cp, cp) && grow(x, cp)
   end
 
   # The character at column x of the cursor's row gets one more part and takes two cells.
   # False if there is no room for the part.
   def grow(x : Int32, part : Int32) : Bool
-    line = @s.edit(@s.y)
-    c = line[x]
+    c = @s.cell(x)
     cp = @clusters.join(c.cp, part, MAX_PARTS)
     return false if cp == c.cp
     if c.attr & WIDE != 0
-      line[x] = Cell.new(cp, c.attr, c.fg, c.bg)
+      @s.change(x, Cell.new(cp, c.attr, c.fg, c.bg))
     else
       # Written again; in the last column that is in the next row.
       @s.x = x
@@ -1094,17 +1161,15 @@ pub class Term
   def combine(mark : Int32) : Nil
     x = before
     return if x < 0
-    line = @s.edit(@s.y)
-    c = line[x]
+    c = @s.cell(x)
     return if c.cp <= 32
     if @clustered && (mark == JOINER || mark == COLOURED)
       letter = @clusters.letter(c.cp).to_i
       @open = here if mark == JOINER && picture?(letter)
-      # A sign that is an emoji from now on, or a key's: a digit, # or *.
-      return if mark == COLOURED && c.attr & WIDE == 0 && (picture?(letter) || (letter >= 0x30 && letter <= 0x39) || letter == 0x23 || letter == 0x2A) && grow(x, mark)
+      return if mark == COLOURED && c.attr & WIDE == 0 && sign?(letter) && grow(x, mark)
     end
     cp = @clusters.join(c.cp, mark, c.attr & WIDE != 0 ? MAX_PARTS : MAX_MARKS)
-    line[x] = Cell.new(cp, c.attr, c.fg, c.bg)
+    @s.change(x, Cell.new(cp, c.attr, c.fg, c.bg))
   end
 
   def next_row : Nil
