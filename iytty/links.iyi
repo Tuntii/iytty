@@ -30,7 +30,7 @@ pub class Links
   pub def attribute(raw : String, attr : UInt32 = 0_u32) : UInt32
     a = address(raw)
     # Who it is for looks as if it were where it leads: https://bank.example@elsewhere.example
-    a = "" if a.nil? || authority(a).includes?("@")
+    a = "" if a.nil? || (a.includes?("@") && authority(a).includes?("@"))
     number(a, colour(attr))
   end
 
@@ -79,8 +79,15 @@ end
 # browser's command line is.
 pub def address(raw : String) : String?
   return nil if raw.bytesize > LONGEST
-  start = raw.downcase.starts_with?("https://") ? 8 : raw.downcase.starts_with?("http://") ? 7 : 0
+  small = web(raw)
+  start = small > 0 ? small : web(raw.downcase)
   return nil if start == 0 || start == raw.bytesize || !host?(raw.byte_at(start).to_u32)
+  # Most are as they should be.
+  same = start
+  while same < raw.bytesize && own?(raw.byte_at(same))
+    same += 1
+  end
+  return raw if same == raw.bytesize && small > 0
   s = String.build do |io|
     io << (start == 8 ? "https://" : "http://")
     (start...raw.bytesize).each do |i|
@@ -93,6 +100,11 @@ pub def address(raw : String) : String?
     end
   end
   s.bytesize > LONGEST ? nil : s
+end
+
+# How long "http://" or "https://" is at the beginning of that, in small letters; or 0.
+def web(s : String) : Int32
+  s.starts_with?("https://") ? 8 : s.starts_with?("http://") ? 7 : 0
 end
 
 # The part that says whose it is, between // and the next /.

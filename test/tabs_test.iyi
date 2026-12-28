@@ -89,6 +89,12 @@ module test/tabs_test
   see(tabs, a, "|durdu|", "Ctrl+C stops its program")
   see(tabs, b, "|bitti|", "and no other's")
 
+  # The one in front takes another place, and stays in front.
+  tabs.move(0)
+  expect_eq({tabs.at, tabs.front.object_id, tabs.all.map { |h| h.object_id }}, {0, c.object_id, [c.object_id, a.object_id, b.object_id]}, "to the left end")
+  tabs.move(9)
+  expect_eq({tabs.at, tabs.all.map { |h| h.object_id }}, {2, [a.object_id, b.object_id, c.object_id]}, "and back, not further than the others")
+
   # A flood behind: the front one answers as before.
   type(a, "for /L %i in (1,1,9999999) do @echo satir %i\r")
   see(tabs, a, "satir 99", "a flood")

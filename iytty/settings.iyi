@@ -75,6 +75,7 @@ pub KEYS = [
   {"heart-idle", "^_^", "Its face at the prompt: an eye, a mouth and an eye, each one of #{face_characters}"},
   {"heart-busy", ">_<", "Its face while a command runs; off: as at the prompt."},
   {"heart-failed", "T_T", "Its face when a command failed, until the next one; off: as at the prompt."},
+  {"heart-animation", "on", "It moves: beats while a command runs, hops when a long one is done. off: it keeps still, as it does where Windows' animation effects are off."},
   {"pane-style", "line", "card: panes are cards with round corners, and that is so with only one, too."},
   {"pane-unfocused-opacity", "0.75", "How strong the text is in the panes you are not in, from 0.2 to 1; 1 for cards, if this is not set."},
   {"pane-padding-x", "14", "Between a pane's edge and its text, next to another pane."},
@@ -136,6 +137,7 @@ pub class Settings
   getter heart : Bool = true
   # At the prompt, at work and after a failure.
   getter faces : Array(String) = ["^_^", ">_<", "T_T"]
+  getter heart_moves : Bool = true
   getter cards : Bool = false
   getter inner_x : Int32 = 14
   getter inner_y : Int32 = 8
@@ -340,6 +342,7 @@ pub class Settings
     when "heart-idle"             then face(key, v, 0)
     when "heart-busy"             then face(key, v, 1)
     when "heart-failed"           then face(key, v, 2)
+    when "heart-animation"        then choice(key, v, ["off", "on"]) { |i| @heart_moves = i == 1 }
     when "pane-style"             then choice(key, v, ["line", "card"]) { |i| @cards = i == 1 }
     when "pane-unfocused-opacity" then number(key, v, 0.2, 1.0) { |n| @faint = n }
     when "pane-padding-x"         then number(key, v, 0.0, 200.0) { |n| @inner_x = n.round.to_i }

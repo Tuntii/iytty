@@ -36,10 +36,11 @@ Windows. There are no plugins or ligatures.
 
 - **Resizing keeps your text.** Lines wrap anew, those in the scrollback too, the cursor
   stays at its character, and a taller window shows more of what scrolled away. 10,000 lines
-  take 0.04 to 2.8 ms.
+  take 0.1 to 6 ms.
 - **It tells how things go.** The heart in the title bar has a face for a shell that waits,
   one for a command that runs and one for a command that failed. A tab behind gets a small
-  heart when its command is done, and a broken one when it failed.
+  heart when its command is done, and a broken one when it failed. It beats, hops and shakes its
+  head, or keeps still if you prefer.
 - **It is the console.** Programs talk to iytty itself; Windows' own console, `conhost.exe`,
   does not run. So everything here works the same on Windows 10.
 - **Full-screen programs work.** vim gets the mouse and scrolls by wheel; hold Shift to
@@ -55,7 +56,7 @@ Windows. There are no plugins or ligatures.
   programs write, and says no letter of a password. Tried with NVDA.
 - **One language.** There is no C here: iyi calls the console driver, Direct2D and
   DirectWrite itself.
-  The core knows no operating system, so its tests run on Linux as well.
+  The core knows no operating system, so its tests run on Linux and macOS as well.
 
 ## Install
 
@@ -82,6 +83,7 @@ PowerShell.
 | New tab | Ctrl+Shift+T, or the +: your shell, in the folder of the tab in front |
 | Close a tab | its ×, or the middle button, or Ctrl+Shift+W in its only pane; the last one closes the window. If a program runs there, iytty asks first: Enter closes, Esc does not |
 | Another tab | Ctrl+Tab, Ctrl+Shift+Tab; the left Ctrl and Alt with 1 to 8, and 9 for the last |
+| Move a tab | drag it to its new place |
 | Another pane | Alt+Shift+D where there is more room; Alt+Shift and + to the right, - below |
 | Go to a pane | Alt and the arrow keys, or click it |
 | Size a pane | Alt+Shift and the arrow keys, or drag its edge |
@@ -186,7 +188,7 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
   `width.iyi` has the width of each character, `keys.iyi` what keys send, `palette.iyi` the
   colours, `links.iyi` finds addresses, `themes.iyi` those of the themes, `ink.iyi` puts letters on them, `settings.iyi`
   reads the settings file, `edit.iyi` changes a line of it, `options.iyi` lists the settings by pages, `page.iyi` is the screen for them, `field.iyi` a line one types there, `shortcuts.iyi` its keys, `command.iyi` finds what to run and what to call it. `bar.iyi` is
-  the title bar, `panes.iyi` how a tab is divided, `question.iyi` the box in which iytty asks, `scroll.iyi` knows how far down a scroll bar is, `find.iyi` looks for text and is the box for that, `reader.iyi` goes through the text as a screen reader does, `things.iyi` lists what else is in the window for one, `shapes.iyi` draws round things, the heart too, and `mood.iyi` knows its face.
+  the title bar, `panes.iyi` how a tab is divided, `question.iyi` the box in which iytty asks, `scroll.iyi` knows how far down a scroll bar is, `find.iyi` looks for text and is the box for that, `reader.iyi` goes through the text as a screen reader does, `things.iyi` lists what else is in the window for one, `shapes.iyi` draws round things, the heart too, `mood.iyi` knows its face and `motion.iyi` how it moves.
 - `iytty/win/`: `driver.iyi` exchanges messages with the console driver, `host.iyi` starts the
   shell and hands its calls to the core, `font.iyi` gets the letters from DirectWrite and
   emoji from Direct2D, `names.iyi` writes the names in the bar, `renderer.iyi` puts frames
@@ -218,49 +220,73 @@ threads, no graphics card), in December 2026; the middle of 40 starts and of sev
 
 Memory is where iytty is behind. Neither used the processor while idle.
 
+### The core next to Ghostty's
+
+[Ghostty](https://ghostty.org) has no window for Windows to compare with, so this is its core
+alone, built for Windows: that of its latest release, 1.4.0, and the newest one, `vt-1.1.0`. Both
+run as Ghostty's own `terminal-stream` benchmark does, 120x80 and in reads of 64 KB, with the
+scrollback and the joined emoji that its window has. 50 MB of each text by turns, the middle of
+seven runs, in December 2026, after v0.15.0. The machine is one of GitHub's: Intel Xeon Platinum
+8573C, four threads, Windows Server 2022.
+
+| MB/s | iytty | Ghostty 1.4.0 | `vt-1.1.0` |
+|---|---:|---:|---:|
+| log, plain ASCII | 1613 | 414 | 625 |
+| log, 256 colours | 409 | 95 | 173 |
+| a 24-bit colour per character | 507 | 146 | 233 |
+| Turkish | 1035 | 304 | 433 |
+| Chinese, Japanese, Korean | 814 | 209 | 285 |
+| long lines that wrap | 1859 | 477 | 758 |
+| underlines of all kinds | 397 | 180 | 288 |
+| links (OSC 8) | 118 | 15 | 90 |
+| a full-screen program | 274 | 193 | 246 |
+| one that draws all anew | 403 | 206 | 288 |
+| emoji of several characters | 68 | 50 | **129** |
+| scrolling in a part of the screen | 413 | **557** | **791** |
+
+iytty is behind in the last two. With its own settings, next to no scrollback and emoji not
+joined, Ghostty's benchmark is up to 1.6 times as fast, and ahead in the same two. On an AMD EPYC
+7763 with Windows Server 2025 the order is the same, except that Ghostty 1.4.0 with those settings
+is a little ahead with emoji, 64 to 58.
+
+10,000 lines of scrollback on the same machine: the time to go from 120 to 60 columns or back,
+and what 1000 lines take. Ghostty compresses them once the terminal is idle.
+
+| | iytty | Ghostty 1.4.0 | iytty | Ghostty 1.4.0 | once idle |
+|---|---:|---:|---:|---:|---:|
+| log, plain ASCII | 0.64 ms | 31 ms | 83 KB | 972 KB | **32 KB** |
+| log, 256 colours | 4.1 ms | 245 ms | 351 KB | 1118 KB | **186 KB** |
+| a 24-bit colour per character | 5.8 ms | 764 ms | 780 KB | 3442 KB | **700 KB** |
+| Turkish | 0.98 ms | 29 ms | 102 KB | 972 KB | **15 KB** |
+| Chinese, Japanese, Korean | 0.09 ms | 54 ms | 76 KB | 972 KB | **16 KB** |
+| links (OSC 8) | 0.09 ms | 1144 ms | 159 KB | 1885 KB | 326 KB |
+
+`bench/ghostty.ps1` runs the speeds again and says how to build Ghostty's benchmark.
+
+### v0.15.0 next to Windows Terminal
+
+The released programs by turns, on GitHub's machines (AMD EPYC 7763, four threads, no graphics
+card), in December 2026; the middle of 20 starts, 225 keys and 15 files, as the display shows it.
+
+| Windows Server 2022 | iytty | Windows Terminal 1.25 |
+|---|---:|---:|
+| from the start to `cmd`'s prompt | 65 ms | 329 ms |
+| `cmd /c exit`, from start to end | 53 ms | 247 ms |
+| from a key to its letter on the display | 32 ms | 63 ms |
+| `cat` of 50,000 lines, 4 MB | 90 ms | 144 ms |
+| `type` of the same | 3.5 s | 6.2 s |
+| private memory, idle | 45.9 MB | 19.0 MB |
+| in RAM, with what is shared | 18.6 MB | 73.9 MB |
+| processor, 10 idle seconds | 0 ms | 297 ms |
+
+Windows Server 2025 on such a machine tells the same, with 92 and 380 ms to the prompt. v0.8.0 and
+v0.9.0 were measured with them: nothing got slower since. A frame (`bench/render.iyi`) with dense
+text in many colours takes 0.9 ms at 120x30 and 2.5 ms at 210x55, one row of it 0.02 ms.
+
 ### v0.6.0 on a PC
 
 What follows was not measured again since v0.6.0. It is from an i5-14400F with Windows 11 (26300)
-and a 1920x1080 display at 75 Hz. On one of GitHub's machines the core of v0.8.0 is as fast as
-that of v0.6.0, within 3%, and a frame takes 0.74 ms instead of 0.69.
-
-The core, 120x30, best of five (`bench/core.iyi`):
-
-| output | MB/s | scrollback, KB per 1000 lines |
-|---|---:|---:|
-| log, plain ASCII | 3320 | 80 |
-| log, 256 colours | 620 | 346 |
-| a 24-bit colour per character | 710 | 772 |
-| Turkish | 1660 | 99 |
-| Chinese, Japanese, Korean | 1360 | 76 |
-| a full-screen program | 540 | |
-
-These were taken before what a program clears kept its text colour. That costs a full-screen
-program that clears in colour up to a third of its speed, here and next to Ghostty's below.
-
-Resizing with 10,000 lines of scrollback, between 120 and 60 columns, best of ten:
-
-| scrollback | time |
-|---|---:|
-| log, plain ASCII | 0.43 ms |
-| log, 256 colours | 2.8 ms |
-| a 24-bit colour per character | 2.1 ms |
-| Turkish | 0.69 ms |
-| Chinese, Japanese, Korean | 0.04 ms |
-
-The same texts, 100 MB of each, next to the core of [Ghostty](https://ghostty.org) 1.4.0.
-Both run as Ghostty's own `terminal-stream` benchmark does, 120x80 and in reads of 64 KB
-(`bench/stream.iyi`), by turns; the middle of five runs. Ghostty has no window for Windows to
-compare with, so this is its core alone, built for Windows.
-
-| output | iytty, MB/s | Ghostty's core, MB/s |
-|---|---:|---:|
-| log, plain ASCII | 1989 | 792 |
-| log, 256 colours | 616 | 118 |
-| a 24-bit colour per character | 615 | 177 |
-| Turkish | 1179 | 588 |
-| Chinese, Japanese, Korean | 1024 | 399 |
-| a full-screen program | 492 | 192 |
+and a 1920x1080 display at 75 Hz.
 
 A file of 4 MB and 50,000 lines, middle of seven runs, as `time` in Git Bash tells it:
 
@@ -272,13 +298,6 @@ A file of 4 MB and 50,000 lines, middle of seven runs, as `time` in Git Bash tel
 `cmd` makes several calls for each line that `type` prints, and waits for the answer to each:
 without the window (`bench/console.iyi`) it still takes 1.5 s. A program that writes 64 KB at a
 time gets 1.3 GB/s of plain ASCII through, and 0.23 GB/s in Windows Terminal 1.25.
-
-A frame (`bench/render.iyi`), dense text in many colours:
-
-| window | every row | one row |
-|---|---:|---:|
-| 120x30 | 0.6 ms | 0.02 ms |
-| 210x55 | 2.2 ms | 0.02 ms |
 
 While output keeps coming, iytty draws as many frames as the display shows, here 75 a second.
 From a key to its letter in the window it takes 0.1 ms in `cmd` and 0.6 ms in PowerShell,
@@ -299,7 +318,7 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
 
 ## Limits
 
-- There are 30 panes at most, in all tabs. Tabs cannot be moved, nor panes to another tab.
+- There are 30 panes at most, in all tabs. Panes cannot be moved to another tab.
 - A program in a window with panes cannot size it.
 - Before it closes a pane, a tab or the window, iytty asks if a program runs there. It does not
   see what runs inside of `wsl` or on the other side of `ssh`; `ssh` itself counts as a program.

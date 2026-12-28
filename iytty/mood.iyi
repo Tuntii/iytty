@@ -24,6 +24,10 @@ end
 pub class Mood
   getter face : Face = Face::Idle
   getter mark : Mark = Mark::None
+  # When the work began that is under way, or was last.
+  getter since : Float64 = 0.0
+  # The user stopped it.
+  getter stopped : Bool = false
 
   # works: neither does a program wait for the user nor does one fill the screen. front: the
   # user looks at it.
@@ -41,12 +45,13 @@ pub class Mood
 
   # A program that the shell started has ended, or the shell tells how a command did.
   pub def ended(code : Int32) : Nil
-    @failed = code != 0 && !STOPPED.includes?(code)
+    @stopped = STOPPED.includes?(code)
+    @failed = code != 0 && !@stopped
   end
 
   # Enter: whatever failed was before that.
   pub def entered : Nil
-    @failed = false
+    @failed = @stopped = false
   end
 
   # When to look again though nothing has happened.
@@ -56,5 +61,4 @@ pub class Mood
 
   @works : Bool = false
   @failed : Bool = false
-  @since : Float64 = 0.0
 end

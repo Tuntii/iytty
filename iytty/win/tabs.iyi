@@ -99,6 +99,15 @@ pub class Tabs
     @at = i.clamp(0, @tabs.size - 1)
   end
 
+  # Gives the one in front another place among them.
+  pub def move(to : Int32) : Nil
+    t = tab
+    rest = @tabs.reject { |x| x.object_id == t.object_id }
+    @at = to.clamp(0, rest.size)
+    @tabs = rest[0, @at] + [t] + rest[@at, rest.size - @at]
+    gather
+  end
+
   # Takes one away; its programs have some time to end. Its neighbour gets its room. Of a tab
   # it was the last of, the one to the right comes in front, or else the one to the left.
   pub def close(h : Host) : Nil

@@ -22,6 +22,7 @@ import iytty/scroll::{view_at}
 import iytty/settings::{Settings, FILE}
 import iytty/clusters::{Clusters}
 import iytty/links::{address}
+import iytty/motion::{Life, Move}
 import iytty/shortcuts::{Action, NAMED, SIGNS, WITH_CTRL, WITH_ALT, WITH_SHIFT}
 import iytty/term::{Term, Progress, Place, Weblink, MouseAct, CursorShape}
 import iytty/things::{PLUS, MINIMIZE, MAXIMIZE, EXIT, PAGE, FIND, SEEK, ANSWER}
@@ -205,6 +206,8 @@ NEAR       =  3
 PUSH       = 24
 # What the tab of the settings screen is called.
 SETTINGS = "settings"
+# How far the mouse goes with a tab before that moves, likewise.
+LOOSE = 5
 # So many lines of what is wrong with them are shown.
 NOTES = 3
 # Longest stretch of answering programs before keys and the screen get their turn.
@@ -474,6 +477,7 @@ pub class Window
   def apply(@s : Settings) : Nil
     page = @page
     page.read(@store.text, @store.themes) if page && page.s != @s
+    @stir_at = now
     @renderer.use(@s)
     follow
     resize
@@ -524,10 +528,11 @@ pub class Window
       watch = @store.watch
       handles = @tabs.waits(@timer, watch)
       # The timer ends the wait for a frame; the timeout is there should it come too soon.
-      next_ = Math.min(@changed ? due : Float64::INFINITY, Math.min(blink_at, Math.min(@slid_until, Math.min(@reread_at, @shade_at))))
+      next_ = Math.min(@changed ? due : Float64::INFINITY, Math.min(blink_at, Math.min(@slid_until, Math.min(@reread_at, Math.min(@shade_at, @stir_at)))))
       @tabs.all.each { |h| next_ = Math.min(next_, h.due) }
       a = @access
       next_ = Math.min(next_, a.due) if a
+      arm(next_) if @stir_at < Float64::INFINITY && next_ != @armed
       wait = next_ == Float64::INFINITY ? INFINITE : Math.max(next_ - now, 0.0).ceil.to_u32
       wait = Math.min(wait, CLOSING_MS.to_u32) if @tabs.closing?
       wait = 0_u32 if finding?
@@ -558,6 +563,8 @@ pub class Window
     @notice.hide(@hwnd)
     a = @access
     a.close if a
+    # Hiding sends messages, such as that the keyboard is gone: there is no tab left for them.
+    LibWin.SetWindowLongPtrW(@hwnd, GWLP_USERDATA, 0_i64)
     @tabs.close_all(10.0)
     # Hiding takes longer than the end of a program that is gone, so only while one is not.
     LibWin.ShowWindow(@hwnd, SW_HIDE) if @tabs.closing?
@@ -605,6 +612,7 @@ pub class Window
       term.synchronized = false
     end
     draw if @changed && now >= due
+    stir if now >= @stir_at
     a = @access
     return unless a
     heed(a)
@@ -653,6 +661,30 @@ pub class Window
     a.front = @focused
     a.hidden = @paged
     a.typing = @paged || @find || @renderer.question ? nil : host
+  end
+
+  # Moves the heart on, while somebody can see it.
+  def stir : Nil
+    on = 1_i32
+    # SPI_GETCLIENTAREAANIMATION: Windows' own animation effects.
+    LibGlyphs.SystemParametersInfoW(0x1042_u32, 0_u32, pointerof(on), 0_u32) if @s.heart_moves
+    seen = @s.heart && @s.heart_moves && on != 0 && @focused && @renderer.question.nil? && @renderer.bar.top > 0 && LibIytty.GetForegroundWindow == @hwnd && LibIytty.IsIconic(@hwnd) == 0
+    pose, @stir_at = @life.look(now, seen)
+    @renderer.move_heart(pose)
+  end
+
+  # The heart was pressed. Windows moves the window by it; if it did not, that was a click.
+  def poke(msg : UInt32, wp : UInt64, lp : Int64) : Int64
+    was = LibWin::RectI.new
+    is = LibWin::RectI.new
+    LibIytty.GetWindowRect(@hwnd, pointerof(was))
+    done = LibWin.DefWindowProcW(@hwnd, msg, wp, lp)
+    LibIytty.GetWindowRect(@hwnd, pointerof(is))
+    if {was.left, was.top} == {is.left, is.top}
+      @stir_at = now
+      @life.go(Move::Poke, @stir_at)
+    end
+    done
   end
 
   # In the taskbar: that of the tab in front, or of another one.
@@ -768,8 +800,13 @@ pub class Window
       # From when this one was due, not from when it was drawn, or there would be fewer.
       @next_frame += wait
     end
+    arm(@next_frame)
+  end
+
+  # The timer runs out then.
+  def arm(@armed : Float64) : Nil
     # From now, in 100 ns; a positive time would be a date.
-    due = Math.min((now - @next_frame) * 10_000, -1.0).to_i64
+    due = Math.min((now - @armed) * 10_000, -1.0).to_i64
     LibClock.SetWaitableTimer(@timer, pointerof(due), 0, null, null, 0)
   end
 
@@ -872,6 +909,7 @@ pub class Window
       return 0_i64
     when WM_SETFOCUS, WM_KILLFOCUS
       @focused = msg == WM_SETFOCUS
+      @stir_at = now
       finish(-1, -1) unless @focused
       find_link
       @blink_from = now
@@ -900,7 +938,7 @@ pub class Window
       release(msg == WM_LBUTTONUP ? 0 : msg == WM_MBUTTONUP ? 1 : 2, wp, lp)
       return 0_i64
     when WM_MOUSEMOVE
-      hover(@anchor || @held != 0 ? nil : @renderer.bar.at(lo16(lp), hi16(lp)), 0x2_u32)
+      hover(@anchor || @held != 0 ? nil : @carried ? {Part::Tab, @tabs.at} : @renderer.bar.at(lo16(lp), hi16(lp)), 0x2_u32)
       p = front_page
       if @renderer.question
         point(lo16(lp), hi16(lp))
@@ -1044,6 +1082,7 @@ pub class Window
     when WM_WINDOWPOSCHANGED
       LibWin.DefWindowProcW(@hwnd, msg, wp, lp)
       shade
+      @stir_at = now
       0_i64
     when WM_SETCURSOR
       return nil unless lp & 0xFFFF == HTCLIENT
@@ -1059,8 +1098,8 @@ pub class Window
         @mouse = nil
         @over_slide = false
         point_find(-1, -1)
-        p = front_page
-        @changed = true if p && p.moved(-1, -1)
+        page = front_page
+        @changed = true if page && page.moved(-1, -1)
         find_link
       end
       0_i64
@@ -1068,6 +1107,13 @@ pub class Window
       hover(wp == HTMAXBUTTON ? {Part::Maximize, 0} : nil, 0x12_u32)
       wp == HTMAXBUTTON ? 0_i64 : nil
     when WM_NCLBUTTONDOWN, WM_NCLBUTTONDBLCLK
+      if wp == HTCAPTION && msg == WM_NCLBUTTONDOWN
+        p = LibWin::Point.new
+        p.x = lo16(lp)
+        p.y = hi16(lp)
+        LibWin.ScreenToClient(@hwnd, pointerof(p))
+        return poke(msg, wp, lp) if @renderer.bar.heart?(p.x, p.y)
+      end
       return nil unless wp == HTMAXBUTTON
       @pressed = {Part::Maximize, 0}
       0_i64
@@ -1153,7 +1199,10 @@ pub class Window
     end
     b.labels << @page_label if @page
     b.front = @paged ? @tabs.tabs.size : @tabs.at
-    b.face = host.mood.face
+    m = host.mood
+    b.face = m.face
+    @stir_at = now
+    @life.see(host.object_id, b.shown_face, m.since, m.stopped, @stir_at)
     # It came or went: the text has another size.
     @renderer.lay && @self.address != 0 ? resize : @renderer.show_bar
   end
@@ -1273,6 +1322,7 @@ pub class Window
     q = @renderer.question
     @renderer.question = nil
     @changed = true
+    @stir_at = now
     q.does.call if q && yes
   end
 
@@ -1414,6 +1464,8 @@ pub class Window
     f = @find
     stop_finding if f && f.term != term
     console.focus(@focused && !@paged)
+    @carried = nil
+    @renderer.bar.shift = 0.0
     @anchor = nil
     @held = 0
     @mouse_at = {-1, -1}
@@ -1425,13 +1477,32 @@ pub class Window
     resize
   end
 
-  def press_bar(part : Tuple(Part, Int32), button : Int32) : Nil
-    if part[0].tab? && button < 2
-      button == 0 ? show(part[1]) : close_tab(part[1])
+  def press_bar(part : Tuple(Part, Int32), button : Int32, x : Int32) : Nil
+    if part[0].tab? && button == 0
+      show(part[1])
+      # That of the settings stays the last one.
+      return if @paged
+      s = @renderer.bar.spots.find { |o| o.part.tab? && o.tab == part[1] }
+      @carried = {x, s ? x - s.x : 0.0}
+      LibWin.SetCapture(@hwnd)
+    elsif part[0].tab? && button == 1
+      close_tab(part[1])
     elsif button == 0
       @pressed = part
       LibWin.SetCapture(@hwnd)
     end
+  end
+
+  # The tab in front goes with the mouse, and the others make room.
+  def carry(x : Int32) : Nil
+    c = @carried
+    b = @renderer.bar
+    return if c.nil? || (b.shift == 0 && (x - c[0]).abs < LOOSE * @renderer.k)
+    to, b.shift = b.place(x - c[1], @tabs.tabs.size)
+    return @renderer.show_bar if to == @tabs.at
+    @tabs.move(to)
+    b.hot = {Part::Tab, to}
+    name_tabs
   end
 
   # A button does its work when it is let go where it was pressed.
@@ -1643,14 +1714,14 @@ pub class Window
     p = front_page
     if p
       finish(lo16(lp), hi16(lp) - @renderer.bar.top)
-      return press_bar(part, button) if part
+      return press_bar(part, button, lo16(lp)) if part
       return if button != 0
       p.press(lo16(lp), hi16(lp) - @renderer.bar.top)
       LibWin.SetCapture(@hwnd)
       @changed = true
       return obey
     end
-    return press_bar(part, button) if part
+    return press_bar(part, button, lo16(lp)) if part
     cut = @over_cut
     if cut
       return if button != 0
@@ -1709,8 +1780,10 @@ pub class Window
       LibWin.ReleaseCapture
       return
     end
-    if (@dragged || @grab) && button == 0
-      @dragged = @grab = nil
+    if (@dragged || @grab || @carried) && button == 0
+      @dragged = @grab = @carried = nil
+      @renderer.bar.shift = 0.0
+      @renderer.show_bar
       LibWin.ReleaseCapture
       return
     end
@@ -1730,6 +1803,7 @@ pub class Window
       return resize
     end
     return pull(hi16(lp)) if @grab
+    return carry(lo16(lp)) if @carried
     return if (@over_bar || @over_slide) && @anchor.nil? && @held == 0
     # What moves over another pane is not for the program in this one.
     return if @anchor.nil? && @held == 0 && @tabs.tab.tree.at(lo16(lp), hi16(lp)) != @tabs.tab.tree.front
@@ -2089,6 +2163,8 @@ pub class Window
   # The mouse is over the bar, and pressed that part of it.
   @over_bar : Bool = false
   @pressed : Tuple(Part, Int32)? = nil
+  # Where the mouse took hold of the tab in front, and how far in the tab that is.
+  @carried : Tuple(Int32, Float64)? = nil
   @find : Find? = nil
   # The settings screen, whether it is in front, and what its tab says.
   @page : Page? = nil
@@ -2113,8 +2189,12 @@ pub class Window
   @next_frame : Float64 = 0.0
   # Until when a program may finish its frame; 0 when none is under way.
   @held_until : Float64 = 0.0
-  # Runs out when the next frame is due.
+  # Runs out when the next frame is due, or the heart's, and when it was last told to.
   @timer : Void*
+  @armed : Float64 = 0.0
+  @life : Life = Life.new
+  # When the heart is to be looked at again.
+  @stir_at : Float64 = Float64::INFINITY
   @focused : Bool = true
   @title : String = ""
   @store : Store
