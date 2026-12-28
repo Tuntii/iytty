@@ -123,6 +123,7 @@ pub def pages : Array(Tuple(String, Array(Row)))
       colour("Colour", "heart-color"),
       switch("Face while a command runs", "heart-busy", "off: as at the prompt", ["off", ">_<"]),
       switch("Face when one failed", "heart-failed", "off: as at the prompt", ["off", "T_T"]),
+      switch("Moves", "heart-animation", "beats, hops, shakes its head"),
     ]},
     {"Panes", [
       choice("Style", "pane-style", ["line", "card"]),

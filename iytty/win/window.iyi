@@ -22,6 +22,7 @@ import iytty/scroll::{view_at}
 import iytty/settings::{Settings, FILE}
 import iytty/clusters::{Clusters}
 import iytty/links::{address}
+import iytty/motion::{Life, Move}
 import iytty/shortcuts::{Action, NAMED, SIGNS, WITH_CTRL, WITH_ALT, WITH_SHIFT}
 import iytty/term::{Term, Progress, Place, Weblink, MouseAct, CursorShape}
 import iytty/win/driver::{ConsoleError}
@@ -471,6 +472,7 @@ pub class Window
   def apply(@s : Settings) : Nil
     page = @page
     page.read(@store.text, @store.themes) if page && page.s != @s
+    @stir_at = now
     @renderer.use(@s)
     follow
     resize
@@ -521,8 +523,9 @@ pub class Window
       watch = @store.watch
       handles = @tabs.waits(@timer, watch)
       # The timer ends the wait for a frame; the timeout is there should it come too soon.
-      next_ = Math.min(@changed ? due : Float64::INFINITY, Math.min(blink_at, Math.min(@slid_until, Math.min(@reread_at, @shade_at))))
+      next_ = Math.min(@changed ? due : Float64::INFINITY, Math.min(blink_at, Math.min(@slid_until, Math.min(@reread_at, Math.min(@shade_at, @stir_at)))))
       @tabs.all.each { |h| next_ = Math.min(next_, h.due) }
+      arm(next_) if @stir_at < Float64::INFINITY && next_ != @armed
       wait = next_ == Float64::INFINITY ? INFINITE : Math.max(next_ - now, 0.0).ceil.to_u32
       wait = Math.min(wait, CLOSING_MS.to_u32) if @tabs.closing?
       wait = 0_u32 if finding?
@@ -551,6 +554,8 @@ pub class Window
       @renderer.note = said(why) if why
     end
     @notice.hide(@hwnd)
+    # Hiding sends messages, such as that the keyboard is gone: there is no tab left for them.
+    LibWin.SetWindowLongPtrW(@hwnd, GWLP_USERDATA, 0_i64)
     @tabs.close_all(10.0)
     # Hiding takes longer than the end of a program that is gone, so only while one is not.
     LibWin.ShowWindow(@hwnd, SW_HIDE) if @tabs.closing?
@@ -598,6 +603,31 @@ pub class Window
       term.synchronized = false
     end
     draw if @changed && now >= due
+    stir if now >= @stir_at
+  end
+
+  # Moves the heart on, while somebody can see it.
+  def stir : Nil
+    on = 1_i32
+    # SPI_GETCLIENTAREAANIMATION: Windows' own animation effects.
+    LibGlyphs.SystemParametersInfoW(0x1042_u32, 0_u32, pointerof(on), 0_u32) if @s.heart_moves
+    seen = @s.heart && @s.heart_moves && on != 0 && @focused && @renderer.question.nil? && @renderer.bar.top > 0 && LibIytty.GetForegroundWindow == @hwnd && LibIytty.IsIconic(@hwnd) == 0
+    pose, @stir_at = @life.look(now, seen)
+    @renderer.move_heart(pose)
+  end
+
+  # The heart was pressed. Windows moves the window by it; if it did not, that was a click.
+  def poke(msg : UInt32, wp : UInt64, lp : Int64) : Int64
+    was = LibWin::RectI.new
+    is = LibWin::RectI.new
+    LibIytty.GetWindowRect(@hwnd, pointerof(was))
+    done = LibWin.DefWindowProcW(@hwnd, msg, wp, lp)
+    LibIytty.GetWindowRect(@hwnd, pointerof(is))
+    if {was.left, was.top} == {is.left, is.top}
+      @stir_at = now
+      @life.go(Move::Poke, @stir_at)
+    end
+    done
   end
 
   # In the taskbar: that of the tab in front, or of another one.
@@ -711,8 +741,13 @@ pub class Window
       # From when this one was due, not from when it was drawn, or there would be fewer.
       @next_frame += wait
     end
+    arm(@next_frame)
+  end
+
+  # The timer runs out then.
+  def arm(@armed : Float64) : Nil
     # From now, in 100 ns; a positive time would be a date.
-    due = Math.min((now - @next_frame) * 10_000, -1.0).to_i64
+    due = Math.min((now - @armed) * 10_000, -1.0).to_i64
     LibClock.SetWaitableTimer(@timer, pointerof(due), 0, null, null, 0)
   end
 
@@ -806,6 +841,7 @@ pub class Window
       return 0_i64
     when WM_SETFOCUS, WM_KILLFOCUS
       @focused = msg == WM_SETFOCUS
+      @stir_at = now
       finish(-1, -1) unless @focused
       find_link
       @blink_from = now
@@ -978,6 +1014,7 @@ pub class Window
     when WM_WINDOWPOSCHANGED
       LibWin.DefWindowProcW(@hwnd, msg, wp, lp)
       shade
+      @stir_at = now
       0_i64
     when WM_SETCURSOR
       return nil unless lp & 0xFFFF == HTCLIENT
@@ -993,8 +1030,8 @@ pub class Window
         @mouse = nil
         @over_slide = false
         point_find(-1, -1)
-        p = front_page
-        @changed = true if p && p.moved(-1, -1)
+        page = front_page
+        @changed = true if page && page.moved(-1, -1)
         find_link
       end
       0_i64
@@ -1002,6 +1039,13 @@ pub class Window
       hover(wp == HTMAXBUTTON ? {Part::Maximize, 0} : nil, 0x12_u32)
       wp == HTMAXBUTTON ? 0_i64 : nil
     when WM_NCLBUTTONDOWN, WM_NCLBUTTONDBLCLK
+      if wp == HTCAPTION && msg == WM_NCLBUTTONDOWN
+        p = LibWin::Point.new
+        p.x = lo16(lp)
+        p.y = hi16(lp)
+        LibWin.ScreenToClient(@hwnd, pointerof(p))
+        return poke(msg, wp, lp) if @renderer.bar.heart?(p.x, p.y)
+      end
       return nil unless wp == HTMAXBUTTON
       @pressed = {Part::Maximize, 0}
       0_i64
@@ -1087,7 +1131,10 @@ pub class Window
     end
     b.labels << @page_label if @page
     b.front = @paged ? @tabs.tabs.size : @tabs.at
-    b.face = host.mood.face
+    m = host.mood
+    b.face = m.face
+    @stir_at = now
+    @life.see(host.object_id, b.shown_face, m.since, m.stopped, @stir_at)
     # It came or went: the text has another size.
     @renderer.lay && @self.address != 0 ? resize : @renderer.show_bar
   end
@@ -1207,6 +1254,7 @@ pub class Window
     q = @renderer.question
     @renderer.question = nil
     @changed = true
+    @stir_at = now
     q.does.call if q && yes
   end
 
@@ -2045,8 +2093,12 @@ pub class Window
   @next_frame : Float64 = 0.0
   # Until when a program may finish its frame; 0 when none is under way.
   @held_until : Float64 = 0.0
-  # Runs out when the next frame is due.
+  # Runs out when the next frame is due, or the heart's, and when it was last told to.
   @timer : Void*
+  @armed : Float64 = 0.0
+  @life : Life = Life.new
+  # When the heart is to be looked at again.
+  @stir_at : Float64 = Float64::INFINITY
   @focused : Bool = true
   @title : String = ""
   @store : Store

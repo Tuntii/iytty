@@ -4,6 +4,9 @@
 
 module iytty/clusters
 
+import std/text
+import std/unicode::{Unicode}
+
 FIRST = 0x110000_u32
 # Marks on one character; more are dropped.
 pub MAX_MARKS = 8
@@ -21,6 +24,9 @@ pub class Clusters
   def initialize
     @texts = [] of String
     @numbers = {} of String => UInt32
+    @letters = [] of UInt32
+    @lasts = [] of UInt32
+    @joined = {} of UInt64 => UInt32
   end
 
   # What a cell's number stands for.
@@ -30,31 +36,42 @@ pub class Clusters
 
   # The same without its marks.
   pub def letter(cp : UInt32) : UInt32
-    text(cp).each_char { |c| return c.ord.to_u32 } if cluster?(cp)
-    cp
+    cluster?(cp) ? @letters[(cp - FIRST).to_i] : cp
   end
 
   # Its last mark, or itself.
   pub def last(cp : UInt32) : Int32
-    text(cp).each_char { |c| cp = c.ord.to_u32 } if cluster?(cp)
-    cp.to_i
+    (cluster?(cp) ? @lasts[(cp - FIRST).to_i] : cp).to_i
   end
 
-  # The number of that character with one more mark, up to so many; its own if there is no
-  # room.
+  # That character with one more mark, up to so many: the one that Unicode has for the two, or
+  # else a number for them. Its own if there is no room.
   pub def join(cp : UInt32, mark : Int32, most : Int32 = MAX_MARKS) : UInt32
+    key = cp.to_u64 | mark.to_u64 << 32 | most.to_u64 << 56
+    known = @joined[key]?
+    return known if known
     s = text(cp)
     return cp if s.size > most
     s += mark.chr.to_s
-    known = @numbers[s]?
-    return known if known
-    return cp if @texts.size >= MAX
-    n = FIRST + @texts.size.to_u32
-    @texts << s
-    @numbers[s] = n
+    one = cluster?(cp) ? s : Unicode.normalize(s)
+    n = one.size == 1 ? one.chars[0].ord.to_u32 : @numbers[s]?
+    unless n
+      return cp if @texts.size >= MAX
+      n = FIRST + @texts.size.to_u32
+      @texts << s
+      @letters << letter(cp)
+      @lasts << mark.to_u32
+      @numbers[s] = n
+    end
+    @joined[key] = n
     n
   end
 
   @texts : Array(String)
   @numbers : Hash(String, UInt32)
+  # By number: the first and the last character.
+  @letters : Array(UInt32)
+  @lasts : Array(UInt32)
+  # What came of a character, a mark and how many there may be: emoji come again and again.
+  @joined : Hash(UInt64, UInt32)
 end
