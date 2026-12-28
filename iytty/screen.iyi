@@ -55,6 +55,7 @@ pub class Screen
     @spare = Slice(Int32).new(@rows, 0)
     @span = @rows
     @used = Slice(Int32).new(@rows, 0)
+    @old = Slice(Int32).new(@rows, 0)
     @wrapped = Slice(Bool).new(@rows, false)
     @dirty = Slice(Bool).new(@rows, true)
   end
@@ -66,8 +67,18 @@ pub class Screen
     @rows = 0
   end
 
-  # Where row r is in @cells, in rows.
+  # Where row r is in @cells, in rows; what is left there of a row that scrolled off goes.
   def at(r : Int32) : Int32
+    i = place(r)
+    if @old[i] > @used[i]
+      clear(@cells.to_unsafe + i &* @cols, @used[i], @old[i], Cell.new)
+      @old[i] = 0
+    end
+    i
+  end
+
+  # The same, with what is left there.
+  def place(r : Int32) : Int32
     raise "row #{r} of #{@rows}" if r < 0 || r >= @rows
     i = r &- @from
     return @index[r] if i < 0 || i >= @span
@@ -132,10 +143,11 @@ pub class Screen
   # cursor ends behind them, which may be past the last column. Stops at what is not a
   # whole character with cells of its own, or does not fit. Answers where in p that is.
   pub def write(p : UInt8*, i : Int32, n : Int32, attr : UInt32, fg : UInt32, bg : UInt32) : Int32
-    r = at(@y)
+    r = @x > @used[place(@y)] ? at(@y) : place(@y)
     line = @cells.to_unsafe + r &* @cols
     from = x = @x
-    cut = x > 0 && x < @cols && line[x].attr & TAIL != 0
+    used = @used[r]
+    cut = x > 0 && x < used && line[x].attr & TAIL != 0
     # A cell as two words: the character and flags, and the colours.
     words = line.as(UInt64*)
     high = attr.to_u64 << 32
@@ -175,8 +187,8 @@ pub class Screen
     return i if x == from
     # Halves of two-cell characters whose other half was written over.
     line[from - 1] = Cell.new if cut
-    line[x] = Cell.new if x < @cols && line[x].attr & TAIL != 0
-    @used[r] = x if x > @used[r]
+    line[x] = Cell.new if x < used && line[x].attr & TAIL != 0
+    @used[r] = x if x > used
     @dirty[@y] = true
     @x = x
     i
@@ -265,12 +277,14 @@ pub class Screen
     plain = blank.fg | blank.bg == 0
     ring(top, bottom) if top < bottom
     n.times do
-      gone = at(up ? top : bottom)
+      gone = place(up ? top : bottom)
       if top < bottom
         @first = up ? @first &+ 1 : @first &+ @span &- 1
         @first &-= @span if @first >= @span
       end
-      clear(@cells.to_unsafe + gone &* @cols, 0, plain ? @used[gone] : @cols, blank)
+      # What comes next is most often written over the old text: `at` clears what is left.
+      @old[gone] = @used[gone] if @used[gone] > @old[gone]
+      clear(@cells.to_unsafe + gone &* @cols, 0, @cols, blank) unless plain
       @used[gone] = plain ? 0 : @cols
       @wrapped[gone] = false
     end
@@ -280,7 +294,7 @@ pub class Screen
   # Rows top..bottom turn as a ring from now on, so that scrolling them moves nothing.
   def ring(top : Int32, bottom : Int32) : Nil
     return if top == @from && bottom &- top &+ 1 == @span
-    @rows.times { |r| @spare[r] = at(r) } if @first != 0
+    @rows.times { |r| @spare[r] = place(r) } if @first != 0
     @index, @spare = @spare, @index if @first != 0
     @first = 0
     @from = top
@@ -409,6 +423,8 @@ pub class Screen
   @span : Int32
   # By row in @cells, as is @wrapped: its cells from here on are blank.
   @used : Slice(Int32)
+  # By row in @cells: from @used up to here is text of a row that scrolled off.
+  @old : Slice(Int32)
   @wrapped : Slice(Bool)
   # By row on screen, next to @moved_from..@moved_to; @all is every one.
   @dirty : Slice(Bool)
