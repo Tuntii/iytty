@@ -9,13 +9,26 @@ pub UNDERLINE = 0x08_u32
 pub INVERSE   = 0x10_u32
 pub STRIKE    = 0x20_u32
 pub HIDDEN    = 0x40_u32
+pub OVERLINE  = 0x80_u32
 # The left half of a two-cell character, and its right half (which holds no character).
 pub WIDE = 0x100_u32
 pub TAIL = 0x200_u32
 # A cell at a row's end that holds nothing, not even a space: a two-cell character did
 # not fit there, and the text goes on in the next row.
 pub PAD = 0x400_u32
-# From this bit on the number of the link that the text is, or 0; 15 bits of it.
+# How the line under it looks: none of these is a plain one.
+pub KIND_AT = 11
+pub KIND    = 0x3800_u32
+pub DOUBLE  = 0x0800_u32
+pub CURLY   = 0x1000_u32
+pub DOTTED  = 0x1800_u32
+pub DASHED  = 0x2000_u32
+# The first cell of a line that a shell read a command from.
+pub PROMPT = 0x4000_u32
+# Everything there is but what a cell is half of, and links.
+pub STYLES = 0x78FF_u32
+# From this bit on the number that Links has for where the text leads and the colour of the
+# line under it, or 0; 15 bits of it.
 pub LINK_AT = 16
 pub LINK    = 0x7FFF0000_u32
 
@@ -35,9 +48,10 @@ pub struct Cell
 
   # Draws nothing but the default background.
   pub def blank? : Bool
-    (@cp == 0 || @cp == 32) && @bg == 0 && @attr & (UNDERLINE | INVERSE | STRIKE) == 0
+    (@cp == 0 || @cp == 32) && @bg == 0 && @attr & (UNDERLINE | OVERLINE | INVERSE | STRIKE) == 0
   end
 
+  # But for the lines.
   pub def same_look?(o : Cell) : Bool
     @fg == o.fg && @bg == o.bg && (@attr ^ o.attr) & 0xFF == 0
   end

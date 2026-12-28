@@ -7,7 +7,10 @@ module iytty/clusters
 FIRST = 0x110000_u32
 # Marks on one character; more are dropped.
 pub MAX_MARKS = 8
-# Different ones a terminal keeps, a few MB of them; more lose their marks.
+# The same for one of two cells: the longest emoji have ten parts.
+pub MAX_PARTS = 15
+# Different ones a terminal keeps, a few MB of them; more lose their marks. The scrollback
+# has room for numbers below 0x140000.
 MAX = 65_536
 
 pub def cluster?(cp : UInt32) : Bool
@@ -31,10 +34,17 @@ pub class Clusters
     cp
   end
 
-  # The number of that character with one more mark; its own if there is no room.
-  pub def join(cp : UInt32, mark : Int32) : UInt32
+  # Its last mark, or itself.
+  pub def last(cp : UInt32) : Int32
+    text(cp).each_char { |c| cp = c.ord.to_u32 } if cluster?(cp)
+    cp.to_i
+  end
+
+  # The number of that character with one more mark, up to so many; its own if there is no
+  # room.
+  pub def join(cp : UInt32, mark : Int32, most : Int32 = MAX_MARKS) : UInt32
     s = text(cp)
-    return cp if s.size > MAX_MARKS
+    return cp if s.size > most
     s += mark.chr.to_s
     known = @numbers[s]?
     return known if known

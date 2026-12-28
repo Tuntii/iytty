@@ -2,7 +2,7 @@
 
 module test/command_test
 
-import iytty/command::{command, parts, places, program, called, prompt_folder, SHELL}
+import iytty/command::{address_folder, command, parts, places, program, called, prompt_folder, SHELL}
 import test/helper::*
 
 [
@@ -66,3 +66,25 @@ home = "C:\\Users\\ada"
   {"C:\\Users> ", nil},
   {"PS ", nil},
 ].each { |c| expect_eq prompt_folder(c[0]), c[1], "the folder in #{c[0]}" }
+
+# Shells tell their folder as an address.
+[
+  {"file:///C:/Users", "C:\\Users"},
+  {"file://PC/C:/a%20b/%C3%BC", "C:\\a b\\ü"},
+  {"file://pc/mnt/d/src/", "D:\\src"},
+  {"file://localhost/c/src", "C:\\src"},
+  {"file:///mnt/c", "C:\\"},
+  {"file://pc/100%/x", nil},
+  {"file:///C:/100%", "C:\\100%"},
+  {"file://pc/home/me", nil},
+  {"file://pc/mnt/wsl/x", nil},
+  {"file://server/c/src", nil},
+  {"file://pc", nil},
+  {"file://pc/", nil},
+  {"file:///C:/a%22b", nil},
+  {"file:///C:/a%5C..%5Cb", nil},
+  {"file:///C:/a%00b", nil},
+  {"file:///C:/%FF", nil},
+  {"file:///C:/a:b", nil},
+  {"https://pc/c/src", nil},
+].each { |c| expect_eq address_folder(c[0], "PC"), c[1], c[0] }
