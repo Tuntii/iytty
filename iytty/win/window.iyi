@@ -29,6 +29,7 @@ import iytty/win/font::{fail, Font}
 import iytty/win/renderer::{Renderer}
 import iytty/win/shadow::{Shadow}
 import iytty/win/store::{Store, SYSTEM}
+import iytty/win/notice::{Notice, TOLD}
 import iytty/win/taskbar::{Taskbar}
 import iytty/win/tabs::{Tabs, Pane, CLOSING_MS}
 import iytty/win/view::{View}
@@ -57,6 +58,7 @@ lib ::LibIytty
   fun MessageBeep(kind : UInt32) : Int32
   fun FlashWindow(hwnd : Void*, on : Int32) : Int32
   fun SetForegroundWindow(hwnd : Void*) : Int32
+  fun GetForegroundWindow : Void*
   fun GetSystemMetrics(index : Int32) : Int32
   fun GetSystemMetricsForDpi(index : Int32, dpi : UInt32) : Int32
   fun GetDpiForSystem : UInt32
@@ -171,6 +173,8 @@ SOON_MS = 1.0
 HOLD_MS = 100
 # Between two rings of the bell.
 QUIET_MS = 200.0
+# And between two notifications.
+TELL_MS = 1000.0
 # How long the settings' folder has to be still before they are read, in ms: editors write in
 # steps.
 STILL_MS = 60.0
@@ -532,6 +536,7 @@ pub class Window
       close(done)
       @renderer.note = said(why) if why
     end
+    @notice.hide(@hwnd)
     @tabs.close_all(10.0)
     # Hiding takes longer than the end of a program that is gone, so only while one is not.
     LibWin.ShowWindow(@hwnd, SW_HIDE) if @tabs.closing?
@@ -556,6 +561,8 @@ pub class Window
     @tabs.all.each do |h|
       text = h.console.term.take_copied
       clip(text) if text
+      said = h.console.term.take_notice
+      notify(h, said) if said
       next unless h.console.term.bell
       h.console.term.bell = false
       ring
@@ -587,6 +594,38 @@ pub class Window
     return if p == @progress
     @progress = p
     @taskbar.show(@hwnd, p[0], p[1])
+  end
+
+  # A program has something to tell. Whoever looks at it sees what it writes, too.
+  def notify(h : Host, said : Tuple(String, String)) : Nil
+    # Not @focused: Windows can leave the keyboard with a window that is put away.
+    here = LibIytty.GetForegroundWindow == @hwnd
+    return if !@s.notifications || said[1].empty? || now < @tell_from || (here && h.object_id == host.object_id)
+    @tell_from = now + TELL_MS
+    @teller = h
+    i = icon(SM_CXICON, LibIytty.GetDpiForSystem)
+    title = [said[0], h.console.term.title, "iytty"].find { |t| !t.empty? }
+    @notice.show(@hwnd, i, title || "", said[1])
+    # Windows has one of its own.
+    LibIytty.DestroyIcon(i)
+    LibIytty.FlashWindow(@hwnd, 1) if @s.flash && !here
+  end
+
+  # The notification was clicked, or is gone: NIN_BALLOONUSERCLICK, HIDE, TIMEOUT
+  def noticed(what : Int64) : Nil
+    return unless what == 0x405 || what == 0x403 || what == 0x404
+    h = @teller
+    @teller = nil
+    i = h && what == 0x405 ? @tabs.index(h) : nil
+    if i
+      # As long as the click counts as this window's.
+      LibIytty.SetForegroundWindow(@hwnd)
+      LibWin.ShowWindow(@hwnd, SW_RESTORE) if LibIytty.IsIconic(@hwnd) != 0
+    end
+    @notice.hide(@hwnd)
+    return unless h && i
+    show(i)
+    @tabs.tab.panes.each { |p| enter(p.number) if p.host.object_id == h.object_id }
   end
 
   # A program rang. A file with thousands of bells is heard as a few.
@@ -741,6 +780,9 @@ pub class Window
       return 0_i64
     when WM_EXITSIZEMOVE
       LibIytty.KillTimer(@hwnd, 1_u64)
+      return 0_i64
+    when TOLD
+      noticed(lp & 0xFFFF)
       return 0_i64
     when WM_TIMER
       work
@@ -1764,6 +1806,10 @@ pub class Window
   # user32's IsWindowArranged, where Windows has it.
   @arranged : Void* = null
   @taskbar : Taskbar = Taskbar.new
+  @notice : Notice = Notice.new
+  # Whose it is, and when there may be another.
+  @teller : Host? = nil
+  @tell_from : Float64 = 0.0
   # As the taskbar has it.
   @progress : Tuple(Progress, Int32) = {Progress::None, 0}
   # The window's corners are cut off.
