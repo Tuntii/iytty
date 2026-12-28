@@ -53,6 +53,7 @@ lib ::LibIytty
   fun SetTimer(hwnd : Void*, id : UInt64, ms : UInt32, callback : Void*) : UInt64
   fun KillTimer(hwnd : Void*, id : UInt64) : Int32
   fun VkKeyScanW(unit : UInt16) : Int16
+  fun ToUnicode(key : UInt32, scan : UInt32, state : UInt8*, to : UInt16*, room : Int32, flags : UInt32) : Int32
   fun MessageBeep(kind : UInt32) : Int32
   fun FlashWindow(hwnd : Void*, on : Int32) : Int32
   fun SetForegroundWindow(hwnd : Void*) : Int32
@@ -364,6 +365,7 @@ pub class Window
   def ready(h : Host) : Nil
     h.console.history = @s.history
     h.console.input.slash = LibIytty.VkKeyScanW(0x2F_u16).to_i & 0xFF
+    h.console.input.signs = ->(vk : Int32, shift : Bool) { sign(vk, shift) }
     h.console.defaults(@s.colours, @s.shape)
   end
 
@@ -1510,6 +1512,16 @@ pub class Window
     LibWin.GetKeyState(vk) < 0
   end
 
+  # What a key types by the keyboard's layout; 0 for nothing.
+  def sign(vk : Int32, shift : Bool) : Int32
+    state = StaticArray(UInt8, 256).new(0_u8)
+    state[VK_SHIFT] = 0x80_u8 if shift
+    to = StaticArray(UInt16, 4).new(0_u16)
+    # 4: an accent that waits for its letter goes on waiting.
+    n = LibIytty.ToUnicode(vk.to_u32, 0_u32, state.to_unsafe, to.to_unsafe, 4, 4_u32)
+    n == 0 || to[0] < 0x20 ? 0 : to[0].to_i
+  end
+
   # A key's message. False if it is for Windows: it goes the usual way then.
   def key(msg : LibWin::Msg) : Bool
     vk = msg.wparam.to_i
@@ -1545,10 +1557,11 @@ pub class Window
     extra = msg.lparam >> 24 & 1 != 0 ? ENHANCED : 0_u32
     r = Record.key(down, vk, scan, unit, held | extra, Math.max((msg.lparam & 0xFFFF).to_i, 1))
     # Shift, Ctrl and Alt alone leave the view where it is.
+    again = down && msg.lparam >> 30 & 1 != 0
     if down && (vk < 0x10 || vk > 0x12)
-      typed(r)
+      typed(r, again)
     elsif @find.nil? || (vk >= 0x10 && vk <= 0x12)
-      console.key(r)
+      console.key(r, again)
     end
     more.each { |u| typed(Record.key(true, 0, 0, u, 0_u32)) }
     true
@@ -1611,7 +1624,7 @@ pub class Window
     all
   end
 
-  def typed(r : Record) : Nil
+  def typed(r : Record, again : Bool = false) : Nil
     return if @renderer.question
     f = @find
     if f
@@ -1622,7 +1635,7 @@ pub class Window
     end
     newest
     host.entered(now) if r.vk == 0x0D && r.down?
-    console.key(r)
+    console.key(r, again)
   end
 
   # Where the next letter goes, and how wide and high it is there.

@@ -114,6 +114,8 @@ pub class Input
   property skip_release : Bool = false
   # The key / is on, by the keyboard's layout.
   property slash : Int32 = 0xBF
+  # What a key types by the keyboard's layout, alone or with Shift; 0 for nothing.
+  property signs : Proc(Int32, Bool, Int32) = ->(vk : Int32, shift : Bool) { 0 }
 
   def initialize
     @records = Deque(Record).new
