@@ -148,6 +148,9 @@ pub class Term
   property clustered : Bool = true
   # The colours in use, as in `COLOURS`; programs may change them.
   getter palette : Array(UInt32) = COLOURS.dup
+  # Whether the shell marks its prompts (OSC 133) and whether a command is currently running.
+  getter prompts : Bool = false
+  getter command_active : Bool = false
 
   def initialize(cols : Int32, rows : Int32, scrollback : Int32 = 10_000, @clusters : Clusters = Clusters.new)
     cols = cols.clamp(MIN_COLS, MAX_COLS)
@@ -1269,6 +1272,7 @@ pub class Term
 
   def reset : Nil
     soft_reset
+    @prompts = false
     @s = @main
     @on_alt = false
     @view = 0
@@ -1286,6 +1290,7 @@ pub class Term
 
   def soft_reset : Nil
     plain_keys
+    @command_active = false
     @attr = @fg = @bg = 0_u32
     use_sets(ASCII, false)
     @s.saved = Saved.new
@@ -1366,9 +1371,17 @@ pub class Term
       when "A"
         surface if @deep
         @prompts = true
+        @command_active = false
         @prompt_at = @scrollback.next + @s.y
-      when "B", "C" then prompted
-      when "D"      then @code = words.size > 2 ? words[2].to_i? : nil
+      when "B"
+        prompted
+        @command_active = false
+      when "C"
+        prompted
+        @command_active = true
+      when "D"
+        @command_active = false
+        @code = words.size > 2 ? words[2].to_i? : nil
       end
     when "52" then copied(words[2]) if words.size == 3
     end

@@ -202,6 +202,11 @@ expect_eq term(5, 3, "eski\r\nPS C:\\ab> dir\e[2D").line_so_far, "PS C:\\ab> d",
 expect_eq term(5, 3).line_so_far, "", "or nothing"
 t = term(5, 5, "\e]133;A\a\e]133;D;2\a")
 expect_eq({t.take_code, t.take_code}, {2, nil}, "and how a command ended")
+expect_eq({t.prompts, t.command_active}, {true, false}, "prompt state after D")
+feed(t, "\e]133;C\a")
+expect_eq t.command_active, true, "command active after C"
+feed(t, "\e]133;D;0\a")
+expect_eq({t.command_active, t.take_code}, {false, 0}, "command finished")
 expect_eq term(5, 5, "\e]133;D\a\e]133;D;x\a\e]133\a").take_code, nil, "or not how"
 expect_eq text(term(9, 1, "a\e]0;x\e[1mb")), "ab", "a string cut off by a sequence"
 expect_eq text(term(9, 1, "\e(0lqk\e(Bq")), "┌─┐q", "line drawing"

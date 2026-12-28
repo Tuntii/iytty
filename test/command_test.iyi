@@ -57,7 +57,9 @@ home = "C:\\Users\\ada"
   {"clusters.iyi (iytty) - VIM", "C:\\a", {"clusters.iyi (iytty) - VIM", ""}, "a program's title"},
   {"Administrator: çay", "C:\\a", {"çay", ""}, "without who runs it"},
   {"cmd.exe", nil, {"cmd", ""}, "no folder"},
-].each { |c| expect_eq called(c[0], "cmd", c[1], home), c[2], c[3] }
+  {"", "/home/ada/poise", {"Ubuntu", "poise"}, "a POSIX folder"},
+  {"", "/", {"Ubuntu", "/"}, "the POSIX root"},
+].each { |c| expect_eq called(c[0], c[1] == "/home/ada/poise" || c[1] == "/" ? "Ubuntu" : "cmd", c[1], home), c[2], c[3] }
 [
   {"PS C:\\Users\\ada> ", "C:\\Users\\ada"},
   {"PS D:\\çay ocağı> git st", "D:\\çay ocağı"},

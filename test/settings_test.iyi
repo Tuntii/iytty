@@ -126,8 +126,8 @@ french = {0x1BB, 0x36}
 end
 
 # Shells.
-s = read("shell = wsl.exe ~ -d Debian\nstart-folder = \"C:\\a b\"\nhistory = 0\nbell = flash, sound")
-expect_eq({s.shell, s.start_folder, s.history, s.sound, s.flash}, {"wsl.exe ~ -d Debian", "C:\\a b", 0, true, true}, "all of it")
+s = read("shell = wsl.exe ~ -d Debian\nstart-folder = \"C:\\a b\"\nwsl-distro = \"Ubuntu 24.04\"\nwsl-start-folder = \"/home/me/proj\"\nhistory = 0\nbell = flash, sound")
+expect_eq({s.shell, s.start_folder, s.wsl_distro, s.wsl_start_folder, s.history, s.sound, s.flash}, {"wsl.exe ~ -d Debian", "C:\\a b", "Ubuntu 24.04", "/home/me/proj", 0, true, true}, "all of it")
 s = read("bell = sound")
 expect_eq({s.sound, s.flash}, {true, false}, "a sound alone")
 expect_eq({read("").confirm_close, read("").confirm_paste, read("confirm-close = off").confirm_close, read("confirm-paste = off").confirm_paste}, {true, true, false, false}, "it asks unless told not to")

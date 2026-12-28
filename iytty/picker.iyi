@@ -1,0 +1,283 @@
+# A chooser for installed WSL distributions (centered) or a Windows Terminal-style
+# profile dropdown (anchored below/above the bar's menu button).
+
+module iytty/picker
+
+import std/enumerable
+import std/float
+import std/math::{Math}
+import iytty/palette::{light?, NONE}
+import iytty/question::{Area}
+import iytty/settings::{BarColours, Settings}
+import iytty/shapes::*
+import iytty/wsl::{Distro}
+
+PAD       = 16.0
+MENU_PAD  =  8.0
+HEART     = 26.0
+NEXT      = 12.0
+LINE      = 20.0
+ROW_H     = 32.0
+ROW_GAP   =  4.0
+ABOVE     = 12.0
+BUTTON    = 30.0
+SMALL     = 84.0
+LEAST     = 360.0
+MENU_MIN  = 250.0
+MOST      = 520.0
+EDGE      =  4.0
+MAX_SHOWN =  9
+
+WHITE = 0xFFFFFFFF_u32
+
+# An entry in the picker or profile dropdown.
+pub struct Choice
+  getter name : String
+  getter tag : String
+  getter command : String
+  getter wsl : Bool
+  getter distro : String?
+  getter default : Bool
+
+  def initialize(@name : String, @tag : String, @command : String = "", @wsl : Bool = false, @distro : String? = nil, @default : Bool = false)
+  end
+end
+
+pub class Picker
+  getter distros : Array(Distro)
+  getter choices : Array(Choice)
+  getter anchor : Tuple(Float64, Float64)? = nil
+  getter bottom : Bool = false
+  getter note : String = ""
+  getter box : Area = Area.new(0.0, 0.0, 0.0, 0.0)
+  getter rows : Array(Area) = [] of Area
+  getter button : Area = Area.new(0.0, 0.0, 0.0, 0.0)
+  property at : Int32 = 0
+  # 0...rows.size for a row, -1 for Cancel, nil for none.
+  property hot : Int32? = nil
+  property held : Bool = false
+  getter shown : Int32 = 0
+  getter offset : Int32 = 0
+
+  def initialize(@distros : Array(Distro))
+    @choices = @distros.map { |d| Choice.new(d.name, "WSL #{d.version}", "", true, d.name, d.default) }
+  end
+
+  def initialize(@choices : Array(Choice), @anchor : Tuple(Float64, Float64)? = nil, @bottom : Bool = false, @note : String = "")
+    @distros = [] of Distro
+  end
+
+  pub def dropdown? : Bool
+    !@anchor.nil?
+  end
+
+  # What a key does: -1 closes, 0...choices.size chooses that entry, nil stays open.
+  pub def key(vk : Int32) : Int32?
+    case vk
+    when 0x1B then -1
+    when 0x0D, 0x20
+      @choices.empty? ? -1 : @at
+    when 0x26, 0x28, 0x09
+      return nil if @choices.empty?
+      step = vk == 0x26 ? @choices.size - 1 : 1
+      @at = (@at + step) % @choices.size
+      scroll_into_view
+      nil
+    else
+      n = vk >= 0x31 && vk <= 0x39 ? vk - 0x31 : vk >= 0x61 && vk <= 0x69 ? vk - 0x61 : -1
+      return n if n >= 0 && n < @choices.size
+      nil
+    end
+  end
+
+  # Scrolls the visible window by `notches` (positive scrolls up toward earlier entries).
+  pub def scroll(notches : Int32) : Nil
+    return if @shown <= 0 || @choices.size <= @shown || notches == 0
+    @offset = (@offset - notches).clamp(0, @choices.size - @shown)
+  end
+
+  def scroll_into_view : Nil
+    return if @shown <= 0
+    @offset = @at if @at < @offset
+    @offset = @at - @shown + 1 if @at >= @offset + @shown
+  end
+
+  # Which part is there: 0...shown for a visible row, -1 for Cancel (when modal), or nil.
+  pub def over(x : Int32, y : Int32) : Int32?
+    return -1 if !dropdown? && @button.has?(x, y)
+    @rows.each_with_index { |r, i| return i if r.has?(x, y) }
+    nil
+  end
+
+  # The distribution at visible row i, or nil.
+  pub def distro_at(visible : Int32) : Distro?
+    @distros[@offset + visible]?
+  end
+
+  # The entry at index `idx`, or nil.
+  pub def choice_at(idx : Int32) : Choice?
+    @choices[idx]?
+  end
+
+  pub def lay(@s : Settings, k : Float64, w : Int32, h : Int32, & : String -> Int32) : Nil
+    @k = k
+    if anchor = @anchor
+      lay_dropdown(anchor, k, w, h) { |s| yield s }
+      return
+    end
+
+    side = @s.heart ? (HEART + NEXT) * k : 0.0
+    @cancel_w = (yield "Cancel").to_f64
+    btn_w = Math.max(@cancel_w + 28 * k, SMALL * k)
+    title = @choices.empty? ? "No WSL distribution found" : "Open WSL"
+    hint = @choices.empty? ? "Run wsl --install in a terminal to add one." : "Enter: new tab   Shift+Enter: split pane"
+    text_w = Math.max((yield title).to_f64, (yield hint).to_f64)
+    @choices.each_with_index do |c, i|
+      left = row_label(c, i)
+      text_w = Math.max(text_w, (yield left).to_f64 + (yield c.tag).to_f64 + 40 * k)
+    end
+    wide = (text_w + side + 2 * PAD * k).clamp(LEAST * k, MOST * k)
+    wide = Math.min(wide, w - 2 * EDGE * k)
+
+    if @choices.empty?
+      @shown = 0
+      high = Math.min((2 * PAD + 2 * LINE + ABOVE + BUTTON) * k, h - 2 * EDGE * k)
+    else
+      fixed = (2 * PAD + LINE + LINE + ABOVE + BUTTON) * k + 14 * k
+      fit = ((h - 2 * EDGE * k - fixed) / ((ROW_H + ROW_GAP) * k)).floor.to_i
+      @shown = fit.clamp(0, Math.min(@choices.size, MAX_SHOWN))
+      scroll_into_view
+      high = Math.min(fixed + @shown * (ROW_H + ROW_GAP) * k, h - 2 * EDGE * k)
+    end
+
+    @box = Area.new(((w - wide) / 2).floor, ((h - high) / 2).floor, wide.round, high.round)
+    x0 = @box.x + PAD * k + side
+    rw = Math.max(@box.x + @box.w - PAD * k - x0, 40.0)
+    ry = @box.y + (PAD + LINE + 8) * k
+    @rows = Array(Area).new(@shown) do |i|
+      Area.new(x0, ry + i * (ROW_H + ROW_GAP) * k, rw, ROW_H * k)
+    end
+    @button = Area.new(@box.x + @box.w - PAD * k - btn_w, @box.y + @box.h - (PAD + BUTTON) * k, btn_w, BUTTON * k)
+  end
+
+  def lay_dropdown(anchor : Tuple(Float64, Float64), k : Float64, w : Int32, h : Int32, & : String -> Int32) : Nil
+    footer = dropdown_footer
+    text_w = footer.empty? ? 0.0 : (yield footer).to_f64 + 16 * k
+    @choices.each_with_index do |c, i|
+      left = row_label(c, i)
+      text_w = Math.max(text_w, (yield left).to_f64 + (yield c.tag).to_f64 + 44 * k)
+    end
+    wide = (text_w + 2 * MENU_PAD * k).clamp(MENU_MIN * k, MOST * k)
+    wide = Math.min(wide, Math.max(w - 2 * EDGE * k, 40.0))
+
+    foot_h = footer.empty? ? 0.0 : LINE * k + 2 * k
+    fixed = 2 * MENU_PAD * k + foot_h
+    room_h = @bottom ? anchor[1] - 2 * EDGE * k : h - anchor[1] - 2 * EDGE * k
+    fit = ((room_h - fixed) / ((ROW_H + ROW_GAP) * k)).floor.to_i
+    @shown = fit.clamp(0, Math.min(@choices.size, MAX_SHOWN))
+    scroll_into_view
+    high = Math.min(fixed + @shown * (ROW_H + ROW_GAP) * k, Math.max(h - 2 * EDGE * k, 40.0))
+
+    bx = (anchor[0] - wide).clamp(EDGE * k, Math.max(w - wide - EDGE * k, EDGE * k))
+    by = if @bottom
+           (anchor[1] - high - 2 * k).clamp(EDGE * k, Math.max(h - high - EDGE * k, EDGE * k))
+         else
+           (anchor[1] + 2 * k).clamp(EDGE * k, Math.max(h - high - EDGE * k, EDGE * k))
+         end
+
+    @box = Area.new(bx.floor, by.floor, wide.round, high.round)
+    x0 = @box.x + MENU_PAD * k
+    rw = Math.max(@box.w - 2 * MENU_PAD * k, 40.0)
+    ry = @box.y + MENU_PAD * k
+    @rows = Array(Area).new(@shown) do |i|
+      Area.new(x0, ry + i * (ROW_H + ROW_GAP) * k, rw, ROW_H * k)
+    end
+    @button = Area.new(0.0, 0.0, 0.0, 0.0)
+  end
+
+  def dropdown_footer : String
+    @note.empty? ? "Click/Enter: tab   Shift: split" : @note
+  end
+
+  def row_label(c : Choice, i : Int32) : String
+    prefix = i < 9 ? "#{i + 1}  " : "   "
+    c.default ? "#{prefix}#{c.name} (default)" : "#{prefix}#{c.name}"
+  end
+
+  pub def draw(c : Canvas, & : String, Float64, Float64, Float64, UInt32 -> Nil) : Nil
+    p = @s.bar
+    k = @k
+    b = @box
+    r = Math.min((dropdown? ? @s.pane_radius : @s.tab_radius) * k, b.h / 2)
+    line = Math.max(k.round, 1.0)
+    c.round(b.x, b.y, b.w, b.h, r, p.edge)
+    c.round(b.x + line, b.y + line, b.w - 2 * line, b.h - 2 * line, Math.max(r - line, 0.0), p.tab)
+
+    if dropdown?
+      draw_rows(c, p, k) { |s, x, y, w, colour| yield s, x, y, w, colour }
+      foot = dropdown_footer
+      if !foot.empty?
+        fx = b.x + (MENU_PAD + 8) * k
+        fy = b.y + b.h - MENU_PAD * k - LINE * k / 2
+        fw = Math.max(b.w - 2 * (MENU_PAD + 8) * k, 1.0)
+        yield foot, fx, fy, fw, p.text
+      end
+      return
+    end
+
+    x = b.x + PAD * k
+    y = b.y + (PAD + LINE / 2) * k
+    if @s.heart
+      c.heart(x, y - HEART / 2 * k, HEART * k, @s.faces[0], p.heart, p.inside, p.eyes)
+      x += (HEART + NEXT) * k
+    end
+    room = Math.max(b.x + b.w - PAD * k - x, 1.0)
+
+    if @choices.empty?
+      yield "No WSL distribution found", x, y, room, p.tab_text
+      yield "Run wsl --install in a terminal to add one.", x, y + LINE * k, room, p.text
+    else
+      yield "Open WSL", x, y, room, p.tab_text
+      draw_rows(c, p, k) { |s, rx, ry, rw, colour| yield s, rx, ry, rw, colour }
+      hint_y = @button.y + @button.h / 2
+      hint_w = Math.max(@button.x - 8 * k - x, 1.0)
+      yield "Enter: tab   Shift+Enter: split", x, hint_y, hint_w, p.text
+    end
+
+    # Cancel button.
+    o = @button
+    c_under = @choices.empty? ? p.heart : blend(p.tab, p.tab_text, 30_u32)
+    c_over = @choices.empty? ? (light?(p.heart) ? NONE : WHITE) : p.tab_text
+    c_under = blend(c_under, c_over, 30_u32) if @hot == -1
+    c.round(o.x, o.y, o.w, o.h, Math.min(@s.tab_radius * k, o.h / 2), c_under)
+    w = Math.min(@cancel_w, o.w)
+    yield (@choices.empty? ? "Close" : "Cancel"), o.x + (o.w - w) / 2, o.y + o.h / 2, w, c_over
+  end
+
+  def draw_rows(c : Canvas, p : BarColours, k : Float64, & : String, Float64, Float64, Float64, UInt32 -> Nil) : Nil
+    @rows.each_with_index do |o, i|
+      idx = @offset + i
+      ch = @choices[idx]?
+      next unless ch
+      selected = idx == @at
+      hovered = @hot == i
+      if selected || hovered
+        under = selected ? p.heart : blend(p.tab, p.tab_text, 28_u32)
+        under = blend(under, WHITE, 24_u32) if selected && hovered
+        c.round(o.x, o.y, o.w, o.h, Math.min(@s.tab_radius * k, o.h / 2), under)
+      end
+      over = selected ? (light?(p.heart) ? NONE : WHITE) : p.tab_text
+      sub = selected ? over : p.text
+      mid = o.y + o.h / 2
+      pad_in = 10 * k
+      tag_w = Math.min(54 * k, o.w / 3)
+      name_w = Math.max(o.w - 2 * pad_in - tag_w - 8 * k, 1.0)
+      yield row_label(ch, idx), o.x + pad_in, mid, name_w, over
+      yield ch.tag, o.x + o.w - pad_in - tag_w, mid, tag_w, sub
+    end
+  end
+
+  @s : Settings = Settings.new
+  @k : Float64 = 1.0
+  @cancel_w : Float64 = 0.0
+end

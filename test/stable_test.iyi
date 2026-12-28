@@ -21,7 +21,7 @@ STAY = ("theme background foreground cursor-color cursor-text-color selection-ba
   "title-font-size tab-position window-radius tab-radius heart heart-color heart-idle " \
   "heart-busy heart-failed pane-style pane-unfocused-opacity pane-padding-x pane-padding-y " \
   "pane-border-color pane-gap pane-radius pane-focused-border-color window-columns window-rows " \
-  "scroll-bar scroll-bar-width scroll-bar-color find-background shell start-folder history bell notifications confirm-close confirm-paste").split(" ")
+  "scroll-bar scroll-bar-width scroll-bar-color find-background shell start-folder wsl-distro wsl-start-folder history bell notifications confirm-close confirm-paste").split(" ")
 
 KEYS_STAY = [
   {"key-copy", "ctrl+shift+c"},
@@ -59,6 +59,9 @@ KEYS_STAY = [
   {"key-font-smaller", "ctrl+minus"},
   {"key-font-reset", "ctrl+0"},
   {"key-settings", "ctrl+comma"},
+  {"key-wsl-tab", "ctrl+shift+l"},
+  {"key-wsl-split", "alt+shift+l"},
+  {"key-wsl-pick", "ctrl+shift+p"},
 ]
 
 THEMES_STAY = ("iytty iytty-light catppuccin-latte catppuccin-mocha dracula gruvbox-dark gruvbox-light nord " \
@@ -82,12 +85,12 @@ expect_eq THEMES_STAY.reject { |n| THEMES.has_key?(n) }, [] of String, "a theme 
 end
 
 # How names are made.
-OF = ["scroll", "find", "window", "title", "tab", "pane", "heart", "cursor", "selection", "font", "background", "key", "confirm"]
+OF = ["scroll", "find", "window", "title", "tab", "pane", "heart", "cursor", "selection", "font", "background", "key", "confirm", "wsl"]
 BARE = ["theme", "foreground", "line-height", "shell", "start-folder", "history", "bell", "notifications"] + (0..15).map { |i| "color#{i}" }
 KEYS.each do |name, value, _|
   expect BARE.includes?(name) || OF.includes?(name.split("-")[0]), "#{name} does not say what it is of"
   # Colours are what takes one.
-  next if name.starts_with?("color") || !problems("#{name} = #102030").empty? || !problems("#{name} = #fff").empty? || ["title-font", "font", "shell", "start-folder", "theme"].includes?(name)
+  next if name.starts_with?("color") || !problems("#{name} = #102030").empty? || !problems("#{name} = #fff").empty? || ["title-font", "font", "shell", "start-folder", "wsl-distro", "wsl-start-folder", "theme"].includes?(name)
   expect name.ends_with?("color") || name.ends_with?("background") || name.ends_with?("foreground"), "#{name} is a colour"
 end
 puts "stable: ok"

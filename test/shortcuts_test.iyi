@@ -49,7 +49,7 @@ expect_eq (chords(" none ") || [Chord.new(1, 1)]).size, 0, "none"
 expect chords("ctrl+a, b").nil?, "one that is wrong"
 
 # What holds without the settings file.
-expect_eq ACTIONS.size, Action::Settings.value + 1, "each action has a line"
+expect_eq ACTIONS.size, Action::WslPick.value + 1, "each action has a line"
 all = ACTIONS.map { |a| chords(a[1]) || [] of Chord }
 expect all.all? { |c| c.size == 1 }, "all are good"
 seen = [] of Tuple(Int32, Int32, Int32)

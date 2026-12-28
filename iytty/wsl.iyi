@@ -1,0 +1,180 @@
+# Windows Subsystem for Linux (WSL): command parsing, distro names and Linux paths.
+# Knows nothing of Windows itself, so its tests run anywhere.
+
+module iytty/wsl
+
+import std/text
+import iytty/command::{folder?, parts, program}
+
+# An installed WSL distribution.
+pub struct Distro
+  getter name : String
+  getter default : Bool
+  getter version : Int32
+
+  def initialize(@name : String, @default : Bool = false, @version : Int32 = 2)
+  end
+end
+
+# Docker Desktop's internal distributions have no shell for the user.
+pub def internal_distro?(name : String) : Bool
+  low = name.downcase
+  low == "docker-desktop" || low == "docker-desktop-data"
+end
+
+# Whether a command line starts WSL.
+pub def wsl?(line : String) : Bool
+  program(line) == "wsl"
+end
+
+# Splits a command line into arguments, respecting double quotes.
+pub def wsl_tokens(line : String) : Array(String)
+  all = [] of String
+  i = 0
+  n = line.bytesize
+  while i < n
+    while i < n && (line.byte_at(i) == 0x20 || line.byte_at(i) == 0x09)
+      i += 1
+    end
+    break if i >= n
+    token = String.build do |io|
+      quoted = false
+      while i < n
+        b = line.byte_at(i)
+        if b == 0x22
+          quoted = !quoted
+          i += 1
+        elsif !quoted && (b == 0x20 || b == 0x09)
+          break
+        else
+          io.write_byte(b)
+          i += 1
+        end
+      end
+    end
+    all << token
+  end
+  all
+end
+
+# The distribution named with -d or --distribution in a wsl command line, or nil for the
+# default one.
+pub def wsl_distro(line : String) : String?
+  return nil unless wsl?(line)
+  tokens = wsl_tokens(line)
+  i = 1
+  while i < tokens.size
+    t = tokens[i]
+    break if t == "--" || t == "-e" || t == "--exec"
+    if t == "-d" || t == "--distribution"
+      name = tokens[i + 1]?
+      return name && !name.empty? ? name : nil
+    elsif t.starts_with?("--distribution=")
+      name = t[15, t.bytesize - 15]
+      return name.empty? ? nil : name
+    elsif t.starts_with?("-d=")
+      name = t[3, t.bytesize - 3]
+      return name.empty? ? nil : name
+    end
+    i += 1
+  end
+  nil
+end
+
+# Quotes an argument for CreateProcessW if it is empty or contains blanks or quotes.
+pub def quote_arg(s : String) : String
+  return "\"\"" if s.empty?
+  return s unless s.includes?(" ") || s.includes?("\t") || s.includes?("\"")
+  escaped = s.gsub("\"", "\\\"")
+  escaped = "#{escaped}\\" if escaped.ends_with?("\\")
+  "\"#{escaped}\""
+end
+
+# Builds a wsl.exe command line for that distribution and starting folder.
+pub def wsl_command(distro : String? = nil, folder : String? = nil) : String
+  String.build do |io|
+    io << "wsl.exe"
+    if distro && !distro.empty?
+      io << " -d " << quote_arg(distro)
+    end
+    if folder && !folder.empty?
+      io << " --cd " << quote_arg(folder)
+    end
+  end
+end
+
+# Adds --cd <folder> to a wsl command line when it does not already choose a folder or run a command.
+pub def wsl_in_folder(cmd : String, folder : String?) : String
+  return cmd unless folder && !folder.empty?
+  return cmd if cmd.includes?("--cd ") || cmd.includes?(" ~") || cmd.includes?(" -e ") || cmd.includes?(" --exec ") || cmd.includes?(" -- ")
+  "#{cmd} --cd #{quote_arg(folder)}"
+end
+
+# Turns `iytty --wsl` or `iytty --wsl Ubuntu` into a wsl.exe command line, or nil if the
+# command line does not ask for --wsl.
+pub def wsl_cli(args : String, default_distro : String = "") : String?
+  s = args.strip
+  fallback = default_distro.empty? ? nil : default_distro
+  return wsl_command(fallback) if s == "--wsl"
+  if s.starts_with?("--wsl=")
+    name = s[6, s.bytesize - 6].strip
+    tokens = wsl_tokens(name)
+    d = tokens[0]? || ""
+    return wsl_command(d.empty? ? fallback : d)
+  end
+  return nil unless s.starts_with?("--wsl ") || s.starts_with?("--wsl\t")
+  rest = s[5, s.bytesize - 5].strip
+  return wsl_command(fallback) if rest.empty?
+  return "wsl.exe #{rest}" if rest.starts_with?("-")
+  name, tail = parts(rest)
+  tail = tail.strip
+  base = wsl_command(name.empty? ? fallback : name)
+  tail.empty? ? base : "#{base} #{tail}"
+end
+
+# The POSIX folder in an OSC 7 address such as file://pc/home/me/proj, or nil if it is a
+# Windows drive path or on another computer.
+pub def linux_folder(url : String, computer : String) : String?
+  return nil unless url.starts_with?("file://")
+  host, slash, path = url[7, url.bytesize - 7].partition("/")
+  return nil unless slash == "/" && (host.empty? || host.downcase == "localhost" || host.downcase == computer.downcase)
+  raw_parts = path.split("/").reject { |p| p.empty? }
+  return "/" if raw_parts.empty?
+  parts = [] of String
+  raw_parts.each do |p|
+    d = decode_part(p)
+    return nil unless d
+    parts << d
+  end
+  # Drive paths (/C:/... and /mnt/c/...) belong to Windows `address_folder`.
+  first = parts[0]
+  return nil if (first.bytesize == 1 && first.byte_at(0).to_i.chr.ascii_letter?) ||
+                (first.bytesize == 2 && first.ends_with?(":") && first.byte_at(0).to_i.chr.ascii_letter?)
+  if first == "mnt" && parts.size > 1
+    drive = parts[1]
+    drive = drive[0, 1] if drive.bytesize == 2 && drive.ends_with?(":")
+    return nil if drive.bytesize == 1 && drive.byte_at(0).to_i.chr.ascii_letter?
+  end
+  "/#{parts.join("/")}"
+end
+
+def decode_part(s : String) : String?
+  i = 0
+  raw = String.build do |io|
+    while i < s.bytesize
+      b = s.byte_at(i)
+      n = b == 0x25 && i + 2 < s.bytesize ? s[i + 1, 2].to_i?(16) : nil
+      io.write_byte(n ? n.to_u8 : b)
+      i += n ? 3 : 1
+    end
+  end
+  raw.chars.any? { |c| c.ord < 0x20 || c.ord == 0xFFFD || c == '"' || c == '\\' || c == '/' || c == ':' } ? nil : raw
+end
+
+# Converts a Windows drive path like C:\Users\ada to /mnt/c/Users/ada, or nil.
+pub def windows_to_wsl(path : String) : String?
+  return nil unless folder?(path) || (path.bytesize == 2 && path.byte_at(1) == 0x3A && (path.byte_at(0) | 0x20).to_i.chr.letter?)
+  drive = path[0, 1].downcase
+  rest = path.bytesize > 3 ? path[3, path.bytesize - 3].gsub("\\", "/").rstrip('/') : ""
+  rest.empty? ? "/mnt/#{drive}" : "/mnt/#{drive}/#{rest}"
+end
