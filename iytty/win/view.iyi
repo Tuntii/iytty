@@ -38,6 +38,10 @@ pub class View
   property shown : Look* = Pointer(Look).new(0_u64)
   property reach : UInt8* = Pointer(UInt8).new(0_u64)
   property cursor_was : Int32? = nil
+  # The rows with text that blinks, how many they are, and whether it is gone in the frame.
+  property blinks : Array(Bool) = [] of Bool
+  property blinking : Int32 = 0
+  property gone : Bool = false
   # The background's and the cursor's colours in the last frame.
   property back : UInt32 = 0_u32
   property pointer : UInt32 = 0_u32

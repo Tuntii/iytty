@@ -1485,7 +1485,7 @@ pub class Term
   def look : String
     String.build do |io|
       io << "0"
-      {BOLD => 1, DIM => 2, ITALIC => 3, UNDERLINE => 4, INVERSE => 7, HIDDEN => 8, STRIKE => 9, OVERLINE => 53}.each do |bit, n|
+      {BOLD => 1, DIM => 2, ITALIC => 3, UNDERLINE => 4, BLINK => 5, INVERSE => 7, HIDDEN => 8, STRIKE => 9, OVERLINE => 53}.each do |bit, n|
         next if @attr & bit == 0
         io << ";" << n
         io << ":" << (@attr >> KIND_AT & 7) + 1 if bit == UNDERLINE && @attr & KIND != 0
@@ -1846,6 +1846,7 @@ pub class Term
         kind = i + 1 < @count && @sub[i + 1] ? @params[i + 1] : 1
         @attr &= ~(UNDERLINE | KIND)
         @attr |= UNDERLINE | (kind > 5 ? 0_u32 : (kind - 1).to_u32 << KIND_AT) if kind > 0
+      when 5, 6 then @attr |= BLINK
       when 7  then @attr |= INVERSE
       when 8  then @attr |= HIDDEN
       when 9  then @attr |= STRIKE
@@ -1853,6 +1854,7 @@ pub class Term
       when 22 then @attr &= ~(BOLD | DIM)
       when 23 then @attr &= ~ITALIC
       when 24 then @attr &= ~(UNDERLINE | KIND)
+      when 25 then @attr &= ~BLINK
       when 27 then @attr &= ~INVERSE
       when 28 then @attr &= ~HIDDEN
       when 29 then @attr &= ~STRIKE

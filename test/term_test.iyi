@@ -99,6 +99,7 @@ end
   expect_eq({cell(t, 0, 0).attr, cell(t, 1, 0).attr}, {UNDERLINE | kind, 0_u32}, "underline #{how}")
 end
 expect_eq [0, 1].map { |x| cell(term(3, 1, "\e[53mx\e[55my"), x, 0).attr }, [OVERLINE, 0_u32], "a line over the text"
+expect_eq [0, 1, 2].map { |x| cell(term(3, 1, "\e[5mx\e[25my\e[6mz"), x, 0).attr }, [BLINK, 0_u32, BLINK], "text that blinks"
 expect_eq cell(term(3, 1, "\e[4m\e[4:0mx"), 0, 0).attr, 0_u32, "4:0"
 
 # The colour of an underline: written either way, it is nothing else.

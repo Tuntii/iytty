@@ -402,8 +402,9 @@ pub class Window
     dark = light?(@s.colours[BACK]) ? 0_i32 : 1_i32
     LibDwm.DwmSetWindowAttribute(@hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, pointerof(dark).as(Void*), 4_u32)
     glass
-    ms = @s.blink ? LibIytty.GetCaretBlinkTime : INFINITE
-    @blink_ms = ms == INFINITE ? 0.0 : ms.to_f64
+    ms = LibIytty.GetCaretBlinkTime
+    @fade_ms = ms == INFINITE ? 0.0 : ms.to_f64
+    @blink_ms = @s.blink ? @fade_ms : 0.0
     @blink_from = now
     wrong = @s.problems
     bad = @store.bad
@@ -528,7 +529,7 @@ pub class Window
       watch = @store.watch
       handles = @tabs.waits(@timer, watch)
       # The timer ends the wait for a frame; the timeout is there should it come too soon.
-      next_ = Math.min(@changed ? due : Float64::INFINITY, Math.min(blink_at, Math.min(@slid_until, Math.min(@reread_at, Math.min(@shade_at, @stir_at)))))
+      next_ = Math.min(@changed ? due : Float64::INFINITY, Math.min(Math.min(blink_at, fade_at), Math.min(@slid_until, Math.min(@reread_at, Math.min(@shade_at, @stir_at)))))
       @tabs.all.each { |h| next_ = Math.min(next_, h.due) }
       a = @access
       next_ = Math.min(next_, a.due) if a
@@ -602,6 +603,12 @@ pub class Window
       @blink = !@blink
       @blink_from = now
       @changed = true
+    end
+    if fades?
+      turn_text if now >= fade_at
+    else
+      @fade_from = now
+      turn_text if @renderer.gone
     end
     @changed = true if stale?
     if !term.synchronized
@@ -774,6 +781,23 @@ pub class Window
   # When the cursor goes or comes back.
   def blink_at : Float64
     blinks? ? @blink_from + @blink_ms : Float64::INFINITY
+  end
+
+  # Whether there is text that blinks. It does as fast as Windows' own cursor, as in Windows'
+  # console; where that does not, or in a window you are not in, it stays.
+  def fades? : Bool
+    @fade_ms > 0 && @focused && !@paged && @tabs.tab.panes.any? { |p| p.view.blinking > 0 }
+  end
+
+  # When it goes or comes back.
+  def fade_at : Float64
+    fades? ? @fade_from + @fade_ms : Float64::INFINITY
+  end
+
+  def turn_text : Nil
+    @renderer.gone = !@renderer.gone
+    @fade_from = now
+    @changed = true
   end
 
   def draw : Nil
@@ -2218,6 +2242,8 @@ pub class Window
   @blink_ms : Float64 = 0.0
   @blink_from : Float64 = 0.0
   @blink : Bool = false
+  @fade_ms : Float64 = 0.0
+  @fade_from : Float64 = 0.0
   # Where a selection under way began.
   @anchor : Place? = nil
   # Where the letter goes that an input method is making, while it is.

@@ -324,6 +324,9 @@ pub class Renderer
     @all = true
   end
 
+  # Whether text that blinks is not to be seen now.
+  property gone : Bool = false
+
   # Draws a terminal that has the window for itself.
   pub def draw(t : Term, focused : Bool, blink : Bool = false) : Nil
     seat(@only, area) if @all
@@ -378,9 +381,11 @@ pub class Renderer
     v.top = v.rows
     v.right = v.bottom = -1
     at = blink && front ? nil : t.cursor_row
+    turned = v.gone != @gone
+    v.gone = @gone
     v.rows.times do |r|
       # The row the cursor was on and the one it is on may have changed no cell.
-      draw_row(v, t, r, at == r, front, focused) if t.dirty?(r) || at == r || v.cursor_was == r
+      draw_row(v, t, r, at == r, front, focused) if t.dirty?(r) || at == r || v.cursor_was == r || (turned && v.blinks[r])
     end
     v.cursor_was = at
     t.clean
@@ -550,6 +555,8 @@ pub class Renderer
       v.shown = Pointer(Look).malloc(n.to_u64)
       v.reach = Pointer(UInt8).malloc(n.to_u64)
     end
+    v.blinks = Array(Bool).new(v.rows, false)
+    v.blinking = 0
     n.times do |i|
       v.shown[i] = Look.new(0_u32, 0_u32, v.ground)
       v.reach[i] = 0_u8
@@ -585,9 +592,13 @@ pub class Renderer
     last = -1
     fg = bg = what = 0_u32
     chosen = t.palette[SELECTION] | OPAQUE
+    any = 0_u32
     v.cols.times do |x|
       c = cells[x]
-      unless x > 0 && c.same_look?(cells[x - 1])
+      any |= c.attr
+      same = x > 0 && c.same_look?(cells[x - 1])
+      c = Cell.new(c.cp, c.attr | HIDDEN, c.fg, c.bg) if @gone && c.attr & BLINK != 0
+      unless same
         fg, bg = colours(c, t.palette)
         # What a program gave no background may let through what is behind the window.
         bg = c.bg == 0 && c.attr & INVERSE == 0 ? v.ground : bg | OPAQUE
@@ -634,6 +645,10 @@ pub class Renderer
       shown[x] = look
       first = x if last < 0
       last = x
+    end
+    if v.blinks[r] != (any & BLINK != 0)
+      v.blinks[r] = !v.blinks[r]
+      v.blinking += v.blinks[r] ? 1 : -1
     end
     paint(v, t.clusters, r, Math.max(first - 1, 0), Math.min(last + 1, v.cols - 1)) if last >= 0
   end
