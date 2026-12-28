@@ -13,17 +13,21 @@ module test/host_test
   import iytty/win/host::{Host}
   import test/helper::*
 
+  # In seconds, until something counts as broken and not as slow.
+  SLOW = 30.0
+
   def start(command : String) : Host
     h = Host.start(command, 60, 20)
     expect false, h.message if h.is_a?(ConsoleError)
     h.as(Host)
   end
 
-  # Runs programs until the screen shows the text; false if that takes over ten seconds.
+  # Runs programs until the screen shows the text; false if that takes far longer than
+  # it ever should: a machine just started reads a program from its disk for ten seconds at times.
   def shows?(h : Host, want : String) : Bool
     t0 = Time.monotonic
     until text(h.console.term).includes?(want)
-      return false if h.ended || (Time.monotonic - t0).total_seconds > 10
+      return false if h.ended || (Time.monotonic - t0).total_seconds > SLOW
       h.wait(20)
       h.work(20.0)
     end
@@ -136,7 +140,7 @@ module test/host_test
     ends.each do |c|
       h = start(c)
       start = Time.monotonic
-      until h.ended || (Time.monotonic - start).total_seconds > 20
+      until h.ended || (Time.monotonic - start).total_seconds > SLOW
         h.wait(20)
         h.work(20.0)
         expect h.trouble.nil?, "#{c} runs: #{h.trouble}"
@@ -218,7 +222,7 @@ module test/host_test
         h.wait(20)
         h.work(20.0)
         h.look(true, Time.monotonic.total_milliseconds)
-        break if h.running == want || (Time.monotonic - start).total_seconds > 10
+        break if h.running == want || (Time.monotonic - start).total_seconds > SLOW
       end
       got = h.running
       h.close unless got == want
@@ -309,6 +313,11 @@ module test/host_test
     see(h, "|makro bir iki|", "a macro")
     quiet(h)
     type(h, "mode con cols=50 lines=10\r")
+    t0 = Time.monotonic
+    until h.console.term.cols == 50 || (Time.monotonic - t0).total_seconds > SLOW
+      h.wait(20)
+      h.work(20.0)
+    end
     quiet(h)
     expect_eq({h.console.term.cols, h.console.term.rows}, {50, 10}, "mode sizes the window")
     close(h, "cmd")
@@ -369,7 +378,7 @@ module test/host_test
     quiet(h)
     type(h, "exit\r")
     t0 = Time.monotonic
-    until h.ended || (Time.monotonic - t0).total_seconds > 10
+    until h.ended || (Time.monotonic - t0).total_seconds > SLOW
       h.wait(20)
       h.work(20.0)
     end
@@ -395,7 +404,7 @@ module test/host_test
       400.times do |i|
         type(h, "a")
         t0 = Time.monotonic
-        until h.console.term.title == i.to_s || h.ended || (Time.monotonic - t0).total_seconds > 10
+        until h.console.term.title == i.to_s || h.ended || (Time.monotonic - t0).total_seconds > SLOW
           h.wait(20)
           h.work(20.0)
         end

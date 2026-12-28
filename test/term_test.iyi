@@ -183,6 +183,7 @@ expect_eq text(term(9, 1, "a\e]8;;http://x\e\\b\e]8;;\e\\\eP1$r0m\e\\\e_x\e\\c")
 t = term(9, 1, "\e]9;9;\"C:\\a;b\"\e\\x\e]9;4;1;50\a")
 expect_eq({t.take_folder, t.take_folder, text(t)}, {"C:\\a;b", nil, "x"}, "a shell tells its folder")
 expect_eq term(9, 1, "\e]7;file://pc/home/a;b\e\\").take_folder, "file://pc/home/a;b", "or its address"
+expect_eq term(9, 1, "\e]7;file://pc/a\"b\a").take_folder, "file://pc/ab", "no folder has a quote in its name"
 expect_eq t.progress, {Progress::Going, 50}, "how far a program is"
 {"2" => {Progress::Failed, 50}, "3" => {Progress::Busy, 0}, "1;300" => {Progress::Going, 100}, "4;20" => {Progress::Paused, 20}, "9;1" => {Progress::Paused, 20}, "x" => {Progress::Paused, 20}, "0" => {Progress::None, 0}}.each do |s, p|
   expect_eq feed(t, "\e]9;4;#{s}\a").progress, p, "progress #{s}"
