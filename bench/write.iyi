@@ -1,0 +1,13 @@
+# Writes the texts, so many MB of each, for `stream.iyi` and Ghostty's benchmark to read.
+# Run: iyi run bench/write.iyi 100
+
+module bench/write
+
+import std/file::{File}
+import std/io
+import bench/texts::{TEXTS}
+
+mb = Program.args[0].to_i
+TEXTS.each do |name, text|
+  File.open("#{name}.txt", "wb") { |f| (mb * 1_000_000 // text.bytesize + 1).times { f << text } }
+end
