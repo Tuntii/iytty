@@ -258,19 +258,15 @@ pub class Screen
     return if n <= 0
     whole = top == 0 && bottom == @rows - 1
     plain = blank.fg | blank.bg == 0
+    straighten unless whole || @first == 0
     n.times do
       gone = at(up ? top : bottom)
       if whole
         @first += up ? 1 : @rows - 1
         @first -= @rows if @first >= @rows
       else
-        r = up ? top : bottom
-        step = up ? 1 : -1
-        while r != (up ? bottom : top)
-          place(r, at(r + step))
-          r += step
-        end
-        place(r, gone)
+        @index[up ? top : top + 1, bottom - top].move_from(@index.to_unsafe + (up ? top + 1 : top), bottom - top)
+        @index[up ? bottom : top] = gone
       end
       clear(@cells.to_unsafe + gone &* @cols, 0, plain ? @used[gone] : @cols, blank)
       @used[gone] = plain ? 0 : @cols
@@ -279,10 +275,10 @@ pub class Screen
     whole ? touch_all : @dirty.fill(true, top, bottom - top + 1)
   end
 
-  # Row r's cells are in place i from now on.
-  def place(r : Int32, i : Int32) : Nil
-    k = @first + r
-    @index[k >= @rows ? k - @rows : k] = i
+  # Row 0 is the first of the ring again, so that a part of it is in one piece.
+  def straighten : Nil
+    @index = Slice(Int32).new(@rows) { |r| at(r) }
+    @first = 0
   end
 
   # Opens (n > 0) or closes (n < 0) |n| cells at the cursor.
