@@ -4,7 +4,7 @@ module test/term_test
 
 import std/time::{Time}
 import iytty/palette::{COLOURS, TEXT, BACK, POINTER, colours_of}
-import iytty/term::{Term, CursorShape, MouseAct, MAX_TITLE}
+import iytty/term::{Term, Progress, CursorShape, MouseAct, MAX_TITLE}
 import iytty/cell::*
 import test/helper::*
 
@@ -89,9 +89,22 @@ expect_eq cell(t, 1, 0), Cell.new(98_u32), "attributes off"
   got = cell(term(3, 1, "#{c[0]}x"), 0, 0)
   expect_eq({got.fg, got.bg}, {c[1], c[2]}, c[0].inspect)
 end
-expect_eq cell(term(3, 1, "\e[4:3mx"), 0, 0).attr, UNDERLINE, "curly underline"
+{"4" => 0_u32, "4:1" => 0_u32, "4:2" => DOUBLE, "21" => DOUBLE, "4:3" => CURLY, "4:4" => DOTTED, "4:5" => DASHED, "4:9" => 0_u32, "4:3;4" => 0_u32, "4:3;21" => DOUBLE}.each do |how, kind|
+  t = term(3, 1, "\e[#{how}mx\e[24my")
+  expect_eq({cell(t, 0, 0).attr, cell(t, 1, 0).attr}, {UNDERLINE | kind, 0_u32}, "underline #{how}")
+end
+expect_eq [0, 1].map { |x| cell(term(3, 1, "\e[53mx\e[55my"), x, 0).attr }, [OVERLINE, 0_u32], "a line over the text"
 expect_eq cell(term(3, 1, "\e[4m\e[4:0mx"), 0, 0).attr, 0_u32, "4:0"
-expect_eq cell(term(3, 1, "\e[58:2::1:2:3mx"), 0, 0), Cell.new(120_u32), "an underline colour is not a look"
+
+# The colour of an underline: written either way, it is nothing else.
+{"58:2::1:2:3" => RGB | 0x010203, "58;2;1;4;9" => RGB | 0x010409, "58;5;9" => PALETTE | 9, "58:5:1" => PALETTE | 1, "58;5;9;59" => 0_u32, "58;5;9;0" => 0_u32}.each do |how, colour|
+  t = term(3, 1, "\e[#{how}mx")
+  c = cell(t, 0, 0)
+  expect_eq({c.attr & ~LINK, c.fg, c.bg, t.line_colour(c.attr)}, {0_u32, 0_u32, 0_u32, colour}, "underline colour #{how}")
+end
+expect_eq term(9, 1, "\e[4:3;53;58;5;9m\eP$qm\e\\\e[0;58:2::1:2:3m\eP$qm\e\\").take_reply, "\eP1$r0;4:3;53;58:5:9m\e\\\eP1$r0;58:2::1:2:3m\e\\", "lines, told"
+t = term(9, 1, "\e[58;5;9m\e7\e[58;5;3m\e8x")
+expect_eq t.line_colour(cell(t, 0, 0).attr), PALETTE | 9, "the cursor's colour comes back with it"
 
 # The alternate screen.
 t = term(5, 2, "one\r\ntwo\e[?1049h")
@@ -111,9 +124,9 @@ expect_eq term(5, 5, "\e[?996n\e[?995n").take_reply, "\e[?997;1n", "dark colours
 expect_eq term(5, 5, "\e]11;?\a\e]10;?\e\\").take_reply, "\e]11;rgb:0c0c/0c0c/0c0c\e\\\e]10;rgb:cccc/cccc/cccc\e\\", "the colours"
 expect_eq term(5, 5, "\e]4;1;?\a\e]12;?\a").take_reply, "\e]4;1;rgb:c5c5/0f0f/1f1f\e\\\e]12;rgb:ffff/ffff/ffff\e\\", "one of the palette, the cursor's"
 expect_eq term(5, 5, "\e]4;256;?\a\e]4;x;?\a\e]4;-1;?\a\e]4;?\a\e]11;#fff\a\e]13;?\a\e]?\a\e]\a").take_reply, "", "no such colour"
-expect_eq term(5, 5, "\e[?25$p\e[?25l\e[?25$p\e[?2027$p").take_reply, "\e[?25;1$y\e[?25;2$y\e[?2027;0$y", "a mode on, off and unknown"
+expect_eq term(5, 5, "\e[?25$p\e[?25l\e[?25$p\e[?2027$p\e[?2099$p").take_reply, "\e[?25;1$y\e[?25;2$y\e[?2027;1$y\e[?2099;0$y", "a mode on, off and unknown"
 expect_eq term(5, 5, "\e[4h\e[4$p\e[20$p\e[1$p").take_reply, "\e[4;1$y\e[20;2$y\e[1;0$y", "ANSI's modes"
-{1, 6, 7, 25, 1047, 1000, 1002, 1003, 1004, 1006, 2004, 9001}.each do |n|
+{1, 6, 7, 25, 1047, 1000, 1002, 1003, 1004, 1006, 1007, 2004, 2031, 9001}.each do |n|
   expect_eq term(5, 5, "\e[?#{n}h\e[?#{n}$p\e[?#{n}l\e[?#{n}$p").take_reply, "\e[?#{n};1$y\e[?#{n};2$y", "mode #{n}"
 end
 expect_eq term(5, 5, "\eP$qm\e\\").take_reply, "\eP1$r0m\e\\", "a plain look"
@@ -169,6 +182,16 @@ expect_eq text(term(9, 1, "a\e]8;;http://x\e\\b\e]8;;\e\\\eP1$r0m\e\\\e_x\e\\c")
 
 t = term(9, 1, "\e]9;9;\"C:\\a;b\"\e\\x\e]9;4;1;50\a")
 expect_eq({t.take_folder, t.take_folder, text(t)}, {"C:\\a;b", nil, "x"}, "a shell tells its folder")
+expect_eq term(9, 1, "\e]7;file://pc/home/a;b\e\\").take_folder, "file://pc/home/a;b", "or its address"
+expect_eq t.progress, {Progress::Going, 50}, "how far a program is"
+{"2" => {Progress::Failed, 50}, "3" => {Progress::Busy, 0}, "1;300" => {Progress::Going, 100}, "4;20" => {Progress::Paused, 20}, "9;1" => {Progress::Paused, 20}, "x" => {Progress::Paused, 20}, "0" => {Progress::None, 0}}.each do |s, p|
+  expect_eq feed(t, "\e]9;4;#{s}\a").progress, p, "progress #{s}"
+end
+{"9;done; 3 left" => {"", "done; 3 left"}, "777;notify;Build;ok; 2 s" => {"Build", "ok; 2 s"}, "777;notify;ok" => {"", "ok"}, "9;ş\u{1}\u{85}" => {"", "ş"}}.each do |s, n|
+  t = term(9, 1, "\e]#{s}\e\\")
+  expect_eq({t.take_notice, t.take_notice, text(t)}, {n, nil, ""}, "a notification: #{s}")
+end
+["9;4;1;50", "9;9;C:\\", "9;12", "9", "777;x;y;z", "777;notify"].each { |s| expect_eq term(9, 1, "\e]#{s}\a").take_notice, nil, "none: #{s}" }
 expect_eq term(5, 3, "eski\r\nPS C:\\ab> dir\e[2D").line_so_far, "PS C:\\ab> d", "the cursor's line up to it, over its rows"
 expect_eq term(5, 3).line_so_far, "", "or nothing"
 t = term(5, 5, "\e]133;A\a\e]133;D;2\a")
@@ -298,3 +321,23 @@ expect_eq t.scrollback.size, 0, "none after that"
 t.history = 100
 feed(t, "\r\nd\r\ne\r\nf")
 expect_eq t.scrollback.size, 3, "again"
+
+# What a program is told unasked, if it wants to be: the size, and that dark colours are light now.
+t = term(10, 5, "\e[14t\e[16t")
+expect_eq t.take_reply, "", "no pixels without a window"
+t.cell = {8, 16}
+expect_eq feed(t, "\e[14t\e[16t\e[?2048h\e[?2048$p").take_reply, "\e[4;80;80t\e[6;16;8t\e[48;5;10;80;80t\e[?2048;1$y", "sizes"
+t.resize(12, 4)
+expect_eq t.take_reply, "\e[48;4;12;64;96t", "a new size"
+dark = t.palette.dup
+light = t.palette.dup
+light[BACK] = 0xFFFFFF_u32
+t.defaults(light, CursorShape::Block)
+expect_eq t.take_reply, "", "nobody asked for the colours"
+feed(t, "\e[?2031h\e[?2048l")
+t.resize(11, 4)
+t.defaults(light, CursorShape::Bar)
+expect_eq t.take_reply, "", "nothing new"
+t.defaults(dark, CursorShape::Bar)
+expect_eq t.take_reply, "\e[?997;1n", "dark ones"
+expect_eq term(9, 1, "\eP+q544e;524742;5858\e\\").take_reply, "\eP1+r544e=787465726D2D323536636F6C6F72\e\\\eP1+r524742=38\e\\\eP0+r\e\\", "what it can do"

@@ -29,6 +29,38 @@ expect_eq text(term(20, 1, "\u{301}a \u{301}b")), "a b", "a mark with nothing to
   expect_eq line(t, 0_i64), s, "kept in the scrollback"
 end
 expect_eq cursor(term(20, 1, "x\u{301}\u{323}y")), {2, 0}, "no cells of their own"
+
+# Emoji of several characters take two cells, on the screen, in the scrollback and wrapped
+# anew.
+FAMILY = "👨\u{200D}👩\u{200D}👧\u{200D}👦"
+KISS   = "👩🏽\u{200D}❤\u{FE0F}\u{200D}💋\u{200D}👨🏽"
+[FAMILY, KISS, "🇹🇷", "👍🏽", "☝🏽", "❤\u{FE0F}", "❤\u{FE0F}\u{200D}🔥", "⛹\u{FE0F}\u{200D}♂\u{FE0F}", "1\u{FE0F}\u{20E3}",
+ "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"].each do |s|
+  t = term(4, 2, "#{s}x")
+  expect_eq cursor(t), {3, 0}, "two cells: #{s}"
+  expect_eq({t.line(0_i64)[0].attr, t.line(0_i64)[1].attr}, {WIDE, TAIL}, "its halves: #{s}")
+  t = term(4, 2, "\e[41mabc#{s}x")
+  expect_eq text(t), "abc|#{s}x", "none of it stays in the last column: #{s}"
+  expect_eq t.line(1_i64)[0].bg, PALETTE | 1, "its look: #{s}"
+  # Byte by byte is as at once.
+  one = term(4, 2)
+  "abc#{s}x".each_byte { |b| one.feed(Slice(UInt8).new(1, b)) }
+  expect_eq text(one), "abc|#{s}x", "byte by byte: #{s}"
+  feed(t, "\r\n\n\n")
+  expect_eq line(t, 1_i64), "#{s}x", "in the scrollback: #{s}"
+  t.resize(20, 2)
+  expect_eq line(t, 0_i64), "abc#{s}x", "wider: #{s}"
+  t.resize(3, 2)
+  expect_eq line(t, 1_i64), "#{s}x", "narrower: #{s}"
+  expect_eq cursor(term(9, 1, "ab\e[G\e[4h#{s}")), {2, 0}, "inserted: #{s}"
+  expect_eq text(term(9, 1, "ab\e[G\e[4h#{s}")), "#{s}ab", "before what was there: #{s}"
+end
+expect_eq cursor(term(20, 1, "🇹🇷🇩🇪🇹")), {5, 0}, "two flags and half of one"
+expect_eq cursor(term(20, 1, "🇹\e[5G🇷")), {5, 0}, "halves apart"
+expect_eq cursor(term(20, 1, "a🏽")), {3, 0}, "a letter has no skin"
+expect_eq cursor(term(20, 1, "a\u{200D}👩")), {3, 0}, "nor is it an emoji's part"
+expect_eq cursor(term(20, 1, "\e[?2027l🇹🇷❤\u{FE0F}👨\u{200D}👩")), {7, 0}, "each by itself, if a program wants"
+expect_eq cursor(term(2, 2, "a🇹🇷")), {1, 1}, "a row that it fills"
 expect_eq text(term(3, 1, "abx\u{301}")), "abx\u{301}", "after the last column"
 expect_eq text(term(9, 1, "a" + "\u{20DD}" * 50)), "a" + "\u{20DD}" * 8, "no more than eight"
 

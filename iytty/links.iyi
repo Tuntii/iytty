@@ -1,5 +1,6 @@
 # Addresses on the web: those a program gave some text with OSC 8, and those that stand in
-# the text themselves. Only http and https are any.
+# the text themselves. Only http and https are any. The colour of an underline is kept with
+# the first, as a cell has no room for it.
 
 module iytty/links
 
@@ -15,25 +16,40 @@ ROOM = 4_194_304
 # Where it is not known what a cell holds, as in the right half of a character: it goes on.
 pub ON = 1_u32
 
-# What a program calls a link, by the numbers its cells have.
+# What a program calls a link, and the colours it gives underlines, by the numbers its cells
+# have.
 pub class Links
   def initialize
-    @addresses = [] of String
-    @numbers = {} of String => UInt32
+    # An address, or "" for none, and a colour as cells have it, or 0.
+    @known = [] of Tuple(String, UInt32)
+    @numbers = {} of Tuple(String, UInt32) => UInt32
   end
 
-  # The attribute for the text of a link there; 0 if it is none.
-  pub def attribute(raw : String) : UInt32
+  # The attribute for the text of a link there; 0 if it is none. The underline keeps the
+  # colour it has in attr.
+  pub def attribute(raw : String, attr : UInt32 = 0_u32) : UInt32
     a = address(raw)
     # Who it is for looks as if it were where it leads: https://bank.example@elsewhere.example
-    return 0_u32 if a.nil? || authority(a).includes?("@")
-    n = @numbers[a]?
+    a = "" if a.nil? || authority(a).includes?("@")
+    number(a, colour(attr))
+  end
+
+  # The attribute for the same link as attr's with an underline of that colour, or of the
+  # text's own for 0.
+  pub def coloured(attr : UInt32, colour : UInt32) : UInt32
+    number(of(attr) || "", colour)
+  end
+
+  def number(a : String, colour : UInt32) : UInt32
+    return 0_u32 if a.empty? && colour == 0
+    n = @numbers[{a, colour}]?
     unless n
-      return 0_u32 if @addresses.size == MOST || @size + a.bytesize > ROOM
+      # Without room for both, where it leads matters more.
+      return colour == 0 ? 0_u32 : number(a, 0_u32) if @known.size == MOST || @size + a.bytesize > ROOM
       @size += a.bytesize
-      @addresses << a
-      n = @addresses.size.to_u32
-      @numbers[a] = n
+      @known << {a, colour}
+      n = @known.size.to_u32
+      @numbers[{a, colour}] = n
     end
     n << LINK_AT
   end
@@ -41,13 +57,21 @@ pub class Links
   # Where the text with that attribute leads.
   pub def of(attr : UInt32) : String?
     n = (attr & LINK) >> LINK_AT
-    n == 0 ? nil : @addresses[n.to_i - 1]?
+    k = n == 0 ? nil : @known[n.to_i - 1]?
+    k.nil? || k[0].empty? ? nil : k[0]
+  end
+
+  # The colour of its underline, or 0 for the text's own.
+  pub def colour(attr : UInt32) : UInt32
+    n = (attr & LINK) >> LINK_AT
+    k = n == 0 ? nil : @known[n.to_i - 1]?
+    k ? k[1] : 0_u32
   end
 
   # In bytes.
   @size : Int32 = 0
-  @addresses : Array(String)
-  @numbers : Hash(String, UInt32)
+  @known : Array(Tuple(String, UInt32))
+  @numbers : Hash(Tuple(String, UInt32), UInt32)
 end
 
 # The address as it is given to the browser, or nil if it is not one of the web. What no

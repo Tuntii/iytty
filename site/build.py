@@ -22,6 +22,7 @@ SITE = os.path.join(ROOT, "site")
 OUT = os.path.join(ROOT, "_site")
 URL = "https://iyitty.tuntii.com/"
 REPO = "https://github.com/Tuntii/iytty"
+ABOUT = "A small, fast terminal for Windows in one file, with tabs, panes, themes and a heart that shows how things go."
 
 # page, title, what it is about, where it comes from: a file, or sections of the README.
 DOCS = [
@@ -156,7 +157,8 @@ def page(out, title, about, body, kind):
                  "top": top, "kind": kind, "heart": read(SITE, "heart.svg").strip(), "body": body}.items():
         s = s.replace("{{%s}}" % k, v)
     if kind == "lost":  # The server shows it for any address.
-        s = s.replace("<head>", '<head>\n<base href="/">')
+        s = s.replace("<head>", '<head>\n<base href="/">\n<meta name="robots" content="noindex">')
+        s = re.sub(r'<link rel="canonical".*?>\n', "", s)
     with open(os.path.join(OUT, out), "w", encoding="utf-8", newline="\n") as f:
         f.write(s)
 
@@ -192,10 +194,19 @@ def main():
         shutil.copy(os.path.join(SITE, f), OUT)
     shutil.copy(os.path.join(ROOT, "assets", "logo.svg"), OUT)
     home = re.sub(r"\{\{= (.+?)\}\}", measured, pictures(read(SITE, "home.html")))
-    page("index.html", "iytty, a small terminal for Windows", "A small, fast terminal for Windows in one file, with tabs, panes, themes and a heart that shows how things go.", keycaps(home), "home")
+    page("index.html", "iytty, a small terminal for Windows", ABOUT, keycaps(home), "home")
     for out, title, about, src in DOCS:
         page(out, title + " · iytty", about, doc(title, src), "doc")
     page("404.html", "Not found · iytty", "There is no such page.", pictures(read(SITE, "404.html")), "lost")
+    with open(os.path.join(OUT, "sitemap.xml"), "w", encoding="utf-8", newline="\n") as f:
+        f.write('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n%s</urlset>\n' % "".join(
+            "<url><loc>%s%s</loc></url>\n" % (URL, p) for p in [""] + [d[0] for d in DOCS]))
+    with open(os.path.join(OUT, "robots.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("User-agent: *\nAllow: /\n\nSitemap: %ssitemap.xml\n" % URL)
+    # The pages for language models: llmstxt.org.
+    with open(os.path.join(OUT, "llms.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("# iytty\n\n> %s\n\nSource: %s\n\n## Docs\n\n%s" % (ABOUT, REPO, "".join(
+            "- [%s](%s%s): %s\n" % (title, URL, out, about) for out, title, about, _ in DOCS)))
     check()
     print("%d pages in %s, %d KB with the pictures" % (len(DOCS) + 2, OUT, sum(
         os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(OUT) for f in fs) // 1024))

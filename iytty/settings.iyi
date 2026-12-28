@@ -92,6 +92,7 @@ pub KEYS = [
   {"start-folder", "", "Where it starts; without this in the folder iytty is started in, and then in that of the pane you are in."},
   {"history", "10000", "Lines kept above the screen of each pane, from 0 to 1000000."},
   {"bell", "flash", "When a program rings: flash on the taskbar if you are elsewhere, sound, or both as flash, sound; or off."},
+  {"notifications", "on", "Shows what a program tells you (OSC 9 and 777) as one of Windows' notifications, unless you are there; off: it does not."},
   {"confirm-close", "on", "Asks before it closes a pane, a tab or the window where a program runs; off: it does not."},
   {"confirm-paste", "on", "Asks before it pastes several lines into a program that takes each for Enter; off: it does not."},
 ] + ACTIONS
@@ -148,6 +149,7 @@ pub class Settings
   getter history : Int32 = 10_000
   getter flash : Bool = true
   getter sound : Bool = false
+  getter notifications : Bool = true
   getter confirm_close : Bool = true
   getter confirm_paste : Bool = true
   # As `ACTIONS` lists them.
@@ -362,6 +364,7 @@ pub class Settings
       @flash = all.includes?("flash")
       @sound = all.includes?("sound")
       nil
+    when "notifications" then choice(key, v, ["off", "on"]) { |i| @notifications = i == 1 }
     when "confirm-close" then choice(key, v, ["off", "on"]) { |i| @confirm_close = i == 1 }
     when "confirm-paste" then choice(key, v, ["off", "on"]) { |i| @confirm_paste = i == 1 }
     else "there is no setting \"#{key}\""
