@@ -53,7 +53,7 @@ Windows. There are no plugins or ligatures.
   cursor: one text file, and iytty changes as you save it.
 - **One language.** There is no C here: iyi calls the console driver, Direct2D and
   DirectWrite itself.
-  The core knows no operating system, so its tests run on Linux as well.
+  The core knows no operating system, so its tests run on Linux and macOS as well.
 
 ## Install
 

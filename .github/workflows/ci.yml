@@ -1,5 +1,6 @@
-# Builds and tests every push and pull request on Windows. A push to main becomes a
-# release, with the program attached, when its commits call for one (release.config.mjs).
+# Builds and tests every push and pull request on Windows, and the core on Linux and macOS.
+# A push to main becomes a release, with the program attached, when its commits call for one
+# (release.config.mjs).
 # Once a week main is built and tested on the newest Windows there is, a server and a
 # Windows 11: they change without us. Then it is used hard for an hour.
 name: ci
@@ -115,6 +116,31 @@ jobs:
           path: |
             iytty.exe
             iytty.pdb
+
+  # What is outside iytty/win knows no operating system. The tests that need Windows do nothing here.
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install iyi
+        shell: bash
+        run: |
+          for i in 1 2 3 4 5; do
+            curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/iyilang/iyi/v$IYI_VERSION/install.sh" | sh && break
+            [ "$i" = 5 ] && exit 1
+            echo "install failed, retrying in 20 s"
+            sleep 20
+          done
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # Before the tests, as above. Here it only says that it runs on Windows.
+      - name: Build
+        run: iyi build iytty.iyi -o iytty-core
+      - name: Test
+        run: iyi test test
 
   # Once a week iytty is used hard for an hour. The run's page then has a table of its memory and
   # of how long keys take.
