@@ -1,0 +1,176 @@
+# How the heart moves: what it looks like so many ms after something happened. It always begins
+# and ends at rest, and there it is as it would be without all this.
+
+module iytty/motion
+
+import std/float
+import std/math::{Math}
+import iytty/mood::{Face, LONG_MS}
+
+pub enum Lids
+  Open
+  Closed
+  # Only one eye.
+  Wink
+end
+
+# In the heart's square of 256: here it stands, and so far above that is its top.
+BASE = 226.0
+TALL = 200.0
+
+# How the heart is pulled about: so much wider and higher, as parts of what it is, and so far up
+# and, at its top, to the right.
+pub struct Pose
+  getter wide : Float64
+  getter high : Float64
+  getter up : Float64
+  getter lean : Float64
+  getter lids : Lids
+
+  def initialize(@wide : Float64 = 0.0, @high : Float64 = 0.0, @up : Float64 = 0.0, @lean : Float64 = 0.0, @lids : Lids = Lids::Open)
+  end
+
+  # Whether every point is where it is drawn.
+  pub def still? : Bool
+    @wide == 0 && @high == 0 && @up == 0 && @lean == 0
+  end
+
+  # The same movement, smaller.
+  pub def times(n : Float64) : Pose
+    Pose.new(@wide * n, @high * n, @up * n, @lean * n, @lids)
+  end
+
+  # Where a point of the square goes.
+  pub def move(p : Tuple(Float64, Float64)) : Tuple(Float64, Float64)
+    above = BASE - p[1]
+    {128 + (p[0] - 128) * (1 + @wide) + @lean * above / TALL, BASE - above * (1 + @high) - @up}
+  end
+
+  # And one of its face, which goes a little further: it turns as a head does.
+  pub def face(p : Tuple(Float64, Float64)) : Tuple(Float64, Float64)
+    x, y = move(p)
+    {x + @lean * 0.3, y - @high * 35}
+  end
+end
+
+pub REST = Pose.new
+
+pub enum Move
+  # Another face.
+  Pop
+  # Long work is done.
+  Hop
+  # A command failed: no, no, and it hangs its head.
+  Shake
+  # It was clicked.
+  Poke
+end
+
+# When, in ms, then how much wider and higher in percent, how far up and to the right.
+@[SafeReach("filled before the first call, then only read")]
+WAYS = [
+  [[0.0, 0.0, 0.0, 0.0, 0.0], [70.0, 13.0, -14.0, 0.0, 0.0], [170.0, -8.0, 10.0, 0.0, 0.0], [270.0, 4.0, -4.0, 0.0, 0.0], [360.0, -2.0, 2.0, 0.0, 0.0], [440.0, 0.0, 0.0, 0.0, 0.0]],
+  [[0.0, 0.0, 0.0, 0.0, 0.0], [110.0, 14.0, -17.0, 0.0, 0.0], [190.0, -9.0, 12.0, 26.0, 0.0], [290.0, 0.0, 2.0, 50.0, 0.0], [390.0, -6.0, 8.0, 26.0, 0.0], [450.0, 2.0, -2.0, 0.0, 0.0],
+   [520.0, 15.0, -17.0, 0.0, 0.0], [620.0, -5.0, 7.0, 5.0, 0.0], [700.0, 3.0, -4.0, 0.0, 0.0], [800.0, 0.0, 0.0, 0.0, 0.0]],
+  [[0.0, 0.0, 0.0, 0.0, 0.0], [70.0, 0.0, 0.0, 0.0, -24.0], [170.0, 0.0, 0.0, 0.0, 26.0], [270.0, 0.0, 0.0, 0.0, -21.0], [370.0, 1.0, -2.0, 0.0, 14.0], [560.0, 8.0, -15.0, 0.0, -14.0],
+   [1050.0, 7.0, -14.0, 0.0, -13.0], [1350.0, 0.0, 0.0, 0.0, 0.0]],
+  [[0.0, 0.0, 0.0, 0.0, 0.0], [70.0, 15.0, -19.0, 0.0, 0.0], [180.0, -9.0, 12.0, 8.0, 0.0], [290.0, 6.0, -7.0, 0.0, 0.0], [390.0, -3.0, 3.0, 0.0, 0.0], [490.0, 0.0, 0.0, 0.0, 0.0], [700.0, 0.0, 0.0, 0.0, 0.0]],
+]
+# Two beats, the second one softer, around its middle.
+BEAT = [[0.0, 0.0, 0.0, 0.0, 0.0], [100.0, 9.0, 7.0, -7.0, 0.0], [210.0, 1.0, 1.0, -1.0, 0.0], [310.0, 6.0, 5.0, -5.0, 0.0], [520.0, 0.0, 0.0, 0.0, 0.0]]
+# What the eyes do meanwhile, from when to when.
+LIDS = [{Lids::Closed, 0.0, 90.0}, {Lids::Open, 0.0, 0.0}, {Lids::Open, 0.0, 0.0}, {Lids::Wink, 30.0, 700.0}]
+
+# In ms: from when on work counts as long, how soon after its face appeared the heart beats, and
+# how often it does. A heart that beats fast for an hour would be a nuisance.
+pub GLAD_MS = 3000.0
+CALM_MS     =  600.0
+EVERY_MS    = {1200.0, 2400.0, 4800.0}
+SLOWER_MS   = {12_000.0, 60_000.0}
+# Between two frames, and from the window's return to the front to what it missed.
+FRAME_MS = 16.0
+BACK_MS  = 200.0
+
+# Between two of them, from 0 to 1, on a smooth way through all.
+def between(way : Array(Array(Float64)), i : Int32, c : Int32, s : Float64) : Float64
+  a = way[i - 1]
+  b = way[i]
+  long = b[0] - a[0]
+  from = i > 1 ? (b[c] - way[i - 2][c]) / (b[0] - way[i - 2][0]) : 0.0
+  to = i + 1 < way.size ? (way[i + 1][c] - a[c]) / (way[i + 1][0] - a[0]) : 0.0
+  u = 1 - s
+  (1 + 2 * s) * u * u * a[c] + s * u * u * long * from + s * s * (3 - 2 * s) * b[c] - s * s * u * long * to
+end
+
+# So long after it began, at rest before and after.
+def along(way : Array(Array(Float64)), t : Float64, lids : Lids = Lids::Open) : Pose
+  i = way.index { |key| key[0] > t } || 0
+  return Pose.new(lids: lids) if i == 0
+  s = (t - way[i - 1][0]) / (way[i][0] - way[i - 1][0])
+  Pose.new(between(way, i, 1, s) / 100, between(way, i, 2, s) / 100, between(way, i, 3, s), between(way, i, 4, s), lids)
+end
+
+# So long after it began.
+pub def pose(move : Move, t : Float64) : Pose
+  lids, from, to = LIDS[move.value]
+  along(WAYS[move.value], t, t > from && t < to ? lids : Lids::Open)
+end
+
+pub def lasts(move : Move) : Float64
+  WAYS[move.value][-1][0]
+end
+
+# How long the heart has been at a beat, or resting after it, that long after the first; and how
+# long until the next.
+def beat(t : Float64) : Tuple(Float64, Float64)
+  every = EVERY_MS[t < SLOWER_MS[0] ? 0 : t < SLOWER_MS[1] ? 1 : 2]
+  {t % every, every - t % every}
+end
+
+pub def beating(t : Float64) : Pose
+  t < 0 ? REST : along(BEAT, beat(t)[0])
+end
+
+# What the heart is at.
+pub class Life
+  # The console who has it shows that face. since: when its work began; stopped: by the user.
+  pub def see(who : UInt64, face : Face, since : Float64, stopped : Bool, now : Float64) : Nil
+    was = @face
+    @face = face
+    @since = since
+    if who != @who
+      # Another tab is no news.
+      @who = who
+      @from = -Float64::INFINITY
+    elsif face != was
+      glad = face.idle? && was.busy? && !stopped && now - since >= GLAD_MS
+      go(face.failed? ? Move::Shake : glad ? Move::Hop : Move::Pop, now)
+    end
+  end
+
+  pub def go(@move : Move, @from : Float64) : Nil
+  end
+
+  # What it looks like, and when to look again. seen: somebody can see it. What tells how a
+  # command went waits for that.
+  pub def look(now : Float64, seen : Bool) : Tuple(Pose, Float64)
+    over = now >= @from + lasts(@move)
+    unless seen
+      @from = !over && (@move.hop? || @move.shake?) ? Float64::INFINITY : -Float64::INFINITY
+      return {REST, Float64::INFINITY}
+    end
+    @from = now + BACK_MS if @from == Float64::INFINITY
+    return {pose(@move, now - @from), Math.max(now + FRAME_MS, @from)} unless over
+    return {REST, Float64::INFINITY} unless @face.busy?
+    t = now - @since - LONG_MS - CALM_MS
+    return {REST, now - t} if t < 0
+    at, left = beat(t)
+    {beating(t), now + (at < BEAT[-1][0] ? FRAME_MS : left)}
+  end
+
+  @who : UInt64 = 0_u64
+  @face : Face = Face::Idle
+  @since : Float64 = 0.0
+  @move : Move = Move::Pop
+  @from : Float64 = -Float64::INFINITY
+end

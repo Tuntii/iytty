@@ -6,6 +6,7 @@ module iytty/bar
 import std/float
 import std/math::{Math}
 import iytty/mood::{Face, Mark}
+import iytty/motion::{Pose, REST}
 import iytty/settings::{Settings, BarColours}
 import iytty/shapes::*
 
@@ -56,6 +57,10 @@ RIGHT  =  9.0
 GAP    =  4.0
 HEART  = 26.0
 BUTTON = 30.0
+# So far beside its place the heart may come when it moves, and so much room above it, in its own
+# square of 256, it takes for all it does.
+SWAY = 7.0
+RISE = 90.0
 TAB    = 196.0
 # Tabs narrower than this have no ×, but for the one in front.
 NARROW = 90.0
@@ -65,6 +70,7 @@ pub class Bar
   property labels : Array(Label) = [] of Label
   property front : Int32 = 0
   property face : Face = Face::Idle
+  property pose : Pose = REST
   # What the mouse is over, and what it pressed.
   property hot : Tuple(Part, Int32) = {Part::Bar, 0}
   # How far the one in front is from its place while the mouse moves it.
@@ -134,6 +140,29 @@ pub class Bar
     y < @top || y >= @h - @low ? {Part::Bar, 0} : nil
   end
 
+  # Whether the heart is there.
+  pub def heart?(x : Int32, y : Int32) : Bool
+    @s.heart && y >= 0 && y < @top && x >= LEFT * @k && x < (LEFT + HEART) * @k
+  end
+
+  # The face to show: one that is off is the one at the prompt.
+  pub def shown_face : Face
+    @s.faces[@face.value] == "off" ? Face::Idle : @face
+  end
+
+  # The heart's part of the bar alone, as far as it can move. Gives its left end and its width.
+  pub def draw_heart(c : Canvas, ground : UInt32) : Tuple(Int32, Int32)
+    p = @s.bar
+    x = ((LEFT - SWAY) * @k).floor.to_i
+    w = ((LEFT + HEART + SWAY) * @k).ceil.to_i - x
+    c.fill(x, 0, w, @top, ground)
+    size = Math.min(HEART * @k, @top - 4 * @k)
+    y = @top / 2.0 - size / 2
+    # A low bar has less room above it: 16 are the square's own.
+    c.heart(LEFT * @k, y, size, @s.faces[shown_face.value], p.heart, p.inside, p.eyes, @pose.times(Math.min((y * 256 / size + 16) / RISE, 1.0)), @sketch)
+    {x, w}
+  end
+
   # Which of the first n places the tab in front takes if its left end is at x, and how far from
   # that it is.
   pub def place(x : Float64, n : Int32) : Tuple(Int32, Float64)
@@ -154,12 +183,7 @@ pub class Bar
     c.fill(0, 0, @w, @top, ground)
     c.fill(0, @h - @low, @w, @low, ground) if @low > 0
     middle = @top / 2.0
-    size = Math.min(HEART * @k, @top - 4 * @k)
-    if @s.heart
-      face = @s.faces[@face.value]
-      face = @s.faces[0] if face == "off"
-      c.heart(LEFT * @k, middle - size / 2, size, face, p.heart, p.inside, p.eyes)
-    end
+    draw_heart(c, ground) if @s.heart
     unless many? && @low == 0
       x = @s.heart ? (LEFT + HEART + 11) * @k : LEFT * @k
       l = @labels[@front]
@@ -255,6 +279,7 @@ pub class Bar
 
   @s : Settings
   @k : Float64
+  @sketch : Sketch = Sketch.new
   @w : Int32 = 0
   @h : Int32 = 0
   # Where the window's buttons begin.

@@ -6,38 +6,11 @@ module bench/core
 import std/float
 import std/slice::{Slice, Bytes}
 import std/time::{Time}
+import bench/texts::{LOG, COLOUR, RGB, TURKISH, CJK, SCREEN}
 import iytty/term::{Term}
 
 COLS = 120
 ROWS = 30
-
-def text(lines : Int32, & : String::Builder, Int32 -> Nil) : String
-  String.build { |io| lines.times { |i| yield io, i; io << "\r\n" } }
-end
-
-LOG = text(20_000) { |io, i| io << "2026-12-22 03:14:15 INFO  worker " << i % 16 << " finished job " << i << " in " << i % 97 << " ms, queue is empty" }
-
-# A run of colour about every five characters, as a syntax highlighter writes.
-COLOUR = text(8_000) do |io, i|
-  12.times { |k| io << "\e[" << (k % 3 == 0 ? "1;" : "") << "38;5;" << (i + k) % 256 << "mword" << k % 10 << "\e[0m " }
-end
-
-RGB = text(3_000) do |io, i|
-  60.times { |k| io << "\e[48;2;" << (i + k) % 256 << ';' << k * 4 << ";128m " }
-  io << "\e[0m"
-end
-
-TURKISH = text(15_000) { |io, i| io << "Şu çığlığı duyan öğretmen İstanbul'da ığdır ağacının gölgesinde " << i << " kez güldü" }
-
-CJK = text(10_000) { |io, i| io << "終端機模擬器 端末エミュレータ 터미널 에뮬레이터 " << i }
-
-# What a full-screen program sends: moves, clears and short runs.
-SCREEN = String.build do |io|
-  400.times do |f|
-    io << "\e[H"
-    30.times { |r| io << "\e[" << r + 1 << ";1H\e[3" << (r + f) % 8 << "mrow " << r << "\e[" << r + 1 << ";40Hvalue " << f << "\e[K" }
-  end
-end
 
 def speed(name : String, data : String) : Nil
   bytes = Bytes.of(data)
