@@ -4,7 +4,7 @@ module test/term_test
 
 import std/time::{Time}
 import iytty/palette::{COLOURS, TEXT, BACK, POINTER, colours_of}
-import iytty/term::{Term, CursorShape, MouseAct, MAX_TITLE}
+import iytty/term::{Term, Progress, CursorShape, MouseAct, MAX_TITLE}
 import iytty/cell::*
 import test/helper::*
 
@@ -182,6 +182,16 @@ expect_eq text(term(9, 1, "a\e]8;;http://x\e\\b\e]8;;\e\\\eP1$r0m\e\\\e_x\e\\c")
 
 t = term(9, 1, "\e]9;9;\"C:\\a;b\"\e\\x\e]9;4;1;50\a")
 expect_eq({t.take_folder, t.take_folder, text(t)}, {"C:\\a;b", nil, "x"}, "a shell tells its folder")
+expect_eq term(9, 1, "\e]7;file://pc/home/a;b\e\\").take_folder, "file://pc/home/a;b", "or its address"
+expect_eq t.progress, {Progress::Going, 50}, "how far a program is"
+{"2" => {Progress::Failed, 50}, "3" => {Progress::Busy, 0}, "1;300" => {Progress::Going, 100}, "4;20" => {Progress::Paused, 20}, "9;1" => {Progress::Paused, 20}, "x" => {Progress::Paused, 20}, "0" => {Progress::None, 0}}.each do |s, p|
+  expect_eq feed(t, "\e]9;4;#{s}\a").progress, p, "progress #{s}"
+end
+{"9;done; 3 left" => {"", "done; 3 left"}, "777;notify;Build;ok; 2 s" => {"Build", "ok; 2 s"}, "777;notify;ok" => {"", "ok"}, "9;ş\u{1}\u{85}" => {"", "ş"}}.each do |s, n|
+  t = term(9, 1, "\e]#{s}\e\\")
+  expect_eq({t.take_notice, t.take_notice, text(t)}, {n, nil, ""}, "a notification: #{s}")
+end
+["9;4;1;50", "9;9;C:\\", "9;12", "9", "777;x;y;z", "777;notify"].each { |s| expect_eq term(9, 1, "\e]#{s}\a").take_notice, nil, "none: #{s}" }
 expect_eq term(5, 3, "eski\r\nPS C:\\ab> dir\e[2D").line_so_far, "PS C:\\ab> d", "the cursor's line up to it, over its rows"
 expect_eq term(5, 3).line_so_far, "", "or nothing"
 t = term(5, 5, "\e]133;A\a\e]133;D;2\a")

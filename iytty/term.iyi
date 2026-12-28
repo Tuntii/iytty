@@ -20,12 +20,16 @@ import iytty/width::{width}
 
 # Two, so that every character fits.
 MIN_COLS = 2
+# No colour.
+NONE = 0xFFFFFFFF_u32
 # TN, Co and colors, RGB, Tc: xterm-256color, 256, 8 bits each, yes.
 @[SafeReach("only read")]
 CAN = {"544E" => "787465726D2D323536636F6C6F72", "436F" => "323536", "636F6C6F7273" => "323536", "524742" => "38", "5463" => "31"}
 pub MAX_COLS = 1000
 pub MAX_ROWS = 500
 MAX_PARAMS = 32
+# Of the ways keys were sent before, the oldest goes first.
+MOST_KEPT = 16
 pub MAX_TITLE = 1024
 # Of a string from the shell: text for the clipboard is the longest.
 MAX_TEXT   = 1_400_000
@@ -92,6 +96,16 @@ pub struct Weblink
   end
 end
 
+# How far a program is, in ConEmu's numbers.
+pub enum Progress
+  None
+  Going
+  Failed
+  # There is no telling how far.
+  Busy
+  Paused
+end
+
 pub class Term
   getter scrollback : Scrollback
   # What the cells' numbers past the last code point stand for.
@@ -116,11 +130,16 @@ pub class Term
   getter bracketed_paste : Bool = false
   # The program wants keys whole (see `key_record`).
   getter key_records : Bool = false
+  # Whether a program was told that it gets keys as kitty sends them, and how: the last is
+  # what holds. The main screen's and the alternate's (see `kitty_key`).
+  @key_flags : Array(Array(Int32)) = [[0], [0]]
   # Lines the view is scrolled back from the newest.
   getter view : Int32 = 0
   getter selection : Tuple(Place, Place)? = nil
   # The program wants to know when the window gets the keyboard and when it loses it.
   getter focus_events : Bool = false
+  # How far the program is that runs, and in percent.
+  getter progress : Tuple(Progress, Int32) = {Progress::None, 0}
   # The program is in the middle of a frame.
   property synchronized : Bool = false
   # The colours in use, as in `COLOURS`; programs may change them.
@@ -151,6 +170,35 @@ pub class Term
 
   pub def alternate? : Bool
     @on_alt
+  end
+
+  # What the program wants of kitty's keyboard protocol, or 0.
+  pub def key_flags : Int32
+    @key_flags[@on_alt ? 1 : 0].last
+  end
+
+  # As if none had asked for it.
+  pub def plain_keys : Nil
+    @key_flags = [[0], [0]]
+  end
+
+  # CSI = sets it, > keeps what was and sets it, < goes back.
+  def keep_keys : Nil
+    all = @key_flags[@on_alt ? 1 : 0]
+    flags = arg(0) & 31
+    case @mark
+    when '='.ord
+      now = all.pop
+      all << (arg(1) == 2 ? now | flags : arg(1) == 3 ? now & ~flags : flags)
+    when '>'.ord
+      all.shift if all.size == MOST_KEPT
+      all << flags
+    when '<'.ord
+      Math.min(Math.max(arg(0), 1), all.size).times { all.pop }
+      all << 0 if all.empty?
+    when '?'.ord
+      answer("\e[?#{key_flags}u")
+    end
   end
 
   # ---- What the window draws ----
@@ -207,6 +255,44 @@ pub class Term
     return if to == @view
     @view = to
     touch_all
+  end
+
+  # Goes back to the last command above the view, or on to the next one in it.
+  pub def go_to_prompt(back : Bool) : Nil
+    n = top_line
+    loop do
+      n += back ? -1 : 1
+      break if n < oldest || n > newest
+      return scroll_view((top_line - n).to_i) if row_at(n)[0][0].attr & PROMPT != 0
+    end
+    scroll_view(-@view) unless back
+  end
+
+  # Enter was typed: the cursor is at the end of a command, unless the shell tells where its
+  # prompts are.
+  pub def entered : Nil
+    if @prompt_at
+      prompted
+    elsif !@prompts && !alternate?
+      surface if @deep
+      @prompt_at = @scrollback.next + @s.y
+      prompted
+    end
+  end
+
+  # The prompt that began there is written now.
+  def prompted : Nil
+    surface if @deep
+    n = @prompt_at
+    @prompt_at = nil
+    return if n.nil? || alternate? || n < @scrollback.next || n > newest
+    r = (n - @scrollback.next).to_i
+    while r > 0 && @s.wrapped?(r - 1)
+      r -= 1
+    end
+    row = @s.edit(r)
+    c = row[0]
+    row[0] = Cell.new(c.cp, c.attr | PROMPT, c.fg, c.bg)
   end
 
   # Keeps that many lines above the screen from now on.
@@ -484,6 +570,13 @@ pub class Term
     @reply << s if @reply.size < MAX_REPLIES
   end
 
+  # The title, or "", and the text of what a program wants to notify of, once.
+  pub def take_notice : Tuple(String, String)?
+    n = @notice
+    @notice = nil
+    n
+  end
+
   def tell_light : Nil
     answer("\e[?997;#{light?(@palette[BACK]) ? 2 : 1}n")
   end
@@ -499,7 +592,13 @@ pub class Term
     s
   end
 
-  # The folder a shell told that it is in, since the last call.
+  # The program that told how far it is has ended.
+  pub def no_progress : Nil
+    @progress = {Progress::None, 0}
+  end
+
+  # The folder a shell told that it is in, since the last call: a path, or an address that
+  # `address_folder` reads.
   pub def take_folder : String?
     s = @folder
     @folder = nil
@@ -1118,6 +1217,7 @@ pub class Term
   end
 
   def soft_reset : Nil
+    plain_keys
     @attr = @fg = @bg = 0_u32
     use_sets(ASCII, false)
     @s.saved = Saved.new
@@ -1125,6 +1225,7 @@ pub class Term
     @sgr_mouse = @utf8_mouse = @focus_events = @key_records = @synchronized = false
     @tracking = 0
     @autowrap = @cursor_visible = true
+    no_progress
     @cursor_shape = @shape
     @s.top = 0
     @s.bottom = rows - 1
@@ -1176,14 +1277,42 @@ pub class Term
       n = TEXT + words[0].to_i - 110
       @palette[n] = @colours[n]
       touch_all
+    when "7"
+      # An address: file://computer/folder.
+      @folder = named(2)
     when "9"
+      # iTerm2's way to notify. A number first is one of ConEmu's commands.
+      return @notice = {"", named(2, TURNS)} if words.size > 1 && (words[1].to_i? || 0).clamp(1, 12) != words[1].to_i?
+      going(words) if words.size > 2 && words[1] == "4"
       # ConEmu's and Windows Terminal's way to tell the shell's folder.
       @folder = named(4).gsub("\"", "") if words.size > 2 && words[1] == "9"
+    when "777"
+      # And rxvt's: notify, a title and the text.
+      if words.size > 2 && words[1] == "notify"
+        said = named(11, TURNS).split(";")
+        @notice = said.size == 1 ? {"", said[0]} : {said[0], said[1, said.size - 1].join(";")}
+      end
     when "133"
-      # FinalTerm's way to tell how a command ended.
-      @code = words.size > 2 ? words[2].to_i? : nil if words.size > 1 && words[1] == "D"
+      # FinalTerm's way to tell where a prompt begins and ends, and how a command did.
+      case words[1]? || ""
+      when "A"
+        surface if @deep
+        @prompts = true
+        @prompt_at = @scrollback.next + @s.y
+      when "B", "C" then prompted
+      when "D"      then @code = words.size > 2 ? words[2].to_i? : nil
+      end
     when "52" then copied(words[2]) if words.size == 3
     end
+  end
+
+  # ConEmu's way to tell how far a program is.
+  def going(words : Array(String)) : Nil
+    p = Progress.from_value?(words[2].to_i? || -1)
+    return unless p
+    n = words.size > 3 ? words[3].to_i? : nil
+    # A failure and a pause leave it where it was.
+    @progress = {p, p.none? || p.busy? ? 0 : (n || @progress[1]).clamp(0, 100)}
   end
 
   # OSC 8 ; parameters ; address: the text to come leads there, or with no address nowhere.
@@ -1410,6 +1539,7 @@ pub class Term
       return
     end
     if @mark != 0
+      return keep_keys if b == 'u'.ord
       if @mark == '>'.ord
         return if arg(0) != 0
         answer("\e[>0;0;0c") if b == 'c'.ord
@@ -1631,6 +1761,12 @@ pub class Term
     while i < @count
       p = @params[i]
       case p
+      # First, as programs that send many send these.
+      when 38, 48, 58
+        c, i = colour(i)
+        if c != NONE
+          p == 38 ? (@fg = c) : p == 48 ? (@bg = c) : (@attr = @attr & ~LINK | @links.coloured(@attr, c))
+        end
       when 0  then plain
       when 1  then @attr |= BOLD
       when 2  then @attr |= DIM
@@ -1659,11 +1795,6 @@ pub class Term
       when 49 then @bg = 0_u32
       when 90..97 then @fg = PALETTE | (p - 82)
       when 100..107 then @bg = PALETTE | (p - 92)
-      when 38, 48, 58
-        c, i = colour(i)
-        if c
-          p == 38 ? (@fg = c) : p == 48 ? (@bg = c) : (@attr = @attr & ~LINK | @links.coloured(@attr, c))
-        end
       end
       i += 1
       # Sub-parameters nobody read belong to the parameter before them.
@@ -1675,8 +1806,8 @@ pub class Term
 
   # The colour after a 38, 48 or 58 at i, and the last parameter it took:
   # 5;n, 2;r;g;b, 5:n, 2:r:g:b or 2::r:g:b.
-  def colour(i : Int32) : Tuple(UInt32?, Int32)
-    return {nil, i} if i + 1 >= @count
+  def colour(i : Int32) : Tuple(UInt32, Int32)
+    return {NONE, i} if i + 1 >= @count
     colons = @sub[i + 1]
     last = i + 1
     if colons
@@ -1686,18 +1817,18 @@ pub class Term
     end
     case @params[i + 1]
     when 5
-      return {nil, last} if i + 2 >= @count || (colons && last < i + 2)
+      return {NONE, last} if i + 2 >= @count || (colons && last < i + 2)
       return {PALETTE | Math.min(@params[i + 2], 255), Math.max(last, i + 2)}
     when 2
       # With a colour space before the channels there is one more.
       at = colons && last - i >= 5 ? i + 3 : i + 2
-      return {nil, colons ? last : @count - 1} if at + 2 >= @count || (colons && last < at + 2)
+      return {NONE, colons ? last : @count - 1} if at + 2 >= @count || (colons && last < at + 2)
       r = Math.min(@params[at], 255).to_u32
       g = Math.min(@params[at + 1], 255).to_u32
       b = Math.min(@params[at + 2], 255).to_u32
       return {RGB | r << 16 | g << 8 | b, Math.max(last, at + 2)}
     end
-    {nil, last}
+    {NONE, last}
   end
 
   @main : Screen
@@ -1725,8 +1856,12 @@ pub class Term
   # What `reset` goes back to.
   @colours : Array(UInt32) = COLOURS
   @shape : CursorShape = CursorShape::Block
+  @notice : Tuple(String, String)? = nil
   @copied : String? = nil
   @folder : String? = nil
+  # The line where a prompt began that is not at its end yet, and whether the shell tells of them.
+  @prompt_at : Int64? = nil
+  @prompts : Bool = false
   @code : Int32? = nil
   @wanted : Tuple(Int32, Int32)? = nil
   # The cell of the last mouse event: a move within it is none.

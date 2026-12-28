@@ -131,7 +131,7 @@ expect_eq({s.shell, s.start_folder, s.history, s.sound, s.flash}, {"wsl.exe ~ -d
 s = read("bell = sound")
 expect_eq({s.sound, s.flash}, {true, false}, "a sound alone")
 expect_eq({read("").confirm_close, read("").confirm_paste, read("confirm-close = off").confirm_close, read("confirm-paste = off").confirm_paste}, {true, true, false, false}, "it asks unless told not to")
-["shell =", "history = -1", "history = all", "bell = on", "bell = flash, off", "bell =", "confirm-close = no", "confirm-paste = no"].each { |l| wrong(l) }
+["shell =", "history = -1", "history = all", "bell = on", "bell = flash, off", "bell =", "confirm-close = no", "notifications = yes", "confirm-paste = no"].each { |l| wrong(l) }
 
 # As editors write files.
 expect_eq read(plain("\u{FEFF}window-rows = 40")).rows, 40, "UTF-8 with a mark"

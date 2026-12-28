@@ -1,0 +1,143 @@
+# Keys as kitty's keyboard protocol sends them, to programs that ask: every one can be told
+# from every other. https://sw.kovidgoyal.net/kitty/keyboard-protocol/
+
+module iytty/kitty
+
+import iytty/input::*
+
+# What a program may ask for. Ctrl+I is not Tab;
+pub DISAMBIGUATE = 1
+# that a key repeats or is let go;
+pub EVENTS = 2
+# what a key types with Shift, and on a US keyboard;
+pub ALTERNATES = 4
+# sequences for keys that type text, and for Shift, Ctrl, Alt and the locks;
+pub ALL = 8
+# and in these the text.
+pub TEXT = 16
+
+NUM_LOCK  = 0x20_u32
+CAPS_LOCK = 0x80_u32
+
+# By scan code, what a US keyboard has there.
+ROWS = [{0x02, "1234567890-="}, {0x10, "qwertyuiop[]"}, {0x1E, "asdfghjkl;'`"}, {0x2B, "\\zxcvbnm,./"}]
+
+# A key's number and the letter its sequence ends in; the number is 0 for one that types text.
+def code(r : Record) : Tuple(Int32, Char)
+  k = r.vk
+  far = r.held & ENHANCED != 0
+  # A program that presses keys may give no scan code; it means the usual one.
+  pad = !far && r.scan != 0
+  case k
+  when 0x0D then {far ? 57414 : 13, 'u'}
+  when 0x09 then {9, 'u'}
+  when 0x08 then {127, 'u'}
+  when 0x1B then {27, 'u'}
+  when 0x10 then {r.scan == 0x36 ? 57447 : 57441, 'u'}
+  when 0x11 then {far ? 57448 : 57442, 'u'}
+  when 0x12 then {far ? 57449 : 57443, 'u'}
+  when 0x5B then {57444, 'u'}
+  when 0x5C then {57450, 'u'}
+  when 0x14 then {57358, 'u'}
+  when 0x91 then {57359, 'u'}
+  when 0x90 then {57360, 'u'}
+  when 0x13 then {57362, 'u'}
+  when 0x5D then {57363, 'u'}
+  when 0x0C then {57427, '~'}
+  # The number pad's without Num Lock are keys of their own.
+  when 0x21 then pad ? {57421, 'u'} : {5, '~'}
+  when 0x22 then pad ? {57422, 'u'} : {6, '~'}
+  when 0x23 then pad ? {57424, 'u'} : {1, 'F'}
+  when 0x24 then pad ? {57423, 'u'} : {1, 'H'}
+  when 0x25 then pad ? {57417, 'u'} : {1, 'D'}
+  when 0x26 then pad ? {57419, 'u'} : {1, 'A'}
+  when 0x27 then pad ? {57418, 'u'} : {1, 'C'}
+  when 0x28 then pad ? {57420, 'u'} : {1, 'B'}
+  when 0x2D then pad ? {57425, 'u'} : {2, '~'}
+  when 0x2E then pad ? {57426, 'u'} : {3, '~'}
+  when 0x60..0x69 then {57399 + k - 0x60, 'u'}
+  when 0x6A then {57411, 'u'}
+  when 0x6B then {57413, 'u'}
+  when 0x6C then {57416, 'u'}
+  when 0x6D then {57412, 'u'}
+  when 0x6E then {57409, 'u'}
+  when 0x6F then {57410, 'u'}
+  when 0x70 then {1, 'P'}
+  when 0x71 then {1, 'Q'}
+  when 0x72 then {13, '~'}
+  when 0x73 then {1, 'S'}
+  when 0x74 then {15, '~'}
+  when 0x75..0x79 then {17 + k - 0x75, '~'}
+  when 0x7A, 0x7B then {23 + k - 0x7A, '~'}
+  when 0x7C..0x87 then {57376 + k - 0x7C, 'u'}
+  else               {0, 'u'}
+  end
+end
+
+# What a key sends, or nil if that is what it sends without the protocol. again: it is held,
+# and repeats. signs is what a key types on the user's keyboard, alone or with Shift, or 0.
+pub def kitty_key(r : Record, again : Bool, flags : Int32, signs : Proc(Int32, Bool, Int32)) : String?
+  all = flags & ALL != 0
+  event = !r.down? ? 3 : again && flags & EVENTS != 0 ? 2 : 1
+  if event == 3
+    # Alt let go types a character by its number.
+    return nil if flags & EVENTS == 0 || (r.vk == 0x12 && r.unit != 0)
+  elsif event == 1 && flags & (DISAMBIGUATE | ALL) == 0
+    return nil
+  end
+  n, last = code(r)
+  # Shift and the like, and the locks.
+  return nil if !all && ((n >= 57441 && n <= 57450) || (n >= 57358 && n <= 57360))
+
+  u = r.unit.to_i
+  # AltGr, which is Ctrl and Alt, types characters of its own.
+  types = u >= 0x20 && (u < 0x7F || u > 0x9F) && r.ctrl? == r.alt?
+  # Half of a character.
+  return nil if types && u >= 0xD800 && u <= 0xDFFF
+  mods = r.shift? ? 1 : 0
+  mods |= (r.alt? ? 2 : 0) | (r.ctrl? ? 4 : 0) unless types
+  text = n == 0 || (r.vk >= 0x60 && r.vk <= 0x6F)
+  plain = n == 13 && last == 'u' || n == 9 || n == 127
+  unless all
+    return nil if types || (text && mods < 2)
+    # Who has to type "reset" after a program that crashed can do so.
+    return nil if plain && (mods == 0 || event == 3)
+  end
+  sign = 0
+  if n == 0
+    sign = signs.call(r.vk, false)
+    return nil if sign == 0
+  end
+  if all || !(text || plain)
+    mods |= 64 if r.held & CAPS_LOCK != 0
+    mods |= 128 if r.held & NUM_LOCK != 0
+  end
+
+  String.build do |io|
+    io << "\e["
+    known = flags & TEXT != 0 && all && types && event != 3
+    how = mods != 0 || event != 1
+    io << (n == 0 ? sign : n) unless n == 1 && !how
+    if n == 0 && flags & ALTERNATES != 0
+      shifted = r.shift? ? signs.call(r.vk, true) : 0
+      shifted = 0 if shifted == sign
+      there = us(r.scan)
+      there = 0 if there == sign
+      io << ":" if shifted != 0 || there != 0
+      io << shifted if shifted != 0
+      io << ":" << there if there != 0
+    end
+    io << ";" if how || known
+    io << mods + 1 if how
+    io << ":" << event if event != 1
+    io << ";" << u if known
+    io << last
+  end
+end
+
+def us(scan : Int32) : Int32
+  ROWS.each do |from, row|
+    return row.byte_at(scan - from).to_i if scan >= from && scan < from + row.bytesize
+  end
+  0
+end

@@ -21,7 +21,7 @@ row[1] = Cell.new(0x6F22_u32, BOLD | WIDE, PALETTE | 3, RGB | 0xFFEEDD)
 row[2] = Cell.new(0_u32, BOLD | TAIL, PALETTE | 3, RGB | 0xFFEEDD)
 row[3] = Cell.new(0x1F600_u32, WIDE, 0_u32, 0_u32)
 row[4] = Cell.new(0_u32, TAIL, 0_u32, 0_u32)
-row[6] = Cell.new(65_u32, UNDERLINE | DASHED | OVERLINE | 0x7ABC_u32 << LINK_AT, RGB | 0xFEDCBA, RGB | 0xFFFFFF)
+row[6] = Cell.new(65_u32, UNDERLINE | DASHED | OVERLINE | PROMPT | 0x7ABC_u32 << LINK_AT, RGB | 0xFEDCBA, RGB | 0xFFFFFF)
 s.push(row, true)
 back = Slice(Cell).new(8, Cell.new)
 expect s.read(0_i64, back), "wrapped is kept"
@@ -191,3 +191,37 @@ end
 feed(t, flood)
 expect t.scrollback.bytes <= before + 131_072, "no more than before: #{before} -> #{t.scrollback.bytes}"
 expect t.scrollback.size >= 5000, "and enough: #{t.scrollback.size}"
+
+# From command to command: where Enter was typed, in lines that take several rows too.
+t = term(20, 4)
+def run(t : Term, command : String, more : Int32) : Nil
+  feed(t, "$ #{command}")
+  t.entered
+  feed(t, "\r\n")
+  more.times { |i| feed(t, "out #{i}\r\n") }
+end
+run(t, "one", 6)
+run(t, "two is longer than a row", 6)
+run(t, "three", 6)
+feed(t, "$ ")
+expect_eq text(t), "out 3|out 4|out 5|$", "at the end"
+3.times { |i| t.go_to_prompt(true); expect line(t, t.top_line).starts_with?("$ #{["three", "two is", "one"][i]}"), "back #{i + 1}" }
+t.go_to_prompt(true)
+expect line(t, t.top_line).starts_with?("$ one"), "there is none before"
+t.resize(11, 4)
+t.go_to_prompt(false)
+expect line(t, t.top_line).starts_with?("$ two is"), "in rows of another width"
+2.times { t.go_to_prompt(false) }
+expect_eq t.view, 0, "after the last one is the end"
+
+# A shell that tells where its prompts are is believed: Enter elsewhere is none.
+t = term(20, 4)
+3.times do |i|
+  feed(t, "\e]133;A\atop #{i}\r\n> \e]133;B\a")
+  feed(t, "run")
+  t.entered
+  feed(t, "\r\n\e]133;C\a1\r\n2\r\nsure? y")
+  t.entered
+  feed(t, "\r\n\e]133;D;0\a")
+end
+[2, 1, 0].each { |i| t.go_to_prompt(true); expect_eq line(t, t.top_line), "top #{i}", "prompt #{i}" }

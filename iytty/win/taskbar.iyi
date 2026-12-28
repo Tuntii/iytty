@@ -1,0 +1,43 @@
+# The bar that fills in a window's button in the taskbar while a program works.
+
+@[Unsafe("calls the taskbar through COM")]
+module iytty/win/taskbar
+
+import std/static_array
+import github.com/tuntii/kilim/kilim/win32::{com, slot, null, guid}
+import iytty/term::{Progress}
+import iytty/win/store::{SYSTEM}
+
+pub class Taskbar
+  @list : Void* = Pointer(Void).new(0_u64)
+  @tried : Bool = false
+
+  # Nothing, if Windows has no taskbar.
+  pub def show(hwnd : Void*, p : Progress, percent : Int32) : Nil
+    reach unless @tried
+    return if @list.address == 0
+    # ITaskbarList3: SetProgressState is the tenth from its start, SetProgressValue the ninth.
+    # TBPF_NOPROGRESS, NORMAL, ERROR, INDETERMINATE, PAUSED
+    flag = {0, 2, 4, 1, 8}[p.value]
+    com(Proc(Void*, Void*, Int32, Int32), slot(@list, 10)).call(@list, hwnd, flag)
+    # One without an end has no value, and would lose its state to one.
+    return if p.none? || p.busy?
+    com(Proc(Void*, Void*, UInt64, UInt64, Int32), slot(@list, 9)).call(@list, hwnd, percent.to_u64, 100_u64)
+  end
+
+  # Only for the first program that asks: every start would be slower.
+  def reach : Nil
+    @tried = true
+    ole = LibStore.LoadLibraryExA("ole32.dll".to_unsafe, null, SYSTEM)
+    return if ole.address == 0
+    # COINIT_APARTMENTTHREADED | DISABLE_OLE1DDE
+    com(Proc(Void*, UInt32, Int32), LibStore.GetProcAddress(ole, "CoInitializeEx".to_unsafe)).call(null, 6_u32)
+    kind = guid(0x56fdf344_u32, 0xfd6d_u16, 0x11d0_u16, StaticArray[0x95_u8, 0x8a_u8, 0x00_u8, 0x60_u8, 0x97_u8, 0xc9_u8, 0xa0_u8, 0x90_u8])
+    face = guid(0xea1afb91_u32, 0x9e28_u16, 0x4b86_u16, StaticArray[0x90_u8, 0xe9_u8, 0x9e_u8, 0x9f_u8, 0x8a_u8, 0x5e_u8, 0xef_u8, 0xaf_u8])
+    list = null
+    # CLSCTX_INPROC_SERVER
+    make = com(Proc(Void*, Void*, UInt32, Void*, Void**, Int32), LibStore.GetProcAddress(ole, "CoCreateInstance".to_unsafe))
+    return if make.call(pointerof(kind).as(Void*), null, 1_u32, pointerof(face).as(Void*), pointerof(list)) < 0
+    @list = list if com(Proc(Void*, Int32), slot(list, 3)).call(list) >= 0
+  end
+end

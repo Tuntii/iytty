@@ -34,6 +34,8 @@ pub enum Action
   SizeDown
   ScrollUp
   ScrollDown
+  LastPrompt
+  NextPrompt
   Find
   FontLarger
   FontSmaller
@@ -70,6 +72,8 @@ pub ACTIONS = [
   {"key-resize-down", "alt+shift+down", ""},
   {"key-scroll-page-up", "shift+pageup", ""},
   {"key-scroll-page-down", "shift+pagedown", ""},
+  {"key-last-prompt", "ctrl+shift+pageup", "Goes to the command before."},
+  {"key-next-prompt", "ctrl+shift+pagedown", ""},
   {"key-find", "ctrl+shift+f", "Looks for text in all lines of the pane."},
   {"key-font-larger", "ctrl+plus", ""},
   {"key-font-smaller", "ctrl+minus", ""},
