@@ -89,6 +89,7 @@ PowerShell.
 | Copy | Ctrl+Shift+C, or right click with a selection |
 | Paste | Ctrl+Shift+V, or right click without one. Several lines are shown first, as a shell runs each: Enter pastes, Esc does not |
 | Scroll | wheel, Shift+PageUp, Shift+PageDown, or drag the thin bar that is there meanwhile |
+| Go to a command | Ctrl+Shift+PageUp to the one before what you see, Ctrl+Shift+PageDown to the next |
 | Find | Ctrl+Shift+F, then type: Enter or the up arrow goes back to older ones, Shift+Enter or the down arrow on to newer ones, Esc is the end |
 | Font size | Ctrl and + or -; Ctrl+0 for the first size |
 | Settings | Ctrl+, opens the file; [docs/settings.md](docs/settings.md) explains each, [docs/stable.md](docs/stable.md) says what stays as it is |
@@ -104,7 +105,10 @@ than where it leads, iytty shows the address. It opens in your browser; anything
 such as a file, is no link.
 
 Every other key goes to the program, Ctrl+C and Ctrl+V too; with only one tab or pane, those
-for another one as well. Shift+Enter is not Enter to a program that reads keys, as PowerShell does, or that asks for whole keys (mode 9001).
+for another one as well. Shift+Enter is not Enter to a program that
+reads keys, as PowerShell does, or that asks for whole keys: with
+[kitty's keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/), all five parts
+of it, inside of `wsl` and `ssh` too, or with mode 9001.
 
 A program that asks for the mouse gets its clicks, drags and wheel; with Shift held they
 stay iytty's, as in the table: a link opens with Ctrl, Shift and click there. On the alternate screen of a program that does not ask, the
@@ -115,7 +119,9 @@ Left or Right takes it to change it, Esc closes the list. `doskey` macros work.
 
 Programs may size the window (`mode con cols=100 lines=40`, or `CSI 8 t`), change its colours
 (OSC 4 and 10 to 12) and put text on the clipboard (OSC 52), from the far end of `ssh` too.
-None can read the clipboard.
+None can read the clipboard. One that tells how far it is (OSC 9;4), as `winget` does, fills iytty's
+button in the taskbar. One that has something to tell (OSC 9 and 777) gets one
+of Windows' notifications if you are elsewhere.
 
 If iytty itself goes wrong it says so, and leaves what it was in `%APPDATA%\iytty\crash.txt`:
 of help in an [issue](https://github.com/Tuntii/iytty/issues). There is no text of yours in it
@@ -297,7 +303,7 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
   see what runs inside of `wsl` or on the other side of `ssh`; `ssh` itself counts as a program.
 - PowerShell does not tell Windows which folder it is in; iytty reads it off its usual prompt,
   `PS C:\Users>`. With another prompt its tab shows no folder, and a new tab opens where the
-  shell was started, unless the prompt tells of it (OSC 9;9).
+  shell was started, unless the prompt tells of it (OSC 9;9 or 7).
 - Of a command that is part of the shell itself, such as `dir`, the heart does not know
   whether it failed.
 - When the window grows, rows come back from the scrollback only to a full screen, and not
