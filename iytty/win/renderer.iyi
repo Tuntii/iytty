@@ -5,6 +5,7 @@
 module iytty/win/renderer
 
 import std/float
+import std/gc::{GC}
 import std/math::{Math}
 import std/slice::{Slice}
 import iytty/bar::{Bar}
@@ -447,6 +448,11 @@ pub class Renderer
     return if n == 0 || w < 2 * n || h < 2 * n
     @edge_colour = @s.bar.edge
     most = (4 * n * n + 2 * line * (w + h)).to_u64
+    # The old ones at once, as Scrollback's.
+    GC.free(@edge_at.as(Void*))
+    GC.free(@edge_was.as(Void*))
+    GC.free(@edge_line.as(Void*))
+    GC.free(@edge_in.as(Void*))
     @edge_at = Pointer(Int32).malloc(most)
     @edge_was = Pointer(UInt32).malloc(most)
     @edge_line = Pointer(UInt8).malloc(most)
@@ -491,6 +497,8 @@ pub class Renderer
     v.rows = Math.max(Math.min(t.rows, (r.y + r.h - v.y) // cell_h), 0)
     n = v.cols * v.rows
     unless n == had
+      GC.free(v.shown.as(Void*))
+      GC.free(v.reach.as(Void*))
       v.shown = Pointer(Look).malloc(n.to_u64)
       v.reach = Pointer(UInt8).malloc(n.to_u64)
     end

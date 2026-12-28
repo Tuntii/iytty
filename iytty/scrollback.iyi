@@ -6,6 +6,7 @@
 module iytty/scrollback
 
 import std/deque::{Deque}
+import std/gc::{GC}
 import std/math::{Math}
 import std/slice::{Slice, Bytes}
 import iytty/cell::*
@@ -13,7 +14,8 @@ import iytty/clusters::{Clusters, MAX_MARKS, cluster?}
 import iytty/utf8::{character, copy, length, marks}
 import iytty/width::{width}
 
-CHUNK = 65_536
+# With its spare bytes a chunk is 64 KB. The collector would round one byte more up to 80.
+CHUNK = 65_536 - SPARE
 # A line is its head, its text and, if STYLED, its runs and how many they are. The head
 # is the number of cells with these two.
 STYLED  = 0x4000
@@ -40,6 +42,13 @@ class Chunk
   def clear : Nil
     @count = @used = @widest = 0
     @joined = false
+  end
+
+  # Gives its memory back now. Left to the collector, what each change of size drops makes it
+  # open new memory for the next one, and in private bytes that never comes back.
+  def free : Nil
+    GC.free(@data.as(Void*))
+    @data = Pointer(UInt8).new(0_u64)
   end
 
   # For one more line.
@@ -83,13 +92,20 @@ pub class Scrollback
   getter x : Int32 = 0
   getter at : Int32 = 0
   # A chunk without lines, for the next that is needed.
-  property spare : Chunk? = nil
+  getter spare : Chunk? = nil
 
   # Keeps at least the last max lines, whole chunks at a time.
   def initialize(@max : Int32, @clusters : Clusters)
     @chunks = Deque(Chunk).new
     @line = @into = Pointer(UInt8).new(0_u64)
     @looks = Pointer(UInt32).new(0_u64)
+  end
+
+  # One is kept, no more.
+  def spare=(c : Chunk?) : Nil
+    old = @spare
+    old.free if old
+    @spare = c
   end
 
   pub def none? : Bool
@@ -107,7 +123,7 @@ pub class Scrollback
   end
 
   pub def bytes : Int64
-    @chunks.size.to_i64 * CHUNK
+    @chunks.size.to_i64 * (CHUNK + SPARE)
   end
 
   # ---- A line, piece by piece ----
@@ -196,7 +212,8 @@ pub class Scrollback
     if c.nil? || c.room < size
       c = @spare || (drop ? recycle : nil) || Chunk.new
       # A change of size may have left more than it takes: one more goes with each that comes.
-      recycle if drop
+      old = drop ? recycle : nil
+      old.free if old
       @spare = nil
       c.first = @first + @all
       c.clear
@@ -301,7 +318,7 @@ pub class Scrollback
     if c.count == 0
       @chunks.pop
       @last = @chunks.empty? ? nil : @chunks[@chunks.size - 1]
-      @spare = c
+      self.spare = c
     end
     on
   end
@@ -335,6 +352,7 @@ pub class Scrollback
   # window made narrow and wide again loses nothing. This one is of no use afterwards.
   pub def rewrapped(was : Int32, cols : Int32, n : Int64) : Tuple(Scrollback, Int64)
     s = Scrollback.new(@max, @clusters)
+    s.spare = @spare
     to = 0_i64
     at = @first
     while c = @chunks.shift?
