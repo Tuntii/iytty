@@ -1348,7 +1348,7 @@ pub class Term
       touch_all
     when "7"
       # An address: file://computer/folder.
-      @folder = named(2)
+      @folder = named(2).gsub("\"", "")
     when "9"
       # iTerm2's way to notify. A number first is one of ConEmu's commands.
       return @notice = {"", named(2, TURNS)} if words.size > 1 && (words[1].to_i? || 0).clamp(1, 12) != words[1].to_i?
