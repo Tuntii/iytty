@@ -39,7 +39,8 @@ Windows. There are no plugins or ligatures.
   take 0.1 to 6 ms.
 - **It tells how things go.** The heart in the title bar has a face for a shell that waits,
   one for a command that runs and one for a command that failed. A tab behind gets a small
-  heart when its command is done, and a broken one when it failed.
+  heart when its command is done, and a broken one when it failed. It beats, hops and shakes its
+  head, or keeps still if you prefer.
 - **It is the console.** Programs talk to iytty itself; Windows' own console, `conhost.exe`,
   does not run. So everything here works the same on Windows 10.
 - **Full-screen programs work.** vim gets the mouse and scrolls by wheel; hold Shift to
@@ -184,7 +185,7 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
   `width.iyi` has the width of each character, `keys.iyi` what keys send, `palette.iyi` the
   colours, `links.iyi` finds addresses, `themes.iyi` those of the themes, `ink.iyi` puts letters on them, `settings.iyi`
   reads the settings file, `shortcuts.iyi` its keys, `command.iyi` finds what to run and what to call it. `bar.iyi` is
-  the title bar, `panes.iyi` how a tab is divided, `question.iyi` the box in which iytty asks, `scroll.iyi` knows how far down a scroll bar is, `find.iyi` looks for text and is the box for that, `shapes.iyi` draws round things, the heart too, and `mood.iyi` knows its face.
+  the title bar, `panes.iyi` how a tab is divided, `question.iyi` the box in which iytty asks, `scroll.iyi` knows how far down a scroll bar is, `find.iyi` looks for text and is the box for that, `shapes.iyi` draws round things, the heart too, `mood.iyi` knows its face and `motion.iyi` how it moves.
 - `iytty/win/`: `driver.iyi` exchanges messages with the console driver, `host.iyi` starts the
   shell and hands its calls to the core, `font.iyi` gets the letters from DirectWrite and
   emoji from Direct2D, `names.iyi` writes the names in the bar, `renderer.iyi` puts frames
