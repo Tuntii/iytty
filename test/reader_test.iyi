@@ -1,0 +1,135 @@
+module test/reader_test
+
+import std/slice::{Bytes, Slice}
+import std/random::{Random}
+import iytty/reader::{Reader, Span, Unit}
+import iytty/term::{Term, Place}
+import test/helper::*
+
+def said(units : Slice(UInt16)) : String
+  String.build do |io|
+    i = 0
+    while i < units.size
+      u = units[i].to_i
+      i += 1
+      if u & 0xFC00 == 0xD800
+        u = 0x10000 + ((u & 0x3FF) << 10) + (units[i].to_i & 0x3FF)
+        i += 1
+      end
+      io << u.chr
+    end
+  end
+end
+
+# The text in units of that kind, going on and then going back.
+def parts(t : Term, u : Unit) : Array(String)
+  r = Reader.new(t)
+  there = [] of String
+  s = r.unit(r.first, u)
+  loop do
+    there << said(r.text(s))
+    s, went = r.move(s, u, 1)
+    break if went == 0
+  end
+  back = [] of String
+  s = r.unit(r.last, u)
+  loop do
+    back << said(r.text(s))
+    s, went = r.move(s, u, -1)
+    break if went == 0
+  end
+  expect_eq back.reversed, there, "#{u} back as there"
+  there
+end
+
+t = term(10, 4, "one two\r\nçay 漢字 x\r\n\r\nabcdefghij klm\r\n> ")
+expect_eq t.scrollback.size, 2, "some of it is above the screen"
+expect_eq said(Reader.new(t).text(Reader.new(t).all)), "one two\r\nçay 漢字 x\r\n\r\nabcdefghij klm\r\n> ", "all of it"
+expect_eq parts(t, Unit::Line), ["one two", "çay 漢字 x", "", "abcdefghij", " klm", "> "], "lines"
+expect_eq parts(t, Unit::Paragraph), ["one two", "çay 漢字 x", "", "abcdefghij klm", "> "], "paragraphs"
+expect_eq parts(t, Unit::Word), ["one ", "two", "çay ", "漢字 ", "x", "", "abcdefghij ", "klm", "> "], "words"
+expect_eq parts(t, Unit::Character)[0, 18], ["o", "n", "e", " ", "t", "w", "o", "", "ç", "a", "y", " ", "漢", "字", " ", "x", "", ""], "characters"
+expect_eq parts(t, Unit::Document).size, 1, "one document"
+expect_eq parts(t, Unit::Page), ["one two\r\nçay 漢字 x\r\n\r\nabcdefghij", " klm\r\n> "], "pages"
+
+# Where the cursor is, what is selected and what is shown.
+r = Reader.new(t)
+expect_eq({r.chosen.from, r.chosen.to}, {Place.new(5_i64, 2), Place.new(5_i64, 2)}, "the cursor, after its blank")
+expect_eq said(r.text(r.move(r.chosen, Unit::Character, -1)[0])), "", "nothing is in an empty one"
+expect_eq said(r.text(r.unit(r.step(r.cursor, Unit::Character, -1)[0], Unit::Character))), " ", "the blank before it"
+expect_eq said(r.text(r.seen)), "\r\nabcdefghij klm\r\n> ", "what is shown"
+t.scroll_view(2)
+expect_eq said(Reader.new(t).text(Reader.new(t).seen)), "one two\r\nçay 漢字 x\r\n\r\nabcdefghij", "what is shown of what is above"
+t.select(Place.new(1_i64, 4), Place.new(3_i64, 2))
+r = Reader.new(t)
+expect_eq said(r.text(r.chosen)), "漢字 x\r\n\r\nabc", "what is selected"
+t.deselect
+
+# Never more than asked for, nor half a character.
+expect_eq said(r.text(r.all, 5)), "one t", "the first five"
+one = term(10, 2, "a🎉e\u{301}\u{302}b")
+r = Reader.new(one)
+expect_eq r.text(r.all, 2).size, 1, "no half of a pair"
+expect_eq parts(one, Unit::Character), ["a", "🎉", "é\u{302}", "b", ""], "a letter with its marks is one"
+
+# The end of a unit that is moved: as far as there is text.
+expect_eq r.step(r.last, Unit::Line, 3)[1], 0, "nothing after the end"
+expect_eq Reader.new(t).step(Reader.new(t).last, Unit::Line, -100)[1], -6, "all lines back"
+
+# A place that is no longer there is the nearest one that is.
+expect_eq r.fine(Place.new(-5_i64, 3)), r.first, "before all"
+expect_eq r.fine(Place.new(500_i64, 3)), r.last, "after all"
+
+# The alternate screen has no lines above it.
+t.feed(Bytes.of("\e[?1049h\e[2J\e[Hvim"))
+expect_eq said(Reader.new(t).text(Reader.new(t).all)), "vim", "the alternate screen by itself"
+
+# A star for each letter of a password is no other text, however the program puts it there: a
+# reader would say the letters. It is once the line is done.
+def sums(cols : Int32, said : Array(String)) : Array(UInt64)
+  t = term(cols, 6, "", 30)
+  said.map do |s|
+    t.feed(Bytes.of(s))
+    Reader.new(t).sum
+  end
+end
+def same(cols : Int32, said : Array(String)) : Bool
+  all = sums(cols, said)
+  all.all? { |n| n == all[0] }
+end
+expect same(20, ["Password: ", "*", "**", "\b \b", "\r\e[KPassword: ****"]), "stars are no other text"
+expect !same(20, ["Password: ****", "\r\n"]), "a line that is done is"
+expect same(12, ["Password: ", "*" * 9]), "nor are they when they go on in the next line"
+expect same(20, ["Password: ", "\u{2022}\u{2022}"]), "nor dots"
+expect !same(20, ["dir ", "*.txt"]), "but what is typed after one"
+expect !same(20, ["a b", "\rx"]), "a letter in the place of another"
+
+# What programs wrote since the cursor was somewhere, and not what was typed there.
+def news(first : String, second : String, typed : Bool) : String
+  t = term(20, 6, first, 30)
+  was = Reader.new(t).cursor
+  t.feed(Bytes.of(second))
+  r = Reader.new(t)
+  said(r.text(r.fresh(was, typed)))
+end
+expect_eq news("$ ec", "ho hi", true), "", "letters typed"
+expect_eq news("$ ec", "ho hi\r\nhi\r\n$ ", true), "hi\r\n$ ", "a line typed, and its answer"
+expect_eq news("$ ", "echo and more than one line\r\nyes\r\n$ ", true), "yes\r\n$ ", "a line typed that goes on in the next"
+expect_eq news("one", " two\r\nthree", false), " two\r\nthree", "written without a key"
+expect_eq news("10%", "\r20%", false), "", "a number that is written over"
+expect_eq news("a\r\nb\r\nc", "\e[2J\e[H$ ", true), "$ ", "a screen that was cleared"
+expect_eq news("Password: ", "****", false), "", "stars"
+expect news("", "line\r\n" * 50, false).size > 150, "of a flood what is kept"
+
+# Whatever is written, the parts are the whole, and a flood that is packed reads as one that is not.
+rng = Random.new(7_u64)
+200.times do |i|
+  t = term(5 + rng.rand(20), 1 + rng.rand(6), "", 30)
+  rng.rand(40).times { t.feed(Bytes.of(["word ", "  ", "漢", "\r\n", "é", "\e[2A", "\e[K", "x" * 30, "🎉", "\r", "\t", "e\u0301", "\e[4;31mred\e[0m"][rng.rand(13)])) }
+  r = Reader.new(t)
+  whole = said(r.text(r.all)).delete("\r\n")
+  [Unit::Character, Unit::Word, Unit::Line, Unit::Paragraph, Unit::Page].each do |u|
+    expect_eq parts(t, u).join.delete("\r\n"), whole, "round #{i}: #{u}"
+  end
+end
+puts "ok"

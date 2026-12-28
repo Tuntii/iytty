@@ -1,0 +1,333 @@
+# The text as a screen reader goes through it: by characters, words, lines and pages, from the
+# oldest line to the last one that has something.
+
+@[Unsafe("writes into a buffer it has made room in")]
+module iytty/reader
+
+import std/math::{Math}
+import std/slice::{Slice}
+import iytty/cell::*
+import iytty/clusters::{cluster?}
+import iytty/term::{Term, Place}
+
+# In Windows' order (TextUnit). Nothing is said of colours, so all the text is one Format.
+pub enum Unit
+  Character
+  Format
+  Word
+  Line
+  Paragraph
+  Page
+  Document
+end
+
+# A piece of the text: its first place, and the one after its last. A line that does not go on
+# in the next has a place more than it has characters: its end.
+pub struct Span
+  getter from : Place
+  getter to : Place
+
+  def initialize(@from : Place, @to : Place)
+  end
+
+  pub def none? : Bool
+    !@from.before?(@to)
+  end
+end
+
+# One look at a terminal's text, good until that changes.
+pub class Reader
+  # The text's first place, and the one after its last.
+  getter first : Place
+  getter last : Place
+  getter cursor : Place
+
+  def initialize(@t : Term)
+    # First: what it does may give the lines other numbers.
+    s = @t.screen
+    @cells = Slice(Cell).new(0, Cell.new)
+    @into = Pointer(UInt16).malloc(ROOM.to_u64)
+    @first = Place.new(@t.oldest, 0)
+    @cursor = Place.new(@t.scrollback.next + s.y, s.wrap_next ? s.x + 1 : s.x)
+    @last = @first
+    n = @t.newest
+    while n > @cursor.line
+      at(n)
+      break if @size > 0
+      n -= 1
+    end
+    @last = Place.new(n + 1, 0)
+  end
+
+  # What is selected, or where the cursor is.
+  pub def chosen : Span
+    s = @t.selection
+    return Span.new(@cursor, @cursor) unless s
+    Span.new(fine(s[0]), fine(Place.new(s[1].line, s[1].col + 1)))
+  end
+
+  # What the window shows.
+  pub def seen : Span
+    top = @t.top_line
+    Span.new(fine(Place.new(top, 0)), fine(Place.new(top + @t.rows, 0)))
+  end
+
+  pub def all : Span
+    Span.new(@first, @last)
+  end
+
+  # The place nearest to p that there is.
+  pub def fine(p : Place) : Place
+    return @first if p.before?(@first)
+    return @last unless p.before?(@last)
+    at(p.line)
+    return @goes_on ? Place.new(p.line + 1, 0) : Place.new(p.line, @size) if p.col >= @size
+    @cells[p.col].attr & TAIL != 0 ? Place.new(p.line, p.col - 1) : p
+  end
+
+  # The unit that place is in; the last one for the text's end.
+  pub def unit(p : Place, u : Unit) : Span
+    p = fine(p)
+    from = before(p.before?(@last) ? after(p, Unit::Character) : p, u)
+    Span.new(from, after(from, u))
+  end
+
+  # Goes n units on from a place, or back, as far as there are any. Says how many it went.
+  pub def step(p : Place, u : Unit, n : Int32) : Tuple(Place, Int32)
+    p = fine(p)
+    went = 0
+    while went < n && p.before?(@last)
+      p = after(p, u)
+      went += 1
+    end
+    while went > n && @first.before?(p)
+      p = before(p, u)
+      went -= 1
+    end
+    {p, went}
+  end
+
+  # The unit n further on than the one s begins in. One that is empty stays so, and may go to the
+  # text's end.
+  pub def move(s : Span, u : Unit, n : Int32) : Tuple(Span, Int32)
+    if s.none?
+      p, went = step(s.from, u, n)
+      return {Span.new(p, p), went}
+    end
+    p, went = step(unit(s.from, u).from, u, n)
+    went -= 1 if went > 0 && !p.before?(@last)
+    {unit(p, u), went}
+  end
+
+  # Where the unit after p begins, or the text's end. p is before that.
+  def after(p : Place, u : Unit) : Place
+    n = p.line
+    case u
+    when Unit::Character
+      at(n)
+      x = p.col + 1
+      x += 1 if x < @size && @cells[x].attr & TAIL != 0
+      return Place.new(n, x) if x < @size || (x == @size && !@goes_on)
+    when Unit::Word
+      loop do
+        p = after(p, Unit::Character)
+        return p if !p.before?(@last) || word?(p)
+      end
+    when Unit::Paragraph
+      while n + 1 < @last.line && goes_on?(n)
+        n += 1
+      end
+    when Unit::Page
+      n += @t.rows - 1 - n % @t.rows
+    when Unit::Format, Unit::Document
+      return @last
+    end
+    n + 1 < @last.line ? Place.new(n + 1, 0) : @last
+  end
+
+  # Where the last unit that begins before p does. p is after the text's first place.
+  def before(p : Place, u : Unit) : Place
+    n = p.col > 0 ? p.line : p.line - 1
+    case u
+    when Unit::Character
+      at(n)
+      x = p.col > 0 ? p.col - 1 : @goes_on ? @size - 1 : @size
+      x -= 1 if x < @size && @cells[x].attr & TAIL != 0
+      return Place.new(n, x)
+    when Unit::Word
+      loop do
+        p = before(p, Unit::Character)
+        return p if !@first.before?(p) || word?(p)
+      end
+    when Unit::Paragraph
+      while n > @first.line && goes_on?(n - 1)
+        n -= 1
+      end
+    when Unit::Page
+      n -= n % @t.rows
+    when Unit::Format, Unit::Document
+      return @first
+    end
+    n > @first.line ? Place.new(n, 0) : @first
+  end
+
+  # Whether a word begins there: what is between blanks, with those after it. A new line is one.
+  def word?(p : Place) : Bool
+    if p.col == 0
+      return true unless p.line > @first.line && goes_on?(p.line - 1)
+      was = @cells[@size - 1]
+      at(p.line)
+      return blank?(was) && !blank?(@cells[0])
+    end
+    at(p.line)
+    p.col < @size && !blank?(@cells[p.col]) && blank?(@cells[p.col - 1])
+  end
+
+  def blank?(c : Cell) : Bool
+    c.cp <= 32 && c.attr & TAIL == 0
+  end
+
+  def goes_on?(n : Int64) : Bool
+    at(n)
+    @goes_on
+  end
+
+  # Takes line n to hand: its cells, how many of them are text, and whether it goes on.
+  def at(n : Int64) : Nil
+    return if n == @n
+    @n = n
+    @cells, @goes_on = @t.row_at(n)
+    x = @cells.size
+    while x > 0 && (@goes_on ? @cells[x - 1].attr & PAD != 0 : blank?(@cells[x - 1]))
+      x -= 1
+    end
+    # The blanks before the cursor were typed.
+    @size = n == @cursor.line ? Math.max(x, @cursor.col) : x
+  end
+
+  # The text of a span in UTF-16, at most that much of it: a wrapped line is one line. Good until
+  # the next call.
+  pub def text(s : Span, most : Int32 = 2147483647) : Slice(UInt16)
+    a = fine(s.from)
+    b = fine(s.to)
+    @used = 0
+    n = a.line
+    h = @t.scrollback
+    while n < b.line || (n == b.line && b.col > 0)
+      break if @used >= most
+      if n < b.line && n < h.next && (n > a.line || a.col == 0)
+        # A whole line of the history
+        room(h.bytes_of(n) + 2)
+        size, on = h.text(n, @into + @used)
+        @used += size
+      else
+        at(n)
+        on = @goes_on
+        to = n == b.line ? b.col : @size
+        room(MARKS * (to + 2))
+        x = n == a.line ? a.col : 0
+        while x < to
+          c = @cells[x]
+          write(c.cp) if c.attr & TAIL == 0
+          x += 1
+        end
+      end
+      n += 1
+      next if on || n > b.line || (n == b.line && b.col == 0)
+      add(13)
+      add(10)
+    end
+    # Not half of a character.
+    size = Math.min(@used, most)
+    size -= 1 if size > 0 && size < @used && @into[size - 1] & 0xFC00 == 0xD800
+    Slice(UInt16).new(@into, size)
+  end
+
+  # The columns of line n that are in a span, end excluded; nil if there are none.
+  pub def columns(s : Span, n : Int64) : Tuple(Int32, Int32)?
+    a = fine(s.from)
+    b = fine(s.to)
+    return nil if n < a.line || n > b.line
+    at(n)
+    from = n == a.line ? a.col : 0
+    to = n == b.line ? b.col : @size
+    from < to ? {from, to} : nil
+  end
+
+  # A number that is another one once the text is. What is shown for a password does not count: a
+  # reader says the letters that were typed once it hears of another text.
+  pub def sum : UInt64
+    from = veil
+    n = @t.scrollback.next
+    sum = n.to_u64
+    while n < @last.line
+      at(n)
+      @size.times do |x|
+        p = Place.new(n, x)
+        sum = (sum ^ Math.max(@cells[x].cp, 32_u32)) &* 0x100000001B3_u64 if p.before?(from) || !p.before?(@cursor)
+      end
+      sum = (sum ^ 10) &* 0x100000001B3_u64 unless @goes_on
+      n += 1
+    end
+    sum
+  end
+
+  # Where the stars before the cursor begin, one for each letter of a password; the cursor, if
+  # there are none.
+  def veil : Place
+    p = @cursor
+    while @first.before?(p)
+      q = before(p, Unit::Character)
+      at(q.line)
+      break unless q.col < @size && veil?(@cells[q.col].cp)
+      p = q
+    end
+    p
+  end
+
+  # A star, or one of two dots
+  def veil?(cp : UInt32) : Bool
+    cp == 0x2A || cp == 0x2022 || cp == 0x25CF
+  end
+
+  # What programs have written since the cursor was at that place, up to where it is now. If
+  # something was typed meanwhile, what is new in that line is only that.
+  pub def fresh(was : Place, typed : Bool) : Span
+    was = fine(was)
+    line = unit(@cursor, Unit::Paragraph)
+    return Span.new(typed ? unit(was, Unit::Paragraph).to : was, @cursor) if was.before?(line.from)
+    # The screen was cleared.
+    return Span.new(line.from, @cursor) unless was.before?(line.to)
+    Span.new(typed || !was.before?(veil) ? @cursor : was, @cursor)
+  end
+
+  def write(cp : UInt32) : Nil
+    return @t.clusters.text(cp).each_char { |c| write(c.ord.to_u32) } if cluster?(cp)
+    return add(cp < 32 ? 32 : cp.to_i) if cp < 0x10000
+    add(0xD7C0 + (cp >> 10).to_i)
+    add(0xDC00 + (cp & 0x3FF).to_i)
+  end
+
+  def add(unit : Int32) : Nil
+    @into[@used] = unit.unsafe_to_u16
+    @used += 1
+  end
+
+  def room(more : Int32) : Nil
+    return if @used + more <= @room
+    @room = Math.max(2 * @room, @used + more)
+    @into = @into.realloc(@room.to_u64)
+  end
+
+  @n : Int64 = -1_i64
+  @cells : Slice(Cell)
+  @size : Int32 = 0
+  @goes_on : Bool = false
+  @into : UInt16*
+  @used : Int32 = 0
+  @room : Int32 = ROOM
+end
+
+ROOM = 1024
+# The most units a cell can have: a letter and its marks, two for each.
+MARKS = 18
