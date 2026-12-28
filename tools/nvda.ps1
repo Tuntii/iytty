@@ -24,7 +24,7 @@ public static class Hand {
   [DllImport("user32.dll")] static extern uint MapVirtualKeyW(uint k, uint how);
   public static IntPtr Find(int pid) { IntPtr h = IntPtr.Zero; while ((h = FindWindowExW(IntPtr.Zero, h, "iytty", null)) != IntPtr.Zero) { uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h)) return h; } return h; }
   static void Key(int k, uint f) { keybd_event((byte)k, (byte)MapVirtualKeyW((uint)k, 0), f, UIntPtr.Zero); Thread.Sleep(15); }
-  public static void Press(params int[] keys) { foreach (int k in keys) Key(k, k == 0x2D || k == 0x26 ? 1u : 0u); Array.Reverse(keys); foreach (int k in keys) Key(k, k == 0x2D || k == 0x26 ? 3u : 2u); }
+  public static void Press(params int[] keys) { foreach (int k in keys) Key(k, k == 0x2D || (k >= 0x25 && k <= 0x28) ? 1u : 0u); Array.Reverse(keys); foreach (int k in keys) Key(k, k == 0x2D || (k >= 0x25 && k <= 0x28) ? 3u : 2u); }
   // As a person does it, with keys.
   public static void Type(string s, int pause) { foreach (char c in s) { int v = VkKeyScanW(c); if ((v & 0x100) != 0) Press(0x10, v & 0xFF); else Press(v & 0xFF); Thread.Sleep(pause); } }
 }
@@ -84,6 +84,12 @@ Secret 'a password that is drawn anew' "powershell -NoProfile -ExecutionPolicy B
 [Hand]::Press(0x12, 0x73); $s = Said 2500; Check 'a question' ($s -match 'Close the window\?' -and $s -match 'ping is still running' -and $s -match 'button') $s
 [Hand]::Press(0x09); $s = Said; Check 'its other button' ($s -match 'Cancel') $s
 [Hand]::Press(0x1B); $s = Said; Check 'and back' ($s -match 'terminal') $s
+# The settings.
+[Hand]::Press(0x11, 0xBC); $s = Said 2500; Check 'the settings' ($s -match 'Colours' -and $s -match '1 of 9') $s
+[Hand]::Press(0x28); $s = Said; Check 'the next page' ($s -match 'Text' -and $s -match '2 of 9') $s
+[Hand]::Press(0x0D); [void](Said); [Hand]::Press(0x28); $s = Said; Check 'a number' ($s -match 'Size' -and $s -match 'spin') $s
+[Hand]::Press(0x27); $s = Said; Check 'and what it is now' ($s -match '\.5') $s
+[Hand]::Press(0x1B); [Hand]::Press(0x1B); [Hand]::Press(0x1B); $s = Said; Check 'back from the settings' ($s -match 'terminal') $s
 $s = Log; $wrong = @([regex]::Matches($s, '(?m)^(ERROR|CRITICAL) - .*$') | ForEach-Object Value); "$($wrong.Count) errors in its log"; $wrong | Select-Object -First 10
 if ($p.HasExited) { "FAIL iytty is gone: $($p.ExitCode)"; $script:bad++ } else { Stop-Process -Id $p.Id -Force }
 Stop-Process -Id $n.Id -Force -ErrorAction SilentlyContinue; Get-Process nvda*, notepad -ErrorAction SilentlyContinue | Stop-Process -Force

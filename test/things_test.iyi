@@ -5,6 +5,7 @@ module test/things_test
 import iytty/bar::{Bar, Label}
 import iytty/find::{Find}
 import iytty/mood::{Mark}
+import iytty/page::{Page, Wish}
 import iytty/question::{Question}
 import iytty/settings::{Settings}
 import iytty/term::{Term}
@@ -47,3 +48,60 @@ expect_eq told(in_search(f)), ["0>8 Field Find=ağaç", "0>9 Button Find above",
 
 q = Question.new("Close the window?", ["ping is still running."], "Close", ->{ nil })
 expect_eq told(in_question(q)), ["0>16 Box Close the window? (ping is still running.)", "16>32 Words ping is still running.", "16>17 Button Close", "16>18 Button Cancel"], "a question"
+
+# The settings' screen. own: what the user has changed.
+def page(own : Hash(String, String)) : Page
+  text = String.build { |io| own.each { |k, v| io << k << " = " << v << '\n' } }
+  p = Page.new(text, {} of String => String)
+  p.lay(1.0, 1112, 592, ->(s : String, mono : Bool) { s.size * 7 })
+  p
+end
+
+def row(p : Page, name : String) : Thing
+  t = in_page(p, 40).find { |o| o.name == name && o.up == WINDOW }
+  expect false, "there is no #{name}" unless t
+  t.as(Thing)
+end
+
+p = page({"font-size" => "14"})
+expect_eq told(in_page(p, 40)).first(3), ["0>64 List Settings", "64>#{focus_in(p)} Item Colours 1/9 on", "64>#{focus_in(p) + (1_u64 << 40)} Item Text 2/9"], "the pages"
+p.take(1, -1, -1)
+expect_eq p.at, 1, "a press on a page"
+expect !p.inside, "keys go to the list then"
+t = row(p, "Size")
+expect_eq({t.kind, t.value, t.about}, {Kind::Number, "14", "changed"}, "a number")
+expect t.at.w > 0 && t.at.y > 40, "it is seen"
+expect_eq row(p, "Reset Size").kind, Kind::Button, "it can be taken back"
+at = on_page(t.id)
+expect_eq at, {1, 1, -1}, "which row it is"
+p.take(1, 1, -1, "20")
+expect_eq({focus_in(p), p.changes, p.field.nil?}, {t.id, [{"font-size", "20".as(String?)}], true}, "a value put in, and the keys go there")
+p.take(1, 1, -1, "900")
+expect !p.said_below.nil?, "a wrong one is told"
+expect_eq({p.changes, state(p, row(p, "Size"))}, {[{"font-size", "20".as(String?)}], "14"}, "and is not taken")
+p.wish = Wish::Nothing
+p.clear(1)
+expect_eq({p.wish, p.changes, p.inside}, {Wish::Write, [{"font-size", nil.as(String?)}], true}, "taken back")
+
+p = page({} of String => String)
+p.take(2, 1, -1)
+expect_eq({row(p, "Blinks").kind, row(p, "Blinks").on, state(p, row(p, "Blinks"))}, {Kind::Switch, p.on?(p.rows[1]), p.on?(p.rows[1]) ? "on" : "off"}, "a switch")
+p.take(2, 0, 2)
+expect_eq p.changes, [{"cursor-shape", "underline".as(String?)}], "a press on a choice"
+p = page({"cursor-shape" => "underline"})
+p.take(2, 0, 2)
+few = in_page(p, 40).select { |o| o.up == row(p, "Shape").id }
+expect_eq few.map { |o| {o.name, o.on} }, [{"block", false}, {"bar", false}, {"underline", true}], "a choice"
+expect_eq focus_in(p), few[2].id, "the keys go to what is chosen"
+p.take(8, 0, -1)
+expect p.listening && state(p, row(p, "Copy")).starts_with?("press"), "it waits for keys"
+
+# Whatever is on the screen, no two things are the same one, and each is in one that is there.
+9.times do |i|
+  p.take(i, -1, -1)
+  all = in_page(p, 40)
+  ids = all.map { |o| o.id }
+  expect_eq ids.uniq.size, ids.size, "one thing each on page #{i}"
+  expect all.all? { |o| o.up == WINDOW || ids.includes?(o.up) }, "each is in a thing that is there on page #{i}"
+  p.rows.size.times { |r| p.take(i, r, 0); expect ids.includes?(focus_in(p)), "the keys go to one of them: page #{i}, row #{r}" }
+end

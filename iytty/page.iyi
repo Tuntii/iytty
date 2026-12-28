@@ -84,7 +84,7 @@ FACES_HIGH =  72.0
 # What the wheel moves for a notch.
 NOTCH = 57.0
 
-FACES = ["At the prompt", "While a command runs", "A command failed"]
+pub FACES = ["At the prompt", "While a command runs", "A command failed"]
 @[SafeReach("only read")]
 CAPS = {"ctrl" => "Ctrl", "alt" => "Alt", "shift" => "Shift", "plus" => "+", "minus" => "\u{2212}", "comma" => ",", "period" => ".", "left" => "\u{2190}", "right" => "\u{2192}",
         "up" => "\u{2191}", "down" => "\u{2193}", "pageup" => "Page Up", "pagedown" => "Page Down", "backspace" => "Backspace", "tab" => "Tab", "enter" => "Enter",
@@ -102,7 +102,7 @@ def hex(c : UInt32) : String
 end
 
 # What the keys of a chord are called on a keyboard.
-def caps(chord : String) : Array(String)
+pub def caps(chord : String) : Array(String)
   chord = chord[0, chord.bytesize - 1] + "plus" if chord.ends_with?("++")
   chord.split('+').map { |p| CAPS[p]? || p.upcase }
 end
@@ -180,8 +180,16 @@ pub class Page
     key == "bell" || key == "font" ? v.split(',').map { |p| p.strip }.join(", ") : v
   end
 
-  def rows : Array(Row)
+  pub def rows : Array(Row)
     @pages[@at][1]
+  end
+
+  pub def names : Array(String)
+    @pages.map { |p| p[0] }
+  end
+
+  pub def themes : Array(String)
+    @cards.map { |c| c[0] }
   end
 
   # The setting that keys go to.
@@ -223,7 +231,7 @@ pub class Page
     @seek = @keyed
   end
 
-  def on?(r : Row) : Bool
+  pub def on?(r : Row) : Bool
     @said[r.keys[0]] != r.choices[0]
   end
 
@@ -416,6 +424,29 @@ pub class Page
     set(key, text)
   end
 
+  # What a press on it does, for a screen reader: on a page (row -1), or on a part of a row;
+  # text: that is put into it.
+  pub def take(at : Int32, row : Int32, part : Int32, text : String? = nil) : Nil
+    @keyed = true
+    @wrong = @note = ""
+    turn(at) if at != @at
+    @inside = row >= 0
+    return unless @inside && row < rows.size
+    focus(row)
+    @part = Math.max(part, 0)
+    return choose unless text
+    @field = Field.new(text)
+    @field = nil unless accept
+  end
+
+  # Takes a row back to what it is without the file.
+  pub def clear(row : Int32) : Nil
+    inside = @inside
+    @inside = false
+    reset(row) if row < rows.size
+    @inside = inside
+  end
+
   # ---- The mouse ----
 
   # What is at that point of the screen.
@@ -543,7 +574,7 @@ pub class Page
   end
 
   # What is wrong or was done, or nil.
-  def said_below : String?
+  pub def said_below : String?
     !@wrong.empty? ? @wrong : !@note.empty? ? @note : @told[0]?
   end
 
