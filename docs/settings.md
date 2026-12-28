@@ -167,10 +167,17 @@ the folder it is in.
 | `heart-idle` | `^_^` | Its face while the shell waits for a command. |
 | `heart-busy` | `>_<` | Its face while a command runs, from 0.3 seconds on. |
 | `heart-failed` | `T_T` | Its face after a command that failed, until the next one. |
+| `heart-animation` | `on` | `off`: it keeps still. |
 
 A face is an eye, a mouth and an eye, each one of these: `^ > < T _ - . o O x u n w = |`.
 `heart-busy = off` and `heart-failed = off` leave that face out: the heart stays as at the
 prompt.
+
+The heart is alive: it blinks as its face changes, beats while a command runs, hops when one is
+done that took 3 seconds or more, and shakes its head when one failed. Click it and it winks. The
+beat becomes slower after 12 seconds, and slower still after a minute. At the prompt it keeps
+still, and so it does while you are in another window: how a command went it tells once you are
+back. Where animation effects are off in Windows' settings it never moves.
 
 A tab behind gets a small heart when its command is done, and a broken one when it failed. It
 is gone once you look at the tab.

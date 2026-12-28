@@ -19,7 +19,7 @@ STAY = ("theme background foreground cursor-color cursor-text-color selection-ba
   "window-padding-x window-padding-top window-padding-bottom title-background title-foreground " \
   "tab-background tab-foreground window-border-color title-bar title-height title-font " \
   "title-font-size tab-position window-radius tab-radius heart heart-color heart-idle " \
-  "heart-busy heart-failed pane-style pane-unfocused-opacity pane-padding-x pane-padding-y " \
+  "heart-busy heart-failed heart-animation pane-style pane-unfocused-opacity pane-padding-x pane-padding-y " \
   "pane-border-color pane-gap pane-radius pane-focused-border-color window-columns window-rows " \
   "scroll-bar scroll-bar-width scroll-bar-color find-background shell start-folder history bell notifications confirm-close confirm-paste").split(" ")
 
@@ -74,7 +74,7 @@ expect_eq THEMES_STAY.reject { |n| THEMES.has_key?(n) }, [] of String, "a theme 
 # Every word a setting takes.
 {
   "background-blur" => "on off", "cursor-shape" => "block bar underline", "cursor-blink" => "on off", "title-bar" => "always auto",
-  "tab-position" => "top bottom", "heart" => "on off", "heart-busy" => ">_< off", "heart-failed" => "T_T off", "pane-style" => "line card",
+  "tab-position" => "top bottom", "heart" => "on off", "heart-busy" => ">_< off", "heart-failed" => "T_T off", "heart-animation" => "on off", "pane-style" => "line card",
   "scroll-bar" => "auto off", "bell" => "flash sound flash,sound off", "notifications" => "on off", "confirm-close" => "on off", "confirm-paste" => "on off", "cursor-text-color" => "none #fff #ffffff",
   "selection-foreground" => "none", "key-copy" => "none ctrl+insert ctrl+c,ctrl+shift+x alt+plus ctrl+minus ctrl+comma ctrl+period shift+pageup f5",
 }.each do |name, words|
