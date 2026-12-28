@@ -1,0 +1,72 @@
+# What the core is measured with, here and next to Ghostty's.
+
+module bench/texts
+
+def text(lines : Int32, & : String::Builder, Int32 -> Nil) : String
+  String.build { |io| lines.times { |i| yield io, i; io << "\r\n" } }
+end
+
+pub LOG = text(20_000) { |io, i| io << "2026-12-22 03:14:15 INFO  worker " << i % 16 << " finished job " << i << " in " << i % 97 << " ms, queue is empty" }
+
+# A run of colour about every five characters, as a syntax highlighter writes.
+pub COLOUR = text(8_000) do |io, i|
+  12.times { |k| io << "\e[" << (k % 3 == 0 ? "1;" : "") << "38;5;" << (i + k) % 256 << "mword" << k % 10 << "\e[0m " }
+end
+
+pub RGB = text(3_000) do |io, i|
+  60.times { |k| io << "\e[48;2;" << (i + k) % 256 << ';' << k * 4 << ";128m " }
+  io << "\e[0m"
+end
+
+pub TURKISH = text(15_000) { |io, i| io << "Şu çığlığı duyan öğretmen İstanbul'da ığdır ağacının gölgesinde " << i << " kez güldü" }
+
+pub CJK = text(10_000) { |io, i| io << "終端機模擬器 端末エミュレータ 터미널 에뮬레이터 " << i }
+
+# What a full-screen program sends: moves, clears and short runs.
+pub SCREEN = String.build do |io|
+  400.times do |f|
+    io << "\e[H"
+    30.times { |r| io << "\e[" << r + 1 << ";1H\e[3" << (r + f) % 8 << "mrow " << r << "\e[" << r + 1 << ";40Hvalue " << f << "\e[K" }
+  end
+end
+
+# Emoji of several characters: a joiner, a flag, a skin's colour, a sign with colours.
+pub EMOJI = text(10_000) { |io, i| io << "👩‍💻 merged 🇹🇷 👍🏽 build " << i << " ❤️ 👨‍👩‍👧 done" }
+
+# Lines of a thousand characters.
+pub LONG = text(2_000) { |io, i| 25.times { |k| io << "{\"id\":" << i * 25 + k + 100_000 << ",\"name\":\"a value or two\"}," } }
+
+# An editor's page of code, drawn anew on the alternate screen.
+pub REDRAW = String.build do |io|
+  io << "\e[?1049h"
+  200.times do |f|
+    io << "\e[?2026h"
+    80.times do |r|
+      io << "\e[" << r + 1 << ";1H\e[38;5;243m" << r + f + 1000 << " \e[38;5;" << 100 + (r + f) % 60 << "mdef \e[0mname" << r << "(\e[3;38;5;180mvalue\e[0m) \e[38;5;114m\"some text\"\e[0m, and the rest of it\e[K"
+    end
+    io << "\e[?2026l"
+  end
+  io << "\e[?1049l"
+end
+
+# Lines that scroll above another that stays, as in a pane of tmux.
+pub REGION = String.build do |io|
+  io << "\e[?1049h\e[1;79r\e[79;1H"
+  10_000.times { |i| io << "\r\n2026-12-22 03:14:15 INFO  worker " << i % 16 << " finished job " << i << " in " << i % 97 << " ms" }
+  io << "\e[r\e[?1049l"
+end
+
+# Curly lines in colours, as an editor puts under mistakes.
+pub UNDERLINES = text(8_000) do |io, i|
+  8.times { |k| io << "\e[4:3;58:2::" << 200 + k << ":" << i % 4 * 60 << ":60mword" << k << "\e[0m and " }
+end
+
+pub LINKS = text(8_000) do |io, i|
+  4.times { |k| io << "\e]8;;https://example.com/issues/" << (i * 4 + k) % 5000 << "\e\\#" << (i * 4 + k) % 5000 << "\e]8;;\e\\ closed, " }
+end
+
+@[SafeReach("only read")]
+pub TEXTS = [
+  {"log", LOG}, {"256", COLOUR}, {"rgb", RGB}, {"turkish", TURKISH}, {"cjk", CJK}, {"screen", SCREEN},
+  {"emoji", EMOJI}, {"long", LONG}, {"region", REGION}, {"redraw", REDRAW}, {"underlines", UNDERLINES}, {"links", LINKS},
+]

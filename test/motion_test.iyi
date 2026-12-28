@@ -1,0 +1,145 @@
+# The heart begins and ends each movement at rest, stays in its place meanwhile, and moves only
+# when something happened that somebody can see.
+
+@[Unsafe("reads pixels through pointers")]
+module test/motion_test
+
+import std/float
+import iytty/bar::{Bar, Label}
+import iytty/mood::{Face, Mood}
+import iytty/motion::*
+import iytty/settings::{Settings}
+import iytty/shapes::{Canvas}
+import test/helper::*
+
+ALL = [Move::Pop, Move::Hop, Move::Shake, Move::Poke]
+OFF = Float64::INFINITY
+W   = 200
+
+ALL.each do |m|
+  expect_eq({pose(m, -5.0), pose(m, 0.0), pose(m, lasts(m)), pose(m, 1.0e9)}, {REST, REST, REST, REST}, "#{m} begins and ends at rest")
+  expect !pose(m, 70.0).still?, "#{m} moves"
+  was = REST
+  (lasts(m) / 4).to_i.times do |i|
+    p = pose(m, i * 4.0)
+    expect (p.wide - was.wide).abs < 0.03 && (p.high - was.high).abs < 0.03 && (p.up - was.up).abs < 4 && (p.lean - was.lean).abs < 4, "#{m} does not jump at #{i * 4} ms"
+    was = p
+  end
+end
+expect_eq({beating(-1.0), beating(0.0), beating(600.0), beating(1200.0)}, {REST, REST, REST, REST}, "so does a beat")
+expect !beating(100.0).still?, "which is one"
+[12_000.0, 60_000.0].each { |t| expect beating(t - 1).still? && beating(t).still?, "it does not become slower in the middle of one" }
+
+# In the bar, at every scale and height there is.
+def drawn(b : Bar) : Canvas
+  c = Canvas.new(Pointer(UInt32).malloc((W * 200).to_u64), W, W, 200)
+  b.draw(c, 0xFF0C0C0C_u32) { |s, x, y, room, colour| nil }
+  c
+end
+
+def bar(text : String, k : Float64) : Bar
+  b = Bar.new(Settings.read(text) { |n| nil }, k)
+  l = Label.new
+  l.name = "cmd"
+  l.name_w = 21
+  b.labels = [l]
+  b.lay(W, 200)
+  b
+end
+
+[1.0, 1.25, 2.0].each do |k|
+  ["", "title-height = 24", "title-height = 100"].each do |text|
+    b = bar(text, k)
+    rest = drawn(b)
+    left, wide = b.draw_heart(drawn(b), 0_u32)
+    each = [] of Pose
+    ALL.each { |m| (lasts(m) / 40).to_i.times { |i| each << pose(m, i * 40.0) } }
+    13.times { |i| each << beating(i * 40.0) }
+    changed = 0
+    each.each do |p|
+      b.pose = p
+      c = drawn(b)
+      (W * 200).times do |i|
+        next if c.pixels[i] == rest.pixels[i]
+        x = i % W
+        y = i // W
+        changed += 1
+        expect x > left && x < left + wide - 1 && y > 0 && y < b.top - 1, "#{x}, #{y} at #{k} #{text}: #{p.inspect} leaves its place"
+      end
+    end
+    expect changed > 500, "it moves at #{k} #{text}"
+    b.pose = REST
+    c = drawn(b)
+    (W * 200).times { |i| expect c.pixels[i] == rest.pixels[i], "it looks as before afterwards" }
+  end
+end
+
+b = bar("", 1.0)
+expect_eq({b.heart?(14, 0), b.heart?(39, 45), b.heart?(13, 20), b.heart?(40, 20), b.heart?(20, 46)}, {true, true, false, false, false}, "where it can be clicked")
+expect !bar("heart = off", 1.0).heart?(20, 20), "not without one"
+b = bar("heart-busy = off", 1.0)
+b.face = Face::Busy
+expect_eq b.shown_face, Face::Idle, "a face that is off is no news"
+
+# What it does when.
+l = Life.new
+l.see(1_u64, Face::Idle, 0.0, false, 0.0)
+expect_eq l.look(5.0, true), {REST, OFF}, "a new window's keeps still"
+l.see(1_u64, Face::Busy, 1000.0, false, 1300.0)
+expect_eq l.look(1300.0, true), {REST, 1316.0}, "a command runs"
+expect_eq l.look(1370.0, true)[0], pose(Move::Pop, 70.0), "its face pops up"
+expect_eq l.look(1750.0, true), {REST, 1900.0}, "a pause"
+expect_eq l.look(2000.0, true), {beating(100.0), 2016.0}, "it beats"
+expect_eq l.look(2500.0, true), {REST, 3100.0}, "and sleeps until the next one"
+expect_eq l.look(2510.0, false), {REST, OFF}, "nobody is there"
+expect_eq l.look(3200.0, true), {beating(1300.0), 3216.0}, "and is back"
+expect_eq l.look(1900.0 + 13_000.0, true), {REST, 1900.0 + 14_400.0}, "slower after a while"
+expect_eq l.look(1900.0 + 61_000.0, true), {REST, 1900.0 + 62_400.0}, "and slower"
+l.see(1_u64, Face::Idle, 1000.0, false, 70_000.0)
+expect_eq l.look(70_290.0, true)[0], pose(Move::Hop, 290.0), "long work is done"
+expect_eq l.look(71_000.0, true), {REST, OFF}, "and all is quiet"
+l.go(Move::Poke, 72_000.0)
+expect_eq l.look(72_100.0, true)[0].lids, Lids::Wink, "a click"
+expect_eq l.look(73_000.0, true), {REST, OFF}, "is soon forgotten"
+
+# While the user was away.
+l.see(1_u64, Face::Busy, 80_000.0, false, 80_300.0)
+l.look(80_310.0, false)
+l.see(1_u64, Face::Failed, 80_000.0, false, 90_000.0)
+expect_eq l.look(90_000.0, false), {REST, OFF}, "it waits"
+expect_eq l.look(95_000.0, false), {REST, OFF}, "for long"
+expect_eq l.look(99_000.0, true), {REST, 99_200.0}, "until somebody sees it"
+expect_eq l.look(99_350.0, true)[0], pose(Move::Shake, 150.0), "the command failed"
+l.look(99_400.0, false)
+l.see(1_u64, Face::Idle, 80_000.0, false, 99_500.0)
+expect_eq l.look(99_500.0, false), {REST, OFF}, "a new one"
+expect_eq l.look(99_600.0, true), {REST, OFF}, "and that is forgotten"
+
+# What ends soon, what the user stops, and another tab.
+l.see(1_u64, Face::Busy, 100_000.0, false, 100_300.0)
+l.see(1_u64, Face::Idle, 100_000.0, false, 102_000.0)
+expect_eq l.look(102_290.0, true)[0], pose(Move::Pop, 290.0), "short work"
+l.see(1_u64, Face::Busy, 200_000.0, false, 200_300.0)
+l.see(1_u64, Face::Idle, 200_000.0, true, 220_000.0)
+expect_eq l.look(220_290.0, true)[0], pose(Move::Pop, 290.0), "Ctrl+C is no success"
+l.see(2_u64, Face::Failed, 0.0, false, 230_000.0)
+expect_eq l.look(230_050.0, true), {REST, OFF}, "another tab"
+m = Mood.new
+m.ended(130)
+expect m.stopped, "Ctrl+C is known"
+m.entered
+expect !m.stopped, "until the next command"
+
+# How many frames an hour of work costs.
+l = Life.new
+l.see(1_u64, Face::Idle, 0.0, false, 0.0)
+l.see(1_u64, Face::Busy, 0.0, false, 300.0)
+t = 300.0
+n = 0
+minute = 0
+while t < 3_600_000
+  t = l.look(t, true)[1]
+  n += 1
+  minute = n if t < 60_000
+end
+expect minute < 1200 && n < 27_000, "#{minute} frames in the first minute, #{n} in an hour"
