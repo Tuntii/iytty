@@ -200,6 +200,12 @@ module test/renderer_test
   t.select(Place.new(t.top_line, 2), Place.new(t.top_line, 2))
   q.draw(t, true)
   expect_eq pixel(q, 2, *mid), 0xFF010203_u32, "selected text"
+  # Of several characters, some of which the text's own font has too: all in colour.
+  {"❤\u{FE0F}", "1\u{FE0F}\u{20E3}", "👨\u{200D}👩\u{200D}👧", "⛹\u{FE0F}\u{200D}♂\u{FE0F}"}.each do |s|
+    t = show.call("\e[?25l#{s}")
+    q.draw(t, true)
+    expect (cell(q, 0) + cell(q, 1)).any? { |p| ((p >> 16 & 0xFF).to_i - (p & 0xFF).to_i).abs > 40 }, "colours: #{s}"
+  end
   t = show.call("ab\e[H█\e[H")
   q.draw(t, true)
   expect_eq pixel(q, 0, *mid), 0xFF070809_u32, "text under the cursor"

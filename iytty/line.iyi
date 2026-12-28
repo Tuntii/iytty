@@ -328,7 +328,11 @@ pub class Line
   def feed(text : String) : Nil
     @term.eager = false
     @term.newline = false
+    # The cursor goes over the parts of an emoji one by one, so each has its cells.
+    was = @term.clustered
+    @term.clustered = false
     @term.feed(Bytes.of(text))
+    @term.clustered = was
   end
 
   # Cells from the line's beginning to its end.

@@ -10,7 +10,7 @@ import std/math::{Math}
 import iytty/cell::*
 import iytty/reflow::{Reflow}
 import iytty/utf8::{character, length, plain, word}
-import iytty/width::{width}
+import iytty/width::{width, joins?}
 
 # B: both sets as at first.
 pub ASCII = {0x42_u8, 0x42_u8}
@@ -156,7 +156,7 @@ pub class Screen
       cp = character(p, i, n)
       break if cp < 0
       w = cp < 0x300 ? 1 : width(cp)
-      break if w == 0 || x &+ w > @cols
+      break if w == 0 || x &+ w > @cols || joins?(cp)
       words[x &* 2] = high | cp.to_u64 | (w == 2 ? WIDE.to_u64 << 32 : 0_u64)
       words[x &* 2 &+ 1] = look
       if w == 2

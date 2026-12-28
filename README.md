@@ -304,9 +304,13 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
   while the view is scrolled back or `cmd` edits a line that takes several rows. The
   alternate screen is not wrapped anew; its program redraws it.
 - Blanks at the end of a line, coloured ones too, are not wrapped but cut.
-- Emoji joined from several are drawn one by one; copied, they are whole. A character takes
-  eight marks at most, and a program that reads the screen back gets it without those that
-  do not combine with it.
+- An emoji made of several characters, such as a family, a flag or a skin tone, takes two cells,
+  as in Windows Terminal and Ghostty. Programs that count its parts one by one, as PowerShell and
+  `bash` do, put the cursor too far to the right while you edit a line with one in it; `cmd` shows
+  the parts. A program can turn this off (mode 2027). Windows' emoji font has no flags of
+  countries, only their letters.
+- A character takes eight marks at most, and a program that reads the screen back gets it without
+  those that do not combine with it.
 - Programs get no mouse events while the view is scrolled back.
 - What you are typing with a Chinese, Japanese or Korean input method is black on white until it
   is done: Windows draws it, at the cursor, not iytty.

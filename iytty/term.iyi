@@ -10,16 +10,19 @@ import std/static_array
 import std/text
 import std/unicode::{Unicode}
 import iytty/cell::*
-import iytty/clusters::{Clusters, cluster?}
+import iytty/clusters::{Clusters, cluster?, MAX_MARKS, MAX_PARTS}
 import iytty/links::{Links, LONGEST, ON, address, find}
 import iytty/palette::{COLOURS, TEXT, BACK, light?}
 import iytty/screen::{Screen, Saved, ASCII}
 import iytty/scrollback::{Scrollback}
 import iytty/utf8::{character, copy}
-import iytty/width::{width}
+import iytty/width::{width, flag?, joins?, picture?, tone?}
 
 # Two, so that every character fits.
 MIN_COLS = 2
+# Puts the emoji on its two sides together; and makes a sign one with colours.
+JOINER   = 0x200D
+COLOURED = 0xFE0F
 pub MAX_COLS = 1000
 pub MAX_ROWS = 500
 MAX_PARAMS = 32
@@ -116,6 +119,8 @@ pub class Term
   getter focus_events : Bool = false
   # The program is in the middle of a frame.
   property synchronized : Bool = false
+  # Emoji made of several characters take the cells of one.
+  property clustered : Bool = true
   # The colours in use, as in `COLOURS`; programs may change them.
   getter palette : Array(UInt32) = COLOURS.dup
 
@@ -814,7 +819,7 @@ pub class Term
 
   # Writes text as far as the row goes and nothing but plain characters come.
   def write(p : UInt8*, i : Int32, n : Int32) : Int32
-    return i if @set != 0 || @insert || !@autowrap
+    return i if @set != 0 || @insert || !@autowrap || open?
     if @s.wrap_next
       # A mark still joins the character in the last column.
       return i unless own?(p, i, n)
@@ -833,9 +838,19 @@ pub class Term
 
   # Whether a character with cells of its own begins at p[i].
   def own?(p : UInt8*, i : Int32, n : Int32) : Bool
+    return false if open?
     return p[i] >= 0x20 && p[i] != 0x7F if p[i] < 0x80
     cp = character(p, i, n)
-    cp >= 0 && (cp < 0x300 || width(cp) > 0)
+    cp >= 0 && (cp < 0x300 || width(cp) > 0 && !joins?(cp))
+  end
+
+  # Whether what comes next may belong to the character before the cursor.
+  def open? : Bool
+    @open >= 0 && @open == here
+  end
+
+  def here : Int32
+    @s.y * @s.cols + @s.x
   end
 
   # The character that ends before p[i].
@@ -881,9 +896,16 @@ pub class Term
   def char(cp : Int32) : Nil
     # C1 controls written as UTF-8 show nothing.
     return if cp >= 0x80 && cp < 0xA0
+    return if @clustered && cp >= 0xA9 && joined?(cp)
     w = cp < 0x300 ? 1 : width(cp)
     return combine(cp) if w == 0
     @last = cp
+    lay(cp.to_u32, w, w, @attr, @fg, @bg)
+    @open = here if flag?(cp)
+  end
+
+  # Writes a character of w cells at the cursor, of which so many are new in the row.
+  def lay(cp : UInt32, w : Int32, more : Int32, attr : UInt32, fg : UInt32, bg : UInt32) : Nil
     next_row if @s.wrap_next
     if @s.x + w > @s.cols
       # A two-cell character does not fit in the last column.
@@ -894,8 +916,8 @@ pub class Term
         @s.x = @s.cols - w
       end
     end
-    @s.shift(w, blank) if @insert
-    @s.put(@s.x, cp.to_u32, w == 2, @attr, @fg, @bg)
+    @s.shift(more, blank) if @insert
+    @s.put(@s.x, cp, w == 2, attr, fg, bg)
     if @s.x + w < @s.cols
       @s.x += w
     else
@@ -905,22 +927,69 @@ pub class Term
     end
   end
 
-  # A combining mark joins the character before it: as the one character Unicode has for
-  # the two, or else as a cluster. Neither takes a cell of its own, nor does an emoji's
-  # joiner, and the emoji after that keeps its cells.
-  def combine(mark : Int32) : Nil
+  # The column of the character before the cursor, or -1.
+  def before : Int32
     x = @s.wrap_next ? @s.x : @s.x - 1
+    x > 0 && @s.edit(@s.y)[x].attr & TAIL != 0 ? x - 1 : x
+  end
+
+  # Whether cp became a part of the character before the cursor: a flag's second letter, a
+  # skin's colour, or a picture after a joiner.
+  def joined?(cp : Int32) : Bool
+    open = open?
+    @open = -1
+    return false unless tone?(cp) || (open && (flag?(cp) || picture?(cp)))
+    x = before
+    return false if x < 0
+    c = @s.edit(@s.y)[x]
+    fits = if tone?(cp)
+             picture?(@clusters.letter(c.cp).to_i)
+           elsif flag?(cp)
+             flag?(c.cp.to_i)
+           else
+             @clusters.last(c.cp) == JOINER
+           end
+    fits && grow(x, cp)
+  end
+
+  # The character at column x of the cursor's row gets one more part and takes two cells.
+  # False if there is no room for the part.
+  def grow(x : Int32, part : Int32) : Bool
+    line = @s.edit(@s.y)
+    c = line[x]
+    cp = @clusters.join(c.cp, part, MAX_PARTS)
+    return false if cp == c.cp
+    if c.attr & WIDE != 0
+      line[x] = Cell.new(cp, c.attr, c.fg, c.bg)
+    else
+      # Written again; in the last column that is in the next row.
+      @s.x = x
+      @s.wrap_next = false
+      lay(cp, 2, 1, c.attr, c.fg, c.bg)
+    end
+    true
+  end
+
+  # A combining mark joins the character before it: as the one character Unicode has for
+  # the two, or else as a cluster. Neither takes a cell of its own.
+  def combine(mark : Int32) : Nil
+    x = before
     return if x < 0
     line = @s.edit(@s.y)
-    x -= 1 if x > 0 && line[x].attr & TAIL != 0
     c = line[x]
     return if c.cp <= 32
+    if @clustered && (mark == JOINER || mark == COLOURED)
+      letter = @clusters.letter(c.cp).to_i
+      @open = here if mark == JOINER && picture?(letter)
+      # A sign that is an emoji from now on, or a key's: a digit, # or *.
+      return if mark == COLOURED && c.attr & WIDE == 0 && (picture?(letter) || (letter >= 0x30 && letter <= 0x39) || letter == 0x23 || letter == 0x2A) && grow(x, mark)
+    end
     cp = c.cp
     unless cluster?(cp)
       one = Unicode.normalize("#{cp.to_i.chr}#{mark.chr}")
       one.each_char { |ch| cp = ch.ord.to_u32 } if one.size == 1
     end
-    cp = @clusters.join(cp, mark) if cp == c.cp
+    cp = @clusters.join(cp, mark, c.attr & WIDE != 0 ? MAX_PARTS : MAX_MARKS) if cp == c.cp
     line[x] = Cell.new(cp, c.attr, c.fg, c.bg)
   end
 
@@ -1106,7 +1175,7 @@ pub class Term
     @insert = @origin = @app_cursor = @bracketed_paste = false
     @sgr_mouse = @utf8_mouse = @focus_events = @key_records = @synchronized = false
     @tracking = 0
-    @autowrap = @cursor_visible = true
+    @autowrap = @cursor_visible = @clustered = true
     @cursor_shape = @shape
     @s.top = 0
     @s.bottom = rows - 1
@@ -1534,6 +1603,7 @@ pub class Term
       restore unless on
     when 2004 then @bracketed_paste = on
     when 2026 then @synchronized = on
+    when 2027 then @clustered = on
     when 9001 then @key_records = on
     end
   end
@@ -1556,6 +1626,7 @@ pub class Term
          when 1006           then @sgr_mouse
          when 2004           then @bracketed_paste
          when 2026           then @synchronized
+         when 2027           then @clustered
          when 9001           then @key_records
          end
     answer("\e[#{own ? "?" : ""}#{n};#{on.nil? ? 0 : on ? 1 : 2}$y")
@@ -1705,6 +1776,8 @@ pub class Term
   @stuck : Int32 = 0
   # The last character written, for REP.
   @last : Int32 = 0
+  # Where the cursor was after half a flag or a joiner; -1 if something else came.
+  @open : Int32 = -1
 
   @state : State = State::Ground
   @string_state : State = State::Ground
