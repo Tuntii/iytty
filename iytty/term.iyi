@@ -22,6 +22,9 @@ import iytty/width::{width}
 MIN_COLS = 2
 # No colour.
 NONE = 0xFFFFFFFF_u32
+# TN, Co and colors, RGB, Tc: xterm-256color, 256, 8 bits each, yes.
+@[SafeReach("only read")]
+CAN = {"544E" => "787465726D2D323536636F6C6F72", "436F" => "323536", "636F6C6F7273" => "323536", "524742" => "38", "5463" => "31"}
 pub MAX_COLS = 1000
 pub MAX_ROWS = 500
 MAX_PARAMS = 32
@@ -115,6 +118,10 @@ pub class Term
   property newline : Bool = false
   # A character in the last column moves the cursor on at once, not with the next one.
   property eager : Bool = false
+  # On the alternate screen the wheel is arrow keys.
+  getter wheel_keys : Bool = true
+  # How wide and high a cell is, in pixels; 0 if there is no window.
+  property cell : Tuple(Int32, Int32) = {0, 0}
   # Whether a program rang the bell since this was last taken back.
   property bell : Bool = false
   # Arrow keys send ESC O, not ESC [.
@@ -570,6 +577,14 @@ pub class Term
     n
   end
 
+  def tell_light : Nil
+    answer("\e[?997;#{light?(@palette[BACK]) ? 2 : 1}n")
+  end
+
+  def tell_size : Nil
+    answer("\e[48;#{rows};#{cols};#{rows * @cell[1]};#{cols * @cell[0]}t")
+  end
+
   # The text a program put on the clipboard since the last call. None can read it.
   pub def take_copied : String?
     s = @copied
@@ -667,6 +682,7 @@ pub class Term
     @s = @on_alt ? @alt : @main
     main.free
     alt.free
+    tell_size if @tells_size
     @tabs = default_tabs(cols)
     @scratch = Slice(Cell).new(cols, Cell.new)
     @lot = cols * rows
@@ -1174,10 +1190,12 @@ pub class Term
 
   # The user's colours and cursor. What a program changed stays, until it is reset.
   pub def defaults(colours : Array(UInt32), shape : CursorShape) : Nil
+    was = light?(@palette[BACK])
     colours.each_with_index { |c, i| @palette[i] = c if @palette[i] == @colours[i] }
     @cursor_shape = shape if @cursor_shape == @shape
     @colours = colours
     @shape = shape
+    tell_light if @tells_light && light?(@palette[BACK]) != was
     touch_all
   end
 
@@ -1211,6 +1229,8 @@ pub class Term
     @cursor_shape = @shape
     @s.top = 0
     @s.bottom = rows - 1
+    @wheel_keys = true
+    @tells_light = @tells_size = false
   end
 
   # ESC # 8: the screen filled with E.
@@ -1383,6 +1403,7 @@ pub class Term
   # DECRQSS: how characters are written, the region that scrolls and the cursor's shape,
   # each as the sequence that sets it.
   def dcs : Nil
+    return known if @text.size >= 2 && @text[0] == '+'.ord && @text[1] == 'q'.ord
     return unless @text.size >= 2 && @text[0] == '$'.ord && @text[1] == 'q'.ord
     asked = String.build { |io| (2...@text.size).each { |i| io << @text[i].to_i.chr } }
     set = case asked
@@ -1409,6 +1430,15 @@ pub class Term
           n < 8 && i < 2 ? (io << ";" << 30 + i * 10 + n) : n < 16 && i < 2 ? (io << ";" << 82 + i * 10 + n) : (io << ";" << 38 + i * 10 << ":5:" << n)
         end
       end
+    end
+  end
+
+  # XTGETTCAP: what the terminal can do, by terminfo's names, all in hexadecimal.
+  def known : Nil
+    names = String.build { |io| (2...@text.size).each { |i| io << @text[i].to_i.chr } }
+    names.split(";").each do |name|
+      what = CAN[name.upcase]?
+      answer(what ? "\eP1+r#{name}=#{what}\e\\" : "\eP0+r\e\\")
     end
   end
 
@@ -1524,7 +1554,7 @@ pub class Term
       when 'K'.ord then erase_line(arg(0))
       when 'W'.ord then @tabs = default_tabs if arg(0) == 5
       # Whether the colours are dark (1) or light (2).
-      when 'n'.ord then answer("\e[?997;#{light?(@palette[BACK]) ? 2 : 1}n") if arg(0) == 996
+      when 'n'.ord then tell_light if arg(0) == 996
       end
       return
     end
@@ -1572,6 +1602,8 @@ pub class Term
   def window : Nil
     case arg(0)
     when 8  then @wanted = {arg(2) == 0 ? cols : arg(2), arg(1) == 0 ? rows : arg(1)}
+    when 14 then answer("\e[4;#{rows * @cell[1]};#{cols * @cell[0]}t") if @cell[0] > 0
+    when 16 then answer("\e[6;#{@cell[1]};#{@cell[0]}t") if @cell[0] > 0
     when 18 then answer("\e[8;#{rows};#{cols}t")
     when 22 then @titles << @title if arg(1) != 1 && @titles.size < MAX_TITLES
     when 23 then @title = @titles.pop if arg(1) != 1 && @titles.size > 0
@@ -1657,6 +1689,7 @@ pub class Term
     when 1004 then @focus_events = on
     when 1005 then @utf8_mouse = on
     when 1006 then @sgr_mouse = on
+    when 1007 then @wheel_keys = on
     when 1048 then on ? save : restore
     when 1049
       save if on
@@ -1664,6 +1697,10 @@ pub class Term
       restore unless on
     when 2004 then @bracketed_paste = on
     when 2026 then @synchronized = on
+    when 2031 then @tells_light = on
+    when 2048
+      @tells_size = on
+      tell_size if on
     when 9001 then @key_records = on
     end
   end
@@ -1684,8 +1721,11 @@ pub class Term
          when 1004           then @focus_events
          when 1005           then @utf8_mouse
          when 1006           then @sgr_mouse
+         when 1007           then @wheel_keys
          when 2004           then @bracketed_paste
          when 2026           then @synchronized
+         when 2031           then @tells_light
+         when 2048           then @tells_size
          when 9001           then @key_records
          end
     answer("\e[#{own ? "?" : ""}#{n};#{on.nil? ? 0 : on ? 1 : 2}$y")
@@ -1796,6 +1836,9 @@ pub class Term
   # The one in use.
   @s : Screen
   @on_alt : Bool = false
+  # The program wants to know when dark colours become light ones, and when the size changes.
+  @tells_light : Bool = false
+  @tells_size : Bool = false
   @tabs : Slice(Bool)
   @scratch : Slice(Cell)
   @links : Links
