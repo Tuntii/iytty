@@ -23,13 +23,15 @@ import iytty/settings::{Settings, FILE}
 import iytty/clusters::{Clusters}
 import iytty/links::{address}
 import iytty/shortcuts::{Action, NAMED, SIGNS, WITH_CTRL, WITH_ALT, WITH_SHIFT}
-import iytty/term::{Term, Place, Weblink, MouseAct, CursorShape}
+import iytty/term::{Term, Progress, Place, Weblink, MouseAct, CursorShape}
 import iytty/win/driver::{ConsoleError}
 import iytty/win/host::{Host}
 import iytty/win/font::{fail, Font}
 import iytty/win/renderer::{Renderer}
 import iytty/win/shadow::{Shadow}
 import iytty/win/store::{Store, SYSTEM}
+import iytty/win/notice::{Notice, TOLD}
+import iytty/win/taskbar::{Taskbar}
 import iytty/win/tabs::{Tabs, Pane, CLOSING_MS}
 import iytty/win/view::{View}
 
@@ -55,9 +57,11 @@ lib ::LibIytty
   fun KillTimer(hwnd : Void*, id : UInt64) : Int32
   fun VkKeyScanW(unit : UInt16) : Int16
   fun MapVirtualKeyW(code : UInt32, how : UInt32) : UInt32
+  fun ToUnicode(key : UInt32, scan : UInt32, state : UInt8*, to : UInt16*, room : Int32, flags : UInt32) : Int32
   fun MessageBeep(kind : UInt32) : Int32
   fun FlashWindow(hwnd : Void*, on : Int32) : Int32
   fun SetForegroundWindow(hwnd : Void*) : Int32
+  fun GetForegroundWindow : Void*
   fun GetSystemMetrics(index : Int32) : Int32
   fun GetSystemMetricsForDpi(index : Int32, dpi : UInt32) : Int32
   fun GetDpiForSystem : UInt32
@@ -172,6 +176,8 @@ SOON_MS = 1.0
 HOLD_MS = 100
 # Between two rings of the bell.
 QUIET_MS = 200.0
+# And between two notifications.
+TELL_MS = 1000.0
 # How long the settings' folder has to be still before they are read, in ms: editors write in
 # steps.
 STILL_MS = 60.0
@@ -370,6 +376,7 @@ pub class Window
   def ready(h : Host) : Nil
     h.console.history = @s.history
     h.console.input.slash = LibIytty.VkKeyScanW(0x2F_u16).to_i & 0xFF
+    h.console.input.signs = ->(vk : Int32, shift : Bool) { sign(vk, shift) }
     h.console.defaults(@s.colours, @s.shape)
   end
 
@@ -545,6 +552,7 @@ pub class Window
       close(done)
       @renderer.note = said(why) if why
     end
+    @notice.hide(@hwnd)
     @tabs.close_all(10.0)
     # Hiding takes longer than the end of a program that is gone, so only while one is not.
     LibWin.ShowWindow(@hwnd, SW_HIDE) if @tabs.closing?
@@ -560,6 +568,7 @@ pub class Window
   def work : Nil
     @tabs.work(due > now ? Math.min(due - now, READ_MS) : READ_MS)
     look_at_tabs
+    tell_progress
     title = @paged ? SETTINGS : term.title
     if title != @title
       @title = title
@@ -569,6 +578,8 @@ pub class Window
     @tabs.all.each do |h|
       text = h.console.term.take_copied
       clip(text) if text
+      said = h.console.term.take_notice
+      notify(h, said) if said
       next unless h.console.term.bell
       h.console.term.bell = false
       ring
@@ -589,6 +600,50 @@ pub class Window
       term.synchronized = false
     end
     draw if @changed && now >= due
+  end
+
+  # In the taskbar: that of the tab in front, or of another one.
+  def tell_progress : Nil
+    p = term.progress
+    if p[0].none?
+      other = @tabs.all.find { |h| !h.console.term.progress[0].none? }
+      p = other.console.term.progress if other
+    end
+    return if p == @progress
+    @progress = p
+    @taskbar.show(@hwnd, p[0], p[1])
+  end
+
+  # A program has something to tell. Whoever looks at it sees what it writes, too.
+  def notify(h : Host, said : Tuple(String, String)) : Nil
+    # Not @focused: Windows can leave the keyboard with a window that is put away.
+    here = LibIytty.GetForegroundWindow == @hwnd
+    return if !@s.notifications || said[1].empty? || now < @tell_from || (here && !@paged && h.object_id == host.object_id)
+    @tell_from = now + TELL_MS
+    @teller = h
+    i = icon(SM_CXICON, LibIytty.GetDpiForSystem)
+    title = [said[0], h.console.term.title, "iytty"].find { |t| !t.empty? }
+    @notice.show(@hwnd, i, title || "", said[1])
+    # Windows has one of its own.
+    LibIytty.DestroyIcon(i)
+    LibIytty.FlashWindow(@hwnd, 1) if @s.flash && !here
+  end
+
+  # The notification was clicked, or is gone: NIN_BALLOONUSERCLICK, HIDE, TIMEOUT
+  def noticed(what : Int64) : Nil
+    return unless what == 0x405 || what == 0x403 || what == 0x404
+    h = @teller
+    @teller = nil
+    i = h && what == 0x405 ? @tabs.index(h) : nil
+    if i
+      # As long as the click counts as this window's.
+      LibIytty.SetForegroundWindow(@hwnd)
+      LibWin.ShowWindow(@hwnd, SW_RESTORE) if LibIytty.IsIconic(@hwnd) != 0
+    end
+    @notice.hide(@hwnd)
+    return unless h && i
+    show(i)
+    @tabs.tab.panes.each { |p| enter(p.number) if p.host.object_id == h.object_id }
   end
 
   # A program rang. A file with thousands of bells is heard as a few.
@@ -745,6 +800,9 @@ pub class Window
     when WM_EXITSIZEMOVE
       LibIytty.KillTimer(@hwnd, 1_u64)
       return 0_i64
+    when TOLD
+      noticed(lp & 0xFFFF)
+      return 0_i64
     when WM_TIMER
       work
       return 0_i64
@@ -823,6 +881,7 @@ pub class Window
       c = p.host.console
       size = @renderer.seat(p.view, tab.tree.rects[p.number])
       c.largest = tab.panes.size > 1 ? size : largest
+      c.cell = {@renderer.cell_w, @renderer.cell_h}
       c.resize(size[0], size[1]) if size != {c.term.cols, c.term.rows}
       p.fits = {c.term.cols, c.term.rows}
     end
@@ -1673,7 +1732,7 @@ pub class Window
     @wheel = @wheel % step
     if told
       n.abs.times { tell(MouseAct::Press, n > 0 ? 64 : 65, wp, x, y) }
-    elsif !ours && term.alternate?
+    elsif !ours && term.alternate? && term.wheel_keys
       vk = n > 0 ? 0x26 : 0x28
       n.abs.times { {true, false}.each { |down| console.key(Record.key(down, vk, n > 0 ? 0x48 : 0x50, 0_u16, ENHANCED)) } }
     else
@@ -1707,6 +1766,16 @@ pub class Window
 
   def down?(vk : Int32) : Bool
     LibWin.GetKeyState(vk) < 0
+  end
+
+  # What a key types by the keyboard's layout; 0 for nothing.
+  def sign(vk : Int32, shift : Bool) : Int32
+    state = StaticArray(UInt8, 256).new(0_u8)
+    state[VK_SHIFT] = 0x80_u8 if shift
+    to = StaticArray(UInt16, 4).new(0_u16)
+    # 4: an accent that waits for its letter goes on waiting.
+    n = LibIytty.ToUnicode(vk.to_u32, 0_u32, state.to_unsafe, to.to_unsafe, 4, 4_u32)
+    n == 0 || to[0] < 0x20 ? 0 : to[0].to_i
   end
 
   # A key's message. False if it is for Windows: it goes the usual way then.
@@ -1746,10 +1815,11 @@ pub class Window
     extra = msg.lparam >> 24 & 1 != 0 ? ENHANCED : 0_u32
     r = Record.key(down, vk, scan, unit, held | extra, Math.max((msg.lparam & 0xFFFF).to_i, 1))
     # Shift, Ctrl and Alt alone leave the view where it is.
+    again = down && msg.lparam >> 30 & 1 != 0
     if down && (vk < 0x10 || vk > 0x12)
-      typed(r)
+      typed(r, again)
     elsif @find.nil? || (vk >= 0x10 && vk <= 0x12)
-      console.key(r)
+      console.key(r, again)
     end
     more.each { |u| typed(Record.key(true, 0, 0, u, 0_u32)) }
     true
@@ -1791,7 +1861,10 @@ pub class Window
       resize
     when Action::ScrollUp   then scroll(term.rows - 1)
     when Action::ScrollDown then scroll(1 - term.rows)
-    when Action::Find       then look_for
+    when Action::LastPrompt, Action::NextPrompt
+      term.go_to_prompt(a.last_prompt?)
+      scroll(0)
+    when Action::Find then look_for
     when Action::FontLarger, Action::FontSmaller, Action::FontReset
       @renderer.zoom(a.font_larger? ? 1 : a.font_smaller? ? -1 : 0)
       resize
@@ -1812,7 +1885,7 @@ pub class Window
     all
   end
 
-  def typed(r : Record) : Nil
+  def typed(r : Record, again : Bool = false) : Nil
     return if @renderer.question
     page = front_page
     if page
@@ -1829,7 +1902,7 @@ pub class Window
     end
     newest
     host.entered(now) if r.vk == 0x0D && r.down?
-    console.key(r)
+    console.key(r, again)
   end
 
   # Where the next letter goes, and how wide and high it is there.
@@ -1962,6 +2035,13 @@ pub class Window
   @asked : Bool = false
   # user32's IsWindowArranged, where Windows has it.
   @arranged : Void* = null
+  @taskbar : Taskbar = Taskbar.new
+  @notice : Notice = Notice.new
+  # Whose it is, and when there may be another.
+  @teller : Host? = nil
+  @tell_from : Float64 = 0.0
+  # As the taskbar has it.
+  @progress : Tuple(Progress, Int32) = {Progress::None, 0}
   # The window's corners are cut off.
   @cut : Bool = false
   # The mouse is over the bar, and pressed that part of it.

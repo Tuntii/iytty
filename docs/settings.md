@@ -218,6 +218,7 @@ changes, more or fewer characters fit.
 | `start-folder` | none | The folder shells start in; `~` is your own. Without it the first one starts where iytty does, and each other one in the folder of the pane you are in, as far as its shell tells. |
 | `history` | `10000` | How many lines above the screen each pane keeps at least, from 0 to 1000000. The oldest go 64 KB at a time, so there are often some more. |
 | `bell` | `flash` | What happens when a program rings the bell. `flash`: iytty flashes on the taskbar, unless it is in front. `sound`: Windows' own sound. `flash, sound` for both, or `off`. |
+| `notifications` | `on` | A program can tell you something (OSC 9, OSC 777), for example that a long build is done, from the far end of `ssh` too. iytty shows it as one of Windows' notifications, unless you are in that pane; a click on it takes you there. `off`: it shows none. |
 | `confirm-close` | `on` | Before a pane, a tab or the window closes, iytty asks if a program would be cut off by that: one that a shell started, a command of the shell's own that takes long, or what iytty was told to run if that is no shell. A shell at its prompt closes at once. `off`: everything does. |
 | `confirm-paste` | `on` | Before several lines are pasted, iytty shows them and asks: the program takes the end of each for Enter, so a shell runs them. It does not ask where a program told it that it can tell a paste from typing (bracketed paste), as vim and bash do. `off`: it never asks. |
 
@@ -255,6 +256,8 @@ changes, more or fewer characters fit.
 | `key-resize-down` | `alt+shift+down` | |
 | `key-scroll-page-up` | `shift+pageup` | Back a screen, |
 | `key-scroll-page-down` | `shift+pagedown` | and forward. |
+| `key-last-prompt` | `ctrl+shift+pageup` | To the command before what you see, |
+| `key-next-prompt` | `ctrl+shift+pagedown` | and to the one after. |
 | `key-find` | `ctrl+shift+f` | [Find](#finding-text) text. |
 | `key-font-larger` | `ctrl+plus` | Larger text, |
 | `key-font-smaller` | `ctrl+minus` | smaller text, |
