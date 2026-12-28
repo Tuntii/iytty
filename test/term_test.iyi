@@ -89,9 +89,22 @@ expect_eq cell(t, 1, 0), Cell.new(98_u32), "attributes off"
   got = cell(term(3, 1, "#{c[0]}x"), 0, 0)
   expect_eq({got.fg, got.bg}, {c[1], c[2]}, c[0].inspect)
 end
-expect_eq cell(term(3, 1, "\e[4:3mx"), 0, 0).attr, UNDERLINE, "curly underline"
+{"4" => 0_u32, "4:1" => 0_u32, "4:2" => DOUBLE, "21" => DOUBLE, "4:3" => CURLY, "4:4" => DOTTED, "4:5" => DASHED, "4:9" => 0_u32, "4:3;4" => 0_u32, "4:3;21" => DOUBLE}.each do |how, kind|
+  t = term(3, 1, "\e[#{how}mx\e[24my")
+  expect_eq({cell(t, 0, 0).attr, cell(t, 1, 0).attr}, {UNDERLINE | kind, 0_u32}, "underline #{how}")
+end
+expect_eq [0, 1].map { |x| cell(term(3, 1, "\e[53mx\e[55my"), x, 0).attr }, [OVERLINE, 0_u32], "a line over the text"
 expect_eq cell(term(3, 1, "\e[4m\e[4:0mx"), 0, 0).attr, 0_u32, "4:0"
-expect_eq cell(term(3, 1, "\e[58:2::1:2:3mx"), 0, 0), Cell.new(120_u32), "an underline colour is not a look"
+
+# The colour of an underline: written either way, it is nothing else.
+{"58:2::1:2:3" => RGB | 0x010203, "58;2;1;4;9" => RGB | 0x010409, "58;5;9" => PALETTE | 9, "58:5:1" => PALETTE | 1, "58;5;9;59" => 0_u32, "58;5;9;0" => 0_u32}.each do |how, colour|
+  t = term(3, 1, "\e[#{how}mx")
+  c = cell(t, 0, 0)
+  expect_eq({c.attr & ~LINK, c.fg, c.bg, t.line_colour(c.attr)}, {0_u32, 0_u32, 0_u32, colour}, "underline colour #{how}")
+end
+expect_eq term(9, 1, "\e[4:3;53;58;5;9m\eP$qm\e\\\e[0;58:2::1:2:3m\eP$qm\e\\").take_reply, "\eP1$r0;4:3;53;58:5:9m\e\\\eP1$r0;58:2::1:2:3m\e\\", "lines, told"
+t = term(9, 1, "\e[58;5;9m\e7\e[58;5;3m\e8x")
+expect_eq t.line_colour(cell(t, 0, 0).attr), PALETTE | 9, "the cursor's colour comes back with it"
 
 # The alternate screen.
 t = term(5, 2, "one\r\ntwo\e[?1049h")

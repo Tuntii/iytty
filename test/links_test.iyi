@@ -87,6 +87,13 @@ expect (l ? l.a.col == 2 && l.b.col == 5 : false), "from its first to its last l
 expect_eq all(t), "a here b", "it is no text"
 t.light(l)
 expect_eq t.lit(t.top_line), {2, 6}, "underlined"
+
+# The colour of the underline is no other link.
+t = term(20, 1, "a\e]8;;https://a.b/\e\\b\e[4;58;5;1mc\e[58;5;2md\e[me\e]8;;\e\\\e[58;5;1mf")
+l = t.link(Place.new(0_i64, 2))
+expect (l ? l.a.col == 1 && l.b.col == 4 : false), "one link in three colours"
+expect_eq t.link(Place.new(0_i64, 5)), nil, "a colour is no link"
+expect_eq [2, 3, 4, 5].map { |x| t.line_colour(t.line(0_i64)[x].attr) & 0xFF }, [1_u32, 2_u32, 0_u32, 1_u32], "and each letter has its own"
 expect_eq t.lit(t.top_line + 1), nil, "that row only"
 
 expect_eq leads(at(term(30, 5, link("https://x.y/z", "https://x.y/z")), 0, 0)), {"https://x.y/z", false}, "its text says it"

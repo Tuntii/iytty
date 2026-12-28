@@ -5,6 +5,7 @@
 module iytty/win/renderer
 
 import std/float
+import std/gc::{GC}
 import std/math::{Math}
 import std/slice::{Slice}
 import iytty/bar::{Bar}
@@ -33,6 +34,11 @@ LINES  = (UNDERLINE | STRIKE) << SHIFT
 BOX    = 1_u32 << 27
 BAR    = 2_u32 << 27
 FLOOR  = 3_u32 << 27
+# Look#lines is one over the text, and for one of another kind or colour under it OWN, its
+# kind and its colour.
+OVER = 1_u32 << 30
+OWN  = 1_u32 << 31
+SORT = 24
 # Above a colour's red. Windows heeds it once a window was not opaque, and from then on.
 OPAQUE = 0xFF000000_u32
 # Where a link leads: from its box to the window's edge, the most it is wide, the room at its
@@ -447,6 +453,11 @@ pub class Renderer
     return if n == 0 || w < 2 * n || h < 2 * n
     @edge_colour = @s.bar.edge
     most = (4 * n * n + 2 * line * (w + h)).to_u64
+    # The old ones at once, as Scrollback's.
+    GC.free(@edge_at.as(Void*))
+    GC.free(@edge_was.as(Void*))
+    GC.free(@edge_line.as(Void*))
+    GC.free(@edge_in.as(Void*))
     @edge_at = Pointer(Int32).malloc(most)
     @edge_was = Pointer(UInt32).malloc(most)
     @edge_line = Pointer(UInt8).malloc(most)
@@ -491,6 +502,8 @@ pub class Renderer
     v.rows = Math.max(Math.min(t.rows, (r.y + r.h - v.y) // cell_h), 0)
     n = v.cols * v.rows
     unless n == had
+      GC.free(v.shown.as(Void*))
+      GC.free(v.reach.as(Void*))
       v.shown = Pointer(Look).malloc(n.to_u64)
       v.reach = Pointer(UInt8).malloc(n.to_u64)
     end
@@ -562,9 +575,18 @@ pub class Renderer
       # Hidden text has its background's colour, which is not to be seen on a clear one.
       if what & LETTER <= 32 || (@clear && c.attr & HIDDEN != 0)
         what &= LINES | FLOOR
-        over = 0_u32 if what & LINES == 0
+        over = 0_u32 if what & LINES == 0 && c.attr & OVERLINE == 0
       end
-      look = Look.new(what, over, under)
+      sort = c.attr & OVERLINE != 0 ? OVER : 0_u32
+      if c.attr & UNDERLINE != 0 && c.attr & (KIND | LINK) != 0
+        own = c.attr & HIDDEN != 0 ? 0_u32 : t.line_colour(c.attr)
+        if own != 0 || c.attr & KIND != 0
+          line = own == 0 ? over : colours(Cell.new(0_u32, 0_u32, own), t.palette)[0] | OPAQUE
+          line = blend(v.back | OPAQUE, line, @faint) unless front || own == 0
+          sort |= OWN | (c.attr & KIND) >> KIND_AT << SORT | line & 0xFFFFFF
+        end
+      end
+      look = Look.new(what, over, under, sort)
       next if look == shown[x]
       shown[x] = look
       first = x if last < 0
@@ -585,7 +607,7 @@ pub class Renderer
       over(clusters, shown, x, -1, row) if reach[x] & 1 != 0 && x > a && x - 1 <= b
       over(clusters, shown, x, 1, row) if reach[x] & 2 != 0 && x < b && x + 1 >= a
     end
-    (a..b).each { |x| lines(shown[x], row + x * cell_w, v.mark) if shown[x].what & (LINES | FLOOR) != 0 }
+    (a..b).each { |x| lines(shown[x], row + x * cell_w, v.mark) if shown[x].what & (LINES | FLOOR) != 0 || shown[x].lines != 0 }
     v.left = Math.min(v.left, a)
     v.right = Math.max(v.right, b)
     v.top = Math.min(v.top, r)
@@ -621,7 +643,7 @@ pub class Renderer
     reach
   end
 
-  # Under and through the text, and every cursor but a block.
+  # Over, under and through the text, and every cursor but a block.
   def lines(look : Look, to : UInt32*, pointer : UInt32) : Nil
     w = cell_w
     h = cell_h
@@ -629,7 +651,8 @@ pub class Renderer
     stride = @sheet.w
     shades = @font.shades
     tail = look.attr & TAIL != 0
-    shades.fill(to + @font.underline_y * stride, stride, w, s, look.fg) if look.attr & UNDERLINE != 0
+    shades.fill(to, stride, w, s, look.fg) if look.lines & OVER != 0
+    underline(look, to) if look.attr & UNDERLINE != 0
     shades.fill(to + @font.strike_y * stride, stride, w, s, look.fg) if look.attr & STRIKE != 0
     case look.what & FLOOR
     when BOX
@@ -641,6 +664,44 @@ pub class Renderer
       shades.fill(to, stride, s, h, pointer) unless tail
     when FLOOR
       shades.fill(to + (h - s) * stride, stride, w, s, pointer)
+    end
+  end
+
+  # Each kind meets the same one in the next cell.
+  def underline(look : Look, to : UInt32*) : Nil
+    w = cell_w
+    s = @font.stroke
+    stride = @sheet.w
+    shades = @font.shades
+    y = @font.underline_y
+    colour = look.lines & OWN != 0 ? look.lines & 0xFFFFFF | OPAQUE : look.fg
+    case (look.lines & KIND << SORT - KIND_AT) >> SORT << KIND_AT
+    when DOUBLE
+      y = Math.max(Math.min(y, cell_h - 3 * s), 0)
+      shades.fill(to + y * stride, stride, w, s, colour)
+      shades.fill(to + Math.min(y + 2 * s, cell_h - s) * stride, stride, w, s, colour)
+    when CURLY
+      # One wave.
+      h = Math.min(Math.max(3 * s, (cell_h * 0.2).round.to_i), cell_h)
+      y = Math.min(y, cell_h - h)
+      rise = (h - s) / 2.0
+      w.times do |x|
+        a = 2 * Math::PI * (x + 0.5) / w
+        middle = h / 2.0 - rise * Math.sin(a)
+        slope = rise * 2 * Math::PI / w * Math.cos(a)
+        lean = Math.sqrt(1 + slope * slope)
+        h.times do |i|
+          p = to + (y + i) * stride + x
+          p.value = blend(p.value, colour, cover((i + 0.5 - middle).abs / lean - s / 2.0))
+        end
+      end
+    when DOTTED
+      n = Math.max(w // (2 * s), 1)
+      n.times { |i| shades.fill(to + y * stride + i * w // n, stride, s, s, colour) }
+    when DASHED
+      shades.fill(to + y * stride, stride, w - Math.max(w // 3, 1), s, colour)
+    else
+      shades.fill(to + y * stride, stride, w, s, colour)
     end
   end
 
