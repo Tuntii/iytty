@@ -4,7 +4,7 @@ module test/term_test
 
 import std/time::{Time}
 import iytty/palette::{COLOURS, TEXT, BACK, POINTER, colours_of}
-import iytty/term::{Term, Progress, CursorShape, MouseAct, MAX_TITLE}
+import iytty/term::{Term, Progress, CursorShape, MouseAct, MouseShape, MAX_TITLE}
 import iytty/cell::*
 import test/helper::*
 
@@ -198,6 +198,11 @@ end
   expect_eq({t.take_notice, t.take_notice, text(t)}, {n, nil, ""}, "a notification: #{s}")
 end
 ["9;4;1;50", "9;9;C:\\", "9;12", "9", "777;x;y;z", "777;notify"].each { |s| expect_eq term(9, 1, "\e]#{s}\a").take_notice, nil, "none: #{s}" }
+t = term(9, 1)
+{"22;pointer" => MouseShape::Hand, "22;nosuch" => MouseShape::Hand, "22;sb_h_double_arrow" => MouseShape::Across, "22;" => MouseShape::Text, "22;wait" => MouseShape::Wait, "22" => MouseShape::Text}.each do |s, m|
+  expect_eq feed(t, "\e]#{s}\e\\").mouse_shape, m, "the mouse's shape: #{s}"
+end
+expect_eq feed(t, "\e]22;move\a\ec").mouse_shape, MouseShape::Text, "the usual one after a reset"
 expect_eq term(5, 3, "eski\r\nPS C:\\ab> dir\e[2D").line_so_far, "PS C:\\ab> d", "the cursor's line up to it, over its rows"
 expect_eq term(5, 3).line_so_far, "", "or nothing"
 t = term(5, 5, "\e]133;A\a\e]133;D;2\a")
