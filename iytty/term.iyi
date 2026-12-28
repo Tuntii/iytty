@@ -20,6 +20,8 @@ import iytty/width::{width}
 
 # Two, so that every character fits.
 MIN_COLS = 2
+# No colour.
+NONE = 0xFFFFFFFF_u32
 pub MAX_COLS = 1000
 pub MAX_ROWS = 500
 MAX_PARAMS = 32
@@ -1591,6 +1593,12 @@ pub class Term
     while i < @count
       p = @params[i]
       case p
+      # First, as programs that send many send these.
+      when 38, 48, 58
+        c, i = colour(i)
+        if c != NONE
+          p == 38 ? (@fg = c) : p == 48 ? (@bg = c) : (@attr = @attr & ~LINK | @links.coloured(@attr, c))
+        end
       when 0  then plain
       when 1  then @attr |= BOLD
       when 2  then @attr |= DIM
@@ -1619,11 +1627,6 @@ pub class Term
       when 49 then @bg = 0_u32
       when 90..97 then @fg = PALETTE | (p - 82)
       when 100..107 then @bg = PALETTE | (p - 92)
-      when 38, 48, 58
-        c, i = colour(i)
-        if c
-          p == 38 ? (@fg = c) : p == 48 ? (@bg = c) : (@attr = @attr & ~LINK | @links.coloured(@attr, c))
-        end
       end
       i += 1
       # Sub-parameters nobody read belong to the parameter before them.
@@ -1635,8 +1638,8 @@ pub class Term
 
   # The colour after a 38, 48 or 58 at i, and the last parameter it took:
   # 5;n, 2;r;g;b, 5:n, 2:r:g:b or 2::r:g:b.
-  def colour(i : Int32) : Tuple(UInt32?, Int32)
-    return {nil, i} if i + 1 >= @count
+  def colour(i : Int32) : Tuple(UInt32, Int32)
+    return {NONE, i} if i + 1 >= @count
     colons = @sub[i + 1]
     last = i + 1
     if colons
@@ -1646,18 +1649,18 @@ pub class Term
     end
     case @params[i + 1]
     when 5
-      return {nil, last} if i + 2 >= @count || (colons && last < i + 2)
+      return {NONE, last} if i + 2 >= @count || (colons && last < i + 2)
       return {PALETTE | Math.min(@params[i + 2], 255), Math.max(last, i + 2)}
     when 2
       # With a colour space before the channels there is one more.
       at = colons && last - i >= 5 ? i + 3 : i + 2
-      return {nil, colons ? last : @count - 1} if at + 2 >= @count || (colons && last < at + 2)
+      return {NONE, colons ? last : @count - 1} if at + 2 >= @count || (colons && last < at + 2)
       r = Math.min(@params[at], 255).to_u32
       g = Math.min(@params[at + 1], 255).to_u32
       b = Math.min(@params[at + 2], 255).to_u32
       return {RGB | r << 16 | g << 8 | b, Math.max(last, at + 2)}
     end
-    {nil, last}
+    {NONE, last}
   end
 
   @main : Screen
