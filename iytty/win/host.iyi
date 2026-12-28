@@ -10,7 +10,7 @@ import std/time::{Time}
 import github.com/tuntii/kilim/kilim/win32::{com, from_wide, null, wide, WS_POPUP}
 import iytty/bar::{Label}
 import iytty/clusters::{Clusters}
-import iytty/command::{called, folder?, program, prompt_folder, shell?}
+import iytty/command::{address_folder, called, folder?, program, prompt_folder, shell?}
 import iytty/console::{Console, Reply, INPUT}
 import iytty/mood::{Mood, Face, Mark}
 import iytty/win/driver::*
@@ -336,6 +336,7 @@ pub class Host
   pub def folder : String?
     here = current
     told = @console.term.take_folder
+    told = address_folder(told, Program.env("COMPUTERNAME") || "") if told && told.starts_with?("file:")
     tell(told, here) if told
     here == @here ? @told || here : here
   end

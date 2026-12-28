@@ -147,7 +147,7 @@ def storm(seed : Int32) : Nil
     folder = whole.take_folder
     expect copied.nil? || (!copied.empty? && !copied.includes?("\0")), "#{what}: copied"
     expect folder.nil? || !folder.chars.any? { |c| control?(c) || c == '"' }, "#{what}: a folder"
-    expect_eq({parts.take_reply == said, parts.take_copied == copied, parts.take_folder == folder, parts.take_wanted == whole.take_wanted, parts.take_code == whole.take_code}, {true, true, true, true, true}, "#{what}: what it says, in pieces")
+    expect_eq({parts.take_reply == said, parts.take_copied == copied, parts.take_folder == folder, parts.take_wanted == whole.take_wanted, parts.take_code == whole.take_code, parts.progress == whole.progress}, {true, true, true, true, true, true}, "#{what}: what it says, in pieces")
     expect_eq({parts.title == whole.title, parts.palette == whole.palette, text(parts) == text(whole)}, {true, true, true}, "#{what}: how it looks, in pieces")
     well(whole, r, what)
     if r.below(3) == 0

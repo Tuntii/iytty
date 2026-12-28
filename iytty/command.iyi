@@ -75,6 +75,36 @@ pub def prompt_folder(line : String) : String?
   prompt.empty? || !folder?(folder) ? nil : folder
 end
 
+# The folder of an address such as file://computer/C:/a%20b that a shell on this computer told,
+# or nil. In wsl drives are below /mnt, in Git Bash they are folders themselves.
+pub def address_folder(url : String, computer : String) : String?
+  return nil unless url.starts_with?("file://")
+  host, slash, path = url[7, url.bytesize - 7].partition("/")
+  return nil unless slash == "/" && (host.empty? || host.downcase == "localhost" || host.downcase == computer.downcase)
+  parts = path.split("/").reject { |p| p.empty? }.map { |p| decoded(p) }
+  parts = parts[1, parts.size - 1] if parts.size > 1 && parts[0] == "mnt"
+  return nil if parts.empty? || parts.any? { |p| p.nil? }
+  drive = parts[0] || ""
+  drive = drive[0, 1] if drive.bytesize == 2 && drive.ends_with?(":")
+  return nil unless drive.bytesize == 1
+  s = "#{drive.upcase}:\\#{parts[1, parts.size - 1].join("\\")}"
+  folder?(s) || s.bytesize == 3 ? s : nil
+end
+
+# A part of an address without its %; nil if no folder has such a name.
+def decoded(s : String) : String?
+  i = 0
+  raw = String.build do |io|
+    while i < s.bytesize
+      b = s.byte_at(i)
+      n = b == 0x25 && i + 2 < s.bytesize ? s[i + 1, 2].to_i?(16) : nil
+      io.write_byte(n ? n.to_u8 : b)
+      i += n ? 3 : 1
+    end
+  end
+  raw.chars.any? { |c| c.ord < 0x20 || c.ord == 0xFFFD || c == '"' || c == '\\' || c == ':' && raw.bytesize != 2 } ? nil : raw
+end
+
 # Whether it is a full path on a drive.
 pub def folder?(s : String) : Bool
   s.bytesize > 2 && s.byte_at(1) == 0x3A && s.byte_at(2) == 0x5C && (s.byte_at(0) | 0x20).to_i.chr.letter?
