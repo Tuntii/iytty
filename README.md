@@ -51,7 +51,7 @@ Windows. There are no plugins or ligatures.
   inverse; lines under the text of five kinds and any colour, and over it; two-cell
   characters and colour emoji.
 - **Yours.** Colours, 13 themes and your own, a clear or blurred background, the font, the
-  cursor: one text file, and iytty changes as you save it.
+  cursor, the keys: on a settings screen or in one text file, and iytty changes at once.
 - **One language.** There is no C here: iyi calls the console driver, Direct2D and
   DirectWrite itself.
   The core knows no operating system, so its tests run on Linux and macOS as well.
@@ -93,7 +93,7 @@ PowerShell.
 | Go to a command | Ctrl+Shift+PageUp to the one before what you see, Ctrl+Shift+PageDown to the next |
 | Find | Ctrl+Shift+F, then type: Enter or the up arrow goes back to older ones, Shift+Enter or the down arrow on to newer ones, Esc is the end |
 | Font size | Ctrl and + or -; Ctrl+0 for the first size |
-| Settings | Ctrl+, opens the file; [docs/settings.md](docs/settings.md) explains each, [docs/stable.md](docs/stable.md) says what stays as it is |
+| Settings | Ctrl+, opens the screen for them, and once more the file; [docs/settings.md](docs/settings.md) explains each, [docs/stable.md](docs/stable.md) says what stays as it is |
 
 All of these keys can be [changed](docs/settings.md#keys).
 
@@ -184,13 +184,13 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
   `scrollback.iyi` is the packed history, `reflow.iyi` wraps rows to another width,
   `width.iyi` has the width of each character, `keys.iyi` what keys send, `palette.iyi` the
   colours, `links.iyi` finds addresses, `themes.iyi` those of the themes, `ink.iyi` puts letters on them, `settings.iyi`
-  reads the settings file, `shortcuts.iyi` its keys, `command.iyi` finds what to run and what to call it. `bar.iyi` is
+  reads the settings file, `edit.iyi` changes a line of it, `options.iyi` lists the settings by pages, `page.iyi` is the screen for them, `field.iyi` a line one types there, `shortcuts.iyi` its keys, `command.iyi` finds what to run and what to call it. `bar.iyi` is
   the title bar, `panes.iyi` how a tab is divided, `question.iyi` the box in which iytty asks, `scroll.iyi` knows how far down a scroll bar is, `find.iyi` looks for text and is the box for that, `shapes.iyi` draws round things, the heart too, `mood.iyi` knows its face and `motion.iyi` how it moves.
 - `iytty/win/`: `driver.iyi` exchanges messages with the console driver, `host.iyi` starts the
   shell and hands its calls to the core, `font.iyi` gets the letters from DirectWrite and
   emoji from Direct2D, `names.iyi` writes the names in the bar, `renderer.iyi` puts frames
-  together in memory, `shadow.iyi` is the window's shadow, `store.iyi` finds the settings file
-  and notices when it changes, `version.iyi` says the version, `crash.iyi` what went wrong if iytty itself did, `tabs.iyi` answers the shells of all panes by turns, `view.iyi` is what the frame has of one,
+  together in memory, `shadow.iyi` is the window's shadow, `store.iyi` finds the settings file,
+  writes it and notices when it changes, `version.iyi` says the version, `crash.iyi` what went wrong if iytty itself did, `tabs.iyi` answers the shells of all panes by turns, `view.iyi` is what the frame has of one,
   `window.iyi` is the window and its one thread. `iytty.res` is `assets/iytty.ico` as the
   linker takes it, made by `rc iytty.rc`.
 

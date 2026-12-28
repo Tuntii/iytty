@@ -4,7 +4,8 @@
 module iytty/win/store
 
 import std/slice::{Slice}
-import github.com/tuntii/kilim/kilim/win32::{com, null, wide}
+import github.com/tuntii/kilim/kilim/win32::{com, from_wide, null, wide}
+import iytty/edit::{changed, like, undone}
 import iytty/settings::{Settings, FILE, plain}
 
 @[Link("kernel32")]
@@ -14,6 +15,11 @@ lib ::LibStore
   fun FindNextChangeNotification(watch : Void*) : Int32
   fun LoadLibraryExA(name : UInt8*, file : Void*, flags : UInt32) : Void*
   fun GetProcAddress(library : Void*, name : UInt8*) : Void*
+  fun FindNextFileW(handle : Void*, data : Void*) : Int32
+  fun FlushFileBuffers(file : Void*) : Int32
+  fun GetFinalPathNameByHandleW(handle : Void*, path : UInt16*, count : Int32, flags : Int32) : Int32
+  fun MoveFileExW(from : UInt16*, to : UInt16*, how : UInt32) : Int32
+  fun Sleep(ms : UInt32) : Nil
 end
 
 # CreateFileW's answer when it has none.
@@ -23,6 +29,10 @@ MISSING = [2, 3]
 ERROR_FILE_EXISTS = 80
 # A larger file is not one of settings, in bytes.
 LARGEST = 65_536
+# So many changes can be taken back.
+UNDOS = 100
+# So many themes of the user's own are looked for.
+MOST_THEMES = 200
 # FILE_NAME | SIZE | LAST_WRITE
 CHANGES = 0x19_u32
 # Only from Windows' own folder: LOAD_LIBRARY_SEARCH_SYSTEM32
@@ -33,6 +43,8 @@ pub class Store
   getter watch : Void*? = nil
   # A file that is there and could not be read.
   getter bad : String? = nil
+  # The settings' file as it was read last.
+  getter text : String = ""
 
   def initialize
     home = Program.env("APPDATA")
@@ -52,23 +64,51 @@ pub class Store
     LibStore.FindNextChangeNotification(w) if w
   end
 
-  # The settings, or nil if nothing is different from the last time or a file is `bad`.
-  pub def read : Settings?
+  # The settings, or nil if nothing is different from the last time or a file is `bad`. again: if
+  # nothing is different, too.
+  pub def read(again : Bool = false) : Settings?
     @bad = nil
-    all = file("#{@folder}\\#{FILE}") || ""
+    all = text = file("#{@folder}\\#{FILE}") || ""
     s = Settings.read(all) do |name|
       # A name, not a path to anywhere.
       own = name.empty? || name.includes?("\\") || name.includes?("/") || name.includes?(":") ? nil : file("#{@folder}\\themes\\#{name}.txt")
       all += "\0#{own}"
       own
     end
-    return nil if @bad || all == @was
+    return nil if @bad || (all == @was && !again)
+    @text = text
     @was = all
     s
   end
 
+  # What the user's own themes have in their files, by their names in small letters.
+  pub def themes : Hash(String, String)
+    all = {} of String => String
+    return all if @folder.empty?
+    # WIN32_FIND_DATAW: how the file is, and from its 44th byte on its name.
+    entry = Slice(UInt16).new(296, 0_u16)
+    f = LibC.FindFirstFileW(wide("#{@folder}\\themes\\*.txt").to_unsafe, entry.to_unsafe.as(Void*))
+    return all if f.address == FAILED
+    loop do
+      # FILE_ATTRIBUTE_DIRECTORY
+      if entry[0] & 0x10 == 0
+        name = from_wide(entry.to_unsafe + 22)
+        text = file("#{@folder}\\themes\\#{name}")
+        all[name[0, name.bytesize - 4].downcase] = text if text
+      end
+      break if all.size >= MOST_THEMES || LibStore.FindNextFileW(f, entry.to_unsafe.as(Void*)) == 0
+    end
+    LibC.FindClose(f)
+    all
+  end
+
   # What is in a file; nil if there is none.
   def file(path : String) : String?
+    raw = bytes(path)
+    raw ? plain(raw) : nil
+  end
+
+  def bytes(path : String) : String?
     return nil if @folder.empty?
     # GENERIC_READ, while others read, write and delete it too; OPEN_EXISTING.
     f = LibC.CreateFileW(wide(path).to_unsafe, -2147483648, 7, nil, 3, 0, null)
@@ -80,9 +120,85 @@ pub class Store
     n = 0
     ok = LibC.ReadFile(f, b.to_unsafe.as(Void*), LARGEST, pointerof(n), null)
     LibC.CloseHandle(f)
-    return plain(String.new(b[0, n])) if ok != 0 && n < LARGEST
+    return String.new(b[0, n]) if ok != 0 && n < LARGEST
     @bad = path
     nil
+  end
+
+  # Puts these into the file, nil: without a line for it. What went wrong, or nil.
+  pub def change(all : Array(Tuple(String, String?))) : String?
+    edit do |text|
+      now = text
+      all.each { |c| now = changed(now, c[0], c[1]) }
+      @undos << {text, now} unless now == text
+      @undos.shift if @undos.size > UNDOS
+      now
+    end
+  end
+
+  pub def undo? : Bool
+    !@undos.empty?
+  end
+
+  # Takes the last change back. Where the file is another by now, that is its settings alone.
+  pub def undo : String?
+    return nil if @undos.empty?
+    before, after = @undos.pop
+    edit { |text| undone(text, before, after) }
+  end
+
+  pub def forget : Nil
+    @undos.clear
+  end
+
+  # The block makes another text of the file's, or of the one iytty makes. What went wrong, or nil.
+  def edit(& : String -> String) : String?
+    return "there is no %APPDATA%" if @folder.empty?
+    path = "#{@folder}\\#{FILE}"
+    @bad = nil
+    raw = bytes(path)
+    return "#{path} cannot be read" if @bad
+    LibStore.CreateDirectoryW(wide(@folder).to_unsafe, null)
+    look
+    text = raw ? plain(raw) : Settings.template
+    now = yield text
+    return nil if raw && now == text
+    all = like(raw || "", now)
+    return "#{path} is in an encoding that iytty does not write" unless all
+    return "#{path} would be too large" if all.size >= LARGEST
+    put(path, all) ? nil : "#{path} cannot be written"
+  end
+
+  # All of it or nothing: another file takes the place of the old one once it is whole.
+  def put(path : String, all : Array(UInt8)) : Bool
+    # Where a link leads.
+    f = LibC.CreateFileW(wide(path).to_unsafe, 0, 7, nil, 3, 0, null)
+    if f.address != FAILED
+      name = Slice(UInt16).new(1024, 0_u16)
+      size = LibStore.GetFinalPathNameByHandleW(f, name.to_unsafe, 1024, 0)
+      LibC.CloseHandle(f)
+      path = from_wide(name.to_unsafe) if size > 0 && size < 1024
+    end
+    to = wide(path)
+    from = wide("#{path}.new")
+    # GENERIC_WRITE, CREATE_ALWAYS
+    f = LibC.CreateFileW(from.to_unsafe, 1073741824, 0, nil, 2, 0, null)
+    return false if f.address == FAILED
+    n = 0
+    ok = LibC.WriteFile(f, all.to_unsafe.as(Void*), all.size, pointerof(n), null) != 0 && n == all.size
+    # On the disk before it has the name.
+    ok = LibStore.FlushFileBuffers(f) != 0 && ok
+    LibC.CloseHandle(f)
+    5.times do |i|
+      break unless ok
+      # MOVEFILE_REPLACE_EXISTING | WRITE_THROUGH: one step. ReplaceFileW takes two, and without
+      # iytty between them there is no file of that name.
+      return true if LibStore.MoveFileExW(from.to_unsafe, to.to_unsafe, 9_u32) != 0
+      # Another program may look at it just now.
+      LibStore.Sleep(10_u32 << i)
+    end
+    LibC.DeleteFileW(from.to_unsafe)
+    false
   end
 
   # Opens the file in the program the user has for text, and makes it first if there is none.
@@ -120,6 +236,8 @@ pub class Store
   end
 
   @folder : String
+  # The file's text before a change and after it, the last one's at the end.
+  @undos : Array(Tuple(String, String)) = [] of Tuple(String, String)
   # The text of all files read last.
   @was : String? = nil
 end
