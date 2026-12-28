@@ -441,6 +441,12 @@ pub class Font
     com(Proc(Void*, UInt32, UInt64, Int32), slot(made, 33)).call(made, 2_u32, all) if attr & ITALIC != 0
     # Only two-cell emoji have their own colours; a narrow symbol takes the text's.
     @wide = attr & WIDE != 0
+    if @wide
+      # The text's own font may have a part of it, as the digit of a key, and would keep it.
+      # IDWriteTextLayout::SetFontFamilyName
+      com(Proc(Void*, UInt16*, UInt64, Int32), slot(made, 31)).call(made, wide("Segoe UI Emoji").to_unsafe, all) if text.includes?("\u{FE0F}") || text.includes?("\u{200D}")
+      fit(made, all, width)
+    end
     @emoji = false
     @laid = Cover.new(-@cell_w, 0, width + 2 * @cell_w, @cell_h, Pointer(UInt8).malloc(((width + 2 * @cell_w) * @cell_h * 3).to_u64))
     functions = pointerof(@drawer)
@@ -449,6 +455,16 @@ pub class Font
     ink = @emoji ? colours(made, width) : @laid.ink(-@cell_w, width + @cell_w, 0, width, @cell_h)
     release(made)
     ink
+  end
+
+  # Emoji that the font cannot put together are drawn small beside each other.
+  def fit(layout : Void*, all : UInt64, width : Int32) : Nil
+    # DWRITE_TEXT_METRICS: left, top, width and six more; IDWriteTextLayout::GetMetrics, ::SetFontSize
+    m = StaticArray(Float32, 9).new(0_f32)
+    com(Proc(Void*, Float32*, Int32), slot(layout, 60)).call(layout, m.to_unsafe)
+    # One that is a bit wider than its cells is still one.
+    return if m[2] <= width * 1.5_f32
+    com(Proc(Void*, Float32, UInt64, Int32), slot(layout, 35)).call(layout, @size * width / m[2], all)
   end
 
   # One font's part of a layout.

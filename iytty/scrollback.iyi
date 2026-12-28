@@ -248,6 +248,14 @@ pub class Scrollback
     at = i = 0
     while i < n
       c = from[i]
+      if cluster?(c.cp) && c.attr & WIDE != 0 && i &+ 1 < n && from[i &+ 1].attr & TAIL != 0
+        # Its parts could have cells of their own, so its number is kept: four bytes that
+        # are no character.
+        look(i, c.attr & (STYLES | LINK), c.fg, c.bg)
+        at = put_char(text, at, c.cp)
+        i &+= 2
+        next
+      end
       cp = shown(c)
       w = cp < 0x300 ? 1 : width(cp.unsafe_to_i32)
       if (w == 2) != (c.attr & WIDE != 0 && i &+ 1 < n && from[i &+ 1].attr & TAIL != 0)
@@ -258,7 +266,7 @@ pub class Scrollback
       # A character looks as its left half does.
       look(i, c.attr & (STYLES | LINK), c.fg, c.bg)
       at = put_char(text, at, cp)
-      at = put_marks(text, at, c.cp) if cluster?(c.cp) && cp != 32
+      at = put_marks(text, at, c.cp) if cluster?(c.cp) && cp != 32 && c.attr & WIDE == 0
       i &+= w
     end
     finish(at, n, wrapped, drop)
@@ -422,6 +430,7 @@ pub class Scrollback
         look(@x, attr, fg, bg)
       end
       size, n = copy(d + from, stop - from, @into + 2 + @at, Math.min(left, cols - @x))
+      size, n = lone(d + from, @into + 2 + @at, cols - @x) if n == 0
       if n == 0
         # No room, or for half a character only.
         turn(cols)
@@ -530,8 +539,14 @@ pub class Scrollback
         at &+= 1
       else
         cp = character(d, at, stop)
-        at &+= length(cp)
-        w = width(cp) if cp >= 0x300
+        if cp < 0
+          cp = number(d + at)
+          at &+= 4
+          w = 2
+        else
+          at &+= length(cp)
+          w = width(cp) if cp >= 0x300
+        end
         if w == 0
           mark(to, x, cp) if x > 0
           next
@@ -598,6 +613,22 @@ end
 
 def get32(b : UInt8*, at : Int32) : UInt32
   (b + at).as(UInt32*).value
+end
+
+# The number of a cluster of two cells.
+def number(p : UInt8*) : Int32
+  (p[0].to_i & 7) << 18 | (p[1].to_i & 0x3F) << 12 | (p[2].to_i & 0x3F) << 6 | (p[3].to_i & 0x3F)
+end
+
+# Copies the one character that comes next and `copy` leaves alone: such a number, or a
+# part of an emoji by itself. Answers its bytes and cells; none if it does not fit.
+def lone(from : UInt8*, to : UInt8*, room : Int32) : Tuple(Int32, Int32)
+  return {0, 0} if from[0] < 0xF0
+  cp = number(from)
+  w = cp > 0x10FFFF ? 2 : width(cp)
+  return {0, 0} if w > room
+  4.times { |i| to[i] = from[i] }
+  {4, w}
 end
 
 # cp as UTF-8 at at; answers where it ends.

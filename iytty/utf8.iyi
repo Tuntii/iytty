@@ -3,7 +3,7 @@
 @[Unsafe("reads eight bytes at once through a raw pointer; callers check that they are there")]
 module iytty/utf8
 
-import iytty/width::{width}
+import iytty/width::{width, joins?}
 
 lib ::LibBits
   fun trailing = "llvm.cttz.i64"(x : UInt64, never_zero : Bool) : UInt64
@@ -22,7 +22,8 @@ pub def plain(x : UInt64) : Int32
   first((x &- EACH &* 0x20) | (x &+ EACH) | x)
 end
 
-# Copies characters, as many as are whole, have cells of their own and fit into room cells.
+# Copies characters, as many as are whole, have cells of their own, whatever comes before
+# them, and fit into room cells.
 # Answers how many bytes that is and how many cells; up to seven more bytes are written.
 pub def copy(from : UInt8*, size : Int32, to : UInt8*, room : Int32) : Tuple(Int32, Int32)
   i = x = 0
@@ -55,17 +56,25 @@ pub def copy(from : UInt8*, size : Int32, to : UInt8*, room : Int32) : Tuple(Int
       i, x = ideographs(from, size, to, room, i, x)
     end
     next if i > was
-    cp = character(from, i, size)
-    break if cp < 0
-    w = cp < 0x300 ? 1 : width(cp)
-    break if w == 0 || x &+ w > room
-    length(cp).times do
-      to[i] = from[i]
-      i &+= 1
-    end
-    x &+= w
+    i, x = other(from, size, to, room, i, x)
+    break if i == was
   end
   {i, x}
+end
+
+# One character of any kind. Apart, so that `copy` stays small enough for its callers to
+# have it in them.
+@[NoInline]
+def other(from : UInt8*, size : Int32, to : UInt8*, room : Int32, i : Int32, x : Int32) : Tuple(Int32, Int32)
+  cp = character(from, i, size)
+  return {i, x} if cp < 0
+  w = cp < 0x300 ? 1 : width(cp)
+  return {i, x} if w == 0 || x &+ w > room || joins?(cp)
+  length(cp).times do
+    to[i] = from[i]
+    i &+= 1
+  end
+  {i, x &+ w}
 end
 
 # Copies the marks that come next, which have no cells, and answers how many bytes they are.
