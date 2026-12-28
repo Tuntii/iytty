@@ -226,33 +226,31 @@ Memory is where iytty is behind. Neither used the processor while idle.
 alone, built for Windows: that of its latest release, 1.4.0, and the newest one, `vt-1.1.0`. Both
 run as Ghostty's own `terminal-stream` benchmark does, 120x80 and in reads of 64 KB, with the
 scrollback and the joined emoji that its window has. 50 MB of each text by turns, the middle of
-seven runs, in December 2026, after v0.21.0. The machine is one of GitHub's: Intel Xeon
-6973P-C, four threads, Windows Server 2022.
+seven runs, in December 2026, after v0.21.0. The machine is one of GitHub's: Intel Xeon Platinum
+8573C, four threads, Windows Server 2022.
 
 | MB/s | iytty | Ghostty 1.4.0 | `vt-1.1.0` |
 |---|---:|---:|---:|
-| log, plain ASCII | 1677 | 404 | 628 |
-| log, 256 colours | 442 | 107 | 199 |
-| a 24-bit colour per character | 504 | 155 | 238 |
-| Turkish | 1046 | 286 | 382 |
-| Chinese, Japanese, Korean | 896 | 220 | 257 |
-| long lines that wrap | 2035 | 488 | 785 |
-| underlines of all kinds | 404 | 184 | 293 |
-| links (OSC 8) | 122 | 17 | 100 |
-| a full-screen program | 271 | 181 | 256 |
-| one that draws all anew | 453 | 220 | 323 |
-| scrolling in a part of the screen | 903 | 601 | 897 |
-| emoji of several characters | 72 | 53 | **127** |
+| log, plain ASCII | 1620 | 370 | 597 |
+| log, 256 colours | 411 | 93 | 172 |
+| a 24-bit colour per character | 463 | 137 | 212 |
+| Turkish | 933 | 282 | 396 |
+| Chinese, Japanese, Korean | 797 | 219 | 285 |
+| long lines that wrap | 1857 | 461 | 738 |
+| underlines of all kinds | 350 | 160 | 258 |
+| links (OSC 8) | 110 | 15 | 86 |
+| a full-screen program | 245 | 170 | 218 |
+| one that draws all anew | 399 | 197 | 274 |
+| scrolling in a part of the screen | 770 | 534 | 763 |
+| emoji of several characters | 248 | 48 | 129 |
 
-iytty is behind with emoji, and level with `vt-1.1.0` at scrolling in a part of the screen. With
-its own settings, next to no scrollback and emoji not joined, Ghostty's benchmark is up to 1.8
-times as fast, and ahead with emoji only. On an AMD EPYC 7763 with Windows Server 2025 the order
-is the same, except that Ghostty 1.4.0 with those settings is a little ahead with emoji, 64 to 57,
-and scrolling in a part of the screen is 609 to 591.
+Scrolling in a part of the screen is level with `vt-1.1.0`: 4% behind it on an AMD EPYC 9V45 with
+Windows Server 2025, where the order is the same otherwise. With its own settings, next to no
+scrollback and emoji not joined, Ghostty's benchmark is up to 1.6 times as fast, and still behind
+in the rest.
 
-10,000 lines of scrollback, after v0.15.0 on an Intel Xeon Platinum 8573C: the time to go from
-120 to 60 columns or back, and what 1000 lines take. Ghostty compresses them once the terminal is
-idle.
+10,000 lines of scrollback, after v0.15.0 on the same kind of machine: the time to go from 120 to
+60 columns or back, and what 1000 lines take. Ghostty compresses them once the terminal is idle.
 
 | | iytty | Ghostty 1.4.0 | iytty | Ghostty 1.4.0 | once idle |
 |---|---:|---:|---:|---:|---:|
