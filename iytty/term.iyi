@@ -358,6 +358,12 @@ pub class Term
     end
   end
 
+  # The colour of the line under text with that attribute, as a cell has colours, or 0 for
+  # the text's own.
+  pub def line_colour(attr : UInt32) : UInt32
+    @links.colour(attr)
+  end
+
   # ---- Links ----
 
   # The one that is underlined, as the mouse is over it.
@@ -372,18 +378,19 @@ pub class Term
     c = row_at(p.line)[0][p.col]
     to = @links.of(c.attr)
     return written(p) unless to
-    a = link_end(p, -1, c.attr & LINK)
-    b = link_end(p, 1, c.attr & LINK)
+    a = link_end(p, -1, to)
+    b = link_end(p, 1, to)
     Weblink.new(a, b, to, address(text(a, b).gsub("\n", "")) != to)
   end
 
   # Programs that wrap lines themselves do so within links too. One that never ends its link
   # makes all that follows a part of it: no more than an address may take is looked at.
-  def link_end(p : Place, step : Int32, link : UInt32) : Place
+  def link_end(p : Place, step : Int32, to : String) : Place
     n = p.line
     x = p.col
     last = step < 0 ? Math.max(oldest, n - LONGEST // cols) : Math.min(newest, n + LONGEST // cols)
     cells = row_at(n)[0]
+    link = cells[x].attr & LINK
     loop do
       x += step
       if x < 0 || x == cols
@@ -393,7 +400,11 @@ pub class Term
         x = step < 0 ? cols - 1 : 0
       end
       next if cells[x].attr & PAD != 0
-      break unless cells[x].attr & LINK == link
+      # Its underline may change its colour on the way.
+      if cells[x].attr & LINK != link
+        break unless @links.of(cells[x].attr) == to
+        link = cells[x].attr & LINK
+      end
       p = Place.new(n, x)
     end
     p
@@ -1054,7 +1065,7 @@ pub class Term
 
   def restore : Nil
     s = @s.saved
-    @attr = @attr & LINK | s.attr & ~LINK
+    @attr = @links.coloured(@attr, @links.colour(s.attr)) | s.attr & ~LINK
     @fg = s.fg
     @bg = s.bg
     @origin = s.origin
@@ -1162,7 +1173,7 @@ pub class Term
       at += 1
     end
     raw = String.build { |io| (at + 1...@text.size).each { |i| io.write_byte(@text[i]) } }
-    @attr = @attr & ~LINK | @links.attribute(raw)
+    @attr = @attr & ~LINK | @links.attribute(raw, @attr)
   end
 
   # The string from that byte on, valid and without control characters whatever came.
@@ -1256,15 +1267,17 @@ pub class Term
   def look : String
     String.build do |io|
       io << "0"
-      {BOLD => 1, DIM => 2, ITALIC => 3, UNDERLINE => 4, INVERSE => 7, HIDDEN => 8, STRIKE => 9}.each do |bit, n|
-        io << ";" << n if @attr & bit != 0
+      {BOLD => 1, DIM => 2, ITALIC => 3, UNDERLINE => 4, INVERSE => 7, HIDDEN => 8, STRIKE => 9, OVERLINE => 53}.each do |bit, n|
+        next if @attr & bit == 0
+        io << ";" << n
+        io << ":" << (@attr >> KIND_AT & 7) + 1 if bit == UNDERLINE && @attr & KIND != 0
       end
-      {@fg, @bg}.each_with_index do |c, i|
+      {@fg, @bg, @links.colour(@attr)}.each_with_index do |c, i|
         n = (c & 0xFF).to_i
         if c & RGB != 0
           io << ";" << 38 + i * 10 << ":2::" << (c >> 16 & 0xFF) << ":" << (c >> 8 & 0xFF) << ":" << n
         elsif c != 0
-          n < 8 ? (io << ";" << 30 + i * 10 + n) : n < 16 ? (io << ";" << 82 + i * 10 + n) : (io << ";" << 38 + i * 10 << ":5:" << n)
+          n < 8 && i < 2 ? (io << ";" << 30 + i * 10 + n) : n < 16 && i < 2 ? (io << ";" << 82 + i * 10 + n) : (io << ";" << 38 + i * 10 << ":5:" << n)
         end
       end
     end
@@ -1565,6 +1578,7 @@ pub class Term
   # No colours and nothing else; only OSC 8 ends a link.
   def plain : Nil
     @attr &= LINK
+    @attr = @links.coloured(@attr, 0_u32) if @attr != 0
     @fg = @bg = 0_u32
   end
 
@@ -1582,29 +1596,33 @@ pub class Term
       when 2  then @attr |= DIM
       when 3  then @attr |= ITALIC
       when 4
-        # 4:0 is no underline; 4:3 and the other styles draw a plain one.
-        none = i + 1 < @count && @sub[i + 1] && @params[i + 1] == 0
-        @attr = none ? @attr & ~UNDERLINE : @attr | UNDERLINE
+        # 4:0 is no underline, 4:1 a plain one, and up to 4:5 there are other kinds.
+        kind = i + 1 < @count && @sub[i + 1] ? @params[i + 1] : 1
+        @attr &= ~(UNDERLINE | KIND)
+        @attr |= UNDERLINE | (kind > 5 ? 0_u32 : (kind - 1).to_u32 << KIND_AT) if kind > 0
       when 7  then @attr |= INVERSE
       when 8  then @attr |= HIDDEN
       when 9  then @attr |= STRIKE
-      when 21 then @attr |= UNDERLINE
+      when 21 then @attr = @attr & ~KIND | UNDERLINE | DOUBLE
       when 22 then @attr &= ~(BOLD | DIM)
       when 23 then @attr &= ~ITALIC
-      when 24 then @attr &= ~UNDERLINE
+      when 24 then @attr &= ~(UNDERLINE | KIND)
       when 27 then @attr &= ~INVERSE
       when 28 then @attr &= ~HIDDEN
       when 29 then @attr &= ~STRIKE
+      when 53 then @attr |= OVERLINE
+      when 55 then @attr &= ~OVERLINE
+      when 59 then @attr = @attr & ~LINK | @links.coloured(@attr, 0_u32)
       when 30..37 then @fg = PALETTE | (p - 30)
       when 39 then @fg = 0_u32
       when 40..47 then @bg = PALETTE | (p - 40)
       when 49 then @bg = 0_u32
       when 90..97 then @fg = PALETTE | (p - 82)
       when 100..107 then @bg = PALETTE | (p - 92)
-      when 38, 48
+      when 38, 48, 58
         c, i = colour(i)
         if c
-          p == 38 ? (@fg = c) : (@bg = c)
+          p == 38 ? (@fg = c) : p == 48 ? (@bg = c) : (@attr = @attr & ~LINK | @links.coloured(@attr, c))
         end
       end
       i += 1
@@ -1615,7 +1633,7 @@ pub class Term
     end
   end
 
-  # The colour after a 38 or 48 at i, and the last parameter it took:
+  # The colour after a 38, 48 or 58 at i, and the last parameter it took:
   # 5;n, 2;r;g;b, 5:n, 2:r:g:b or 2::r:g:b.
   def colour(i : Int32) : Tuple(UInt32?, Int32)
     return {nil, i} if i + 1 >= @count
