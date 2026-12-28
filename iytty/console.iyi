@@ -12,6 +12,7 @@ import iytty/clusters::{Clusters}
 import iytty/codepage::{first_page, page?, lead?, units, bytes, utf8, push, UTF8}
 import iytty/input::*
 import iytty/keys::{key_record}
+import iytty/kitty::{kitty_key}
 import iytty/line::{Line, HISTORY}
 import iytty/macros::{Macros}
 import iytty/palette::{COLOURS, TEXT, BACK}
@@ -157,6 +158,7 @@ pub class Console
   # The user's colours and cursor, for every screen (see `Term#defaults`).
   pub def defaults(@colours : Array(UInt32), @shape : CursorShape) : Nil
     @buffers.each { |b| b.term.defaults(@colours, @shape) }
+    hand_on
   end
 
   # The lines its first screen keeps; others have none.
@@ -179,6 +181,8 @@ pub class Console
     c = @clients.find { |x| x.pid == pid }
     return unless c
     @clients = @clients.reject { |x| x.pid == pid }
+    # Back at the shell nothing is under way.
+    @buffers.each { |b| b.term.no_progress } if @clients.size == 1
     drop(@waiting.find { |w| w.process == pid && w.id == @reading })
     @waiting = @waiting.reject { |w| w.process == pid }
     @rest = Slice(UInt8).new(0, 0_u8) if @rest_owner == pid
@@ -192,6 +196,7 @@ pub class Console
     when 3
       b = Buffer.new(@buffers.max_by { |x| x.id }.id + 1, Term.new(term.cols, term.rows, 0, term.clusters))
       b.term.defaults(@colours, @shape)
+      b.term.cell = term.cell
       @buffers << b
     when 2, 4
       # GENERIC_READ alone is the input.
@@ -219,8 +224,8 @@ pub class Console
 
   # ---- What the user does ----
 
-  # A key went down or up.
-  pub def key(r : Record) : Nil
+  # A key went down or up. again: it is held, and repeats.
+  pub def key(r : Record, again : Bool = false) : Nil
     if r.down? && r.ctrl? && !r.alt?
       return interrupt(CTRL_C) if r.vk == 0x43 && @input.on?(PROCESSED)
       if r.vk == 0x03
@@ -229,11 +234,15 @@ pub class Console
       end
     end
     # What has no key number is text: from an input method, or a program that types.
-    if @input.on?(VT_INPUT) && term.key_records && r.vk != 0
-      @input.write(key_record(r.vk, r.scan, r.unit.to_i, r.down?, r.held, r.repeat))
-    else
-      @input.push(r, term.app_cursor)
+    if @input.on?(VT_INPUT) && r.vk != 0
+      if term.key_records
+        return @input.write(key_record(r.vk, r.scan, r.unit.to_i, r.down?, r.held, r.repeat))
+      elsif term.key_flags != 0
+        s = kitty_key(r, again, term.key_flags, @input.signs)
+        return @input.write(s) if s
+      end
     end
+    @input.push(r, term.app_cursor)
   end
 
   # The reads of text that wait end with nothing, and the programs are to be told.
@@ -274,9 +283,22 @@ pub class Console
     line = @line
     line.hide if line
     @buffers.each { |b| b.term.resize(cols, rows) }
+    hand_on
     @asked = @shrunk = nil
     line.show if line
     @input.push(Record.new(4_u32, term.cols.to_u32 | term.rows.to_u32 << 16), false)
+  end
+
+  # How wide and high a cell is, in pixels.
+  pub def cell=(size : Tuple(Int32, Int32)) : Tuple(Int32, Int32)
+    @buffers.each { |b| b.term.cell = size }
+    size
+  end
+
+  # What the terminal has to say unasked, to a program that reads sequences.
+  def hand_on : Nil
+    said = term.take_reply
+    @input.write(said) if @input.on?(VT_INPUT) && @input.records.size < MOST_UNREAD
   end
 
   # A program sizes the window: false if there is no room for it. The window follows the
@@ -416,6 +438,8 @@ pub class Console
     when 2
       return set_mode(b, get32(m, 0)) if b
       return Reply.new(BAD_HANDLE) unless handle == INPUT
+      # wsl and ssh take it back at their end, whatever a program in them left behind.
+      @buffers.each { |x| x.term.plain_keys } if @input.on?(VT_INPUT) && get32(m, 0) & VT_INPUT == 0
       @input.mode = get32(m, 0)
       # Set all the same, as Windows does.
       return Reply.new(BAD_ARGUMENT) if get32(m, 0) > 0x3FF || (@input.on?(ECHO) && !@input.on?(LINES))

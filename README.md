@@ -46,8 +46,9 @@ Windows. There are no plugins or ligatures.
   select text instead.
 - **Fast.** `cat` prints 4 MB in 0.07 s, where Windows' own console takes 1.2 s. In `cmd` a
   letter is in the window 0.1 ms after its key.
-- **Colours and Unicode.** 16, 256 and 24-bit colours; bold, dim, italic, underline, strike
-  and inverse; two-cell characters and colour emoji.
+- **Colours and Unicode.** 16, 256 and 24-bit colours; bold, dim, italic, strike and
+  inverse; lines under the text of five kinds and any colour, and over it; two-cell
+  characters and colour emoji.
 - **Yours.** Colours, 13 themes and your own, a clear or blurred background, the font, the
   cursor, the keys: on a settings screen or in one text file, and iytty changes at once.
 - **It can be heard.** A screen reader gets the text, what programs write, the tabs, questions
@@ -90,6 +91,7 @@ PowerShell.
 | Copy | Ctrl+Shift+C, or right click with a selection |
 | Paste | Ctrl+Shift+V, or right click without one. Several lines are shown first, as a shell runs each: Enter pastes, Esc does not |
 | Scroll | wheel, Shift+PageUp, Shift+PageDown, or drag the thin bar that is there meanwhile |
+| Go to a command | Ctrl+Shift+PageUp to the one before what you see, Ctrl+Shift+PageDown to the next |
 | Find | Ctrl+Shift+F, then type: Enter or the up arrow goes back to older ones, Shift+Enter or the down arrow on to newer ones, Esc is the end |
 | Font size | Ctrl and + or -; Ctrl+0 for the first size |
 | Settings | Ctrl+, opens the screen for them, and once more the file; [docs/settings.md](docs/settings.md) explains each, [docs/stable.md](docs/stable.md) says what stays as it is |
@@ -105,7 +107,10 @@ than where it leads, iytty shows the address. It opens in your browser; anything
 such as a file, is no link.
 
 Every other key goes to the program, Ctrl+C and Ctrl+V too; with only one tab or pane, those
-for another one as well. Shift+Enter is not Enter to a program that reads keys, as PowerShell does, or that asks for whole keys (mode 9001).
+for another one as well. Shift+Enter is not Enter to a program that
+reads keys, as PowerShell does, or that asks for whole keys: with
+[kitty's keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/), all five parts
+of it, inside of `wsl` and `ssh` too, or with mode 9001.
 
 A program that asks for the mouse gets its clicks, drags and wheel; with Shift held they
 stay iytty's, as in the table: a link opens with Ctrl, Shift and click there. On the alternate screen of a program that does not ask, the
@@ -116,7 +121,9 @@ Left or Right takes it to change it, Esc closes the list. `doskey` macros work.
 
 Programs may size the window (`mode con cols=100 lines=40`, or `CSI 8 t`), change its colours
 (OSC 4 and 10 to 12) and put text on the clipboard (OSC 52), from the far end of `ssh` too.
-None can read the clipboard.
+None can read the clipboard. One that tells how far it is (OSC 9;4), as `winget` does, fills iytty's
+button in the taskbar. One that has something to tell (OSC 9 and 777) gets one
+of Windows' notifications if you are elsewhere.
 
 If iytty itself goes wrong it says so, and leaves what it was in `%APPDATA%\iytty\crash.txt`:
 of help in an [issue](https://github.com/Tuntii/iytty/issues). There is no text of yours in it
@@ -298,16 +305,20 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
   see what runs inside of `wsl` or on the other side of `ssh`; `ssh` itself counts as a program.
 - PowerShell does not tell Windows which folder it is in; iytty reads it off its usual prompt,
   `PS C:\Users>`. With another prompt its tab shows no folder, and a new tab opens where the
-  shell was started, unless the prompt tells of it (OSC 9;9).
+  shell was started, unless the prompt tells of it (OSC 9;9 or 7).
 - Of a command that is part of the shell itself, such as `dir`, the heart does not know
   whether it failed.
 - When the window grows, rows come back from the scrollback only to a full screen, and not
   while the view is scrolled back or `cmd` edits a line that takes several rows. The
   alternate screen is not wrapped anew; its program redraws it.
 - Blanks at the end of a line, coloured ones too, are not wrapped but cut.
-- Emoji joined from several are drawn one by one; copied, they are whole. A character takes
-  eight marks at most, and a program that reads the screen back gets it without those that
-  do not combine with it.
+- An emoji made of several characters, such as a family, a flag or a skin tone, takes two cells,
+  as in Windows Terminal and Ghostty. Programs that count its parts one by one, as PowerShell and
+  `bash` do, put the cursor too far to the right while you edit a line with one in it; `cmd` shows
+  the parts. A program can turn this off (mode 2027). Windows' emoji font has no flags of
+  countries, only their letters.
+- A character takes eight marks at most, and a program that reads the screen back gets it without
+  those that do not combine with it.
 - Programs get no mouse events while the view is scrolled back.
 - What you are typing with a Chinese, Japanese or Korean input method is black on white until it
   is done: Windows draws it, at the cursor, not iytty.
@@ -315,8 +326,7 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
   and one that asks for more columns gets a wider window. A window that fills the display keeps
   its size.
 - Escape sequences work for programs that did not ask for them too, where Windows prints them.
-- Blinking and overlined text, rectangles, margins at the sides and images are not
-  there.
+- Blinking text, rectangles, margins at the sides and images are not there.
 - A program that sets the console's font is told it worked, and nothing changes.
 - Git Bash drops the first key typed after a resize, 17 times in 20 here. iytty hands it the
   key; it does the same with no terminal involved.

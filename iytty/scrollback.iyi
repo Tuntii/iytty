@@ -6,6 +6,7 @@
 module iytty/scrollback
 
 import std/deque::{Deque}
+import std/gc::{GC}
 import std/math::{Math}
 import std/slice::{Slice, Bytes}
 import iytty/cell::*
@@ -13,16 +14,18 @@ import iytty/clusters::{Clusters, MAX_MARKS, cluster?}
 import iytty/utf8::{character, copy, length, marks}
 import iytty/width::{width}
 
-CHUNK = 65_536
+# With its spare bytes a chunk is 64 KB. The collector would round one byte more up to 80.
+CHUNK = 65_536 - SPARE
 # A line is its head, its text and, if STYLED, its runs and how many they are. The head
 # is the number of cells with these two.
 STYLED  = 0x4000
 WRAPPED = 0x8000
 CELLS   = 0x3FFF
-# A run is cells (2 bytes), attributes (2), foreground (4) and background (4). A link's
-# number is where these leave room: nine bits over the attributes and six over the foreground.
+# A run is cells (2 bytes), attributes (2), foreground (4) and background (4). Where these
+# leave room is the rest: nine bits of a link's number over the attributes and six over the
+# foreground, and OVERLINE, KIND and PROMPT over the background.
 RUN = 12
-STYLES  = 0x7F_u32
+FIRST = 0x7F_u32
 COLOUR  = 0x03FFFFFF_u32
 # Text is copied eight bytes at a time, so up to seven more than there are.
 SPARE = 8
@@ -40,6 +43,13 @@ class Chunk
   def clear : Nil
     @count = @used = @widest = 0
     @joined = false
+  end
+
+  # Gives its memory back now. Left to the collector, what each change of size drops makes it
+  # open new memory for the next one, and in private bytes that never comes back.
+  def free : Nil
+    GC.free(@data.as(Void*))
+    @data = Pointer(UInt8).new(0_u64)
   end
 
   # For one more line.
@@ -83,13 +93,20 @@ pub class Scrollback
   getter x : Int32 = 0
   getter at : Int32 = 0
   # A chunk without lines, for the next that is needed.
-  property spare : Chunk? = nil
+  getter spare : Chunk? = nil
 
   # Keeps at least the last max lines, whole chunks at a time.
   def initialize(@max : Int32, @clusters : Clusters)
     @chunks = Deque(Chunk).new
     @line = @into = Pointer(UInt8).new(0_u64)
     @looks = Pointer(UInt32).new(0_u64)
+  end
+
+  # One is kept, no more.
+  def spare=(c : Chunk?) : Nil
+    old = @spare
+    old.free if old
+    @spare = c
   end
 
   pub def none? : Bool
@@ -107,7 +124,7 @@ pub class Scrollback
   end
 
   pub def bytes : Int64
-    @chunks.size.to_i64 * CHUNK
+    @chunks.size.to_i64 * (CHUNK + SPARE)
   end
 
   # ---- A line, piece by piece ----
@@ -163,7 +180,7 @@ pub class Scrollback
         @count &-= 1
       end
       # Blanks at the end that show nothing go.
-      break if wrapped || text[size &- 1] != 32 || last[3] != 0 || last[1] & (UNDERLINE | INVERSE | STRIKE) != 0
+      break if wrapped || text[size &- 1] != 32 || last[3] != 0 || last[1] & (UNDERLINE | OVERLINE | INVERSE | STRIKE) != 0
       size &-= 1
       x &-= 1
     end
@@ -177,9 +194,9 @@ pub class Scrollback
         stop = k &+ 1 < @count ? r[4].unsafe_to_i32 : x
         put16(@into, size, stop &- r[0].unsafe_to_i32)
         link = r[1] >> LINK_AT
-        put16(@into, size &+ 2, (r[1] & STYLES | (link & 0x1FF) << 7).unsafe_to_i32)
+        put16(@into, size &+ 2, (r[1] & FIRST | (link & 0x1FF) << 7).unsafe_to_i32)
         put32(@into, size &+ 4, r[2] | (link >> 9) << 26)
-        put32(@into, size &+ 8, r[3])
+        put32(@into, size &+ 8, r[3] | (r[1] & OVERLINE) << 19 | (r[1] & (KIND | PROMPT)) << 16)
         size &+= RUN
         k &+= 1
       end
@@ -196,7 +213,8 @@ pub class Scrollback
     if c.nil? || c.room < size
       c = @spare || (drop ? recycle : nil) || Chunk.new
       # A change of size may have left more than it takes: one more goes with each that comes.
-      recycle if drop
+      old = drop ? recycle : nil
+      old.free if old
       @spare = nil
       c.first = @first + @all
       c.clear
@@ -230,6 +248,14 @@ pub class Scrollback
     at = i = 0
     while i < n
       c = from[i]
+      if cluster?(c.cp) && c.attr & WIDE != 0 && i &+ 1 < n && from[i &+ 1].attr & TAIL != 0
+        # Its parts could have cells of their own, so its number is kept: four bytes that
+        # are no character.
+        look(i, c.attr & (STYLES | LINK), c.fg, c.bg)
+        at = put_char(text, at, c.cp)
+        i &+= 2
+        next
+      end
       cp = shown(c)
       w = cp < 0x300 ? 1 : width(cp.unsafe_to_i32)
       if (w == 2) != (c.attr & WIDE != 0 && i &+ 1 < n && from[i &+ 1].attr & TAIL != 0)
@@ -240,7 +266,7 @@ pub class Scrollback
       # A character looks as its left half does.
       look(i, c.attr & (STYLES | LINK), c.fg, c.bg)
       at = put_char(text, at, cp)
-      at = put_marks(text, at, c.cp) if cluster?(c.cp) && cp != 32
+      at = put_marks(text, at, c.cp) if cluster?(c.cp) && cp != 32 && c.attr & WIDE == 0
       i &+= w
     end
     finish(at, n, wrapped, drop)
@@ -301,7 +327,7 @@ pub class Scrollback
     if c.count == 0
       @chunks.pop
       @last = @chunks.empty? ? nil : @chunks[@chunks.size - 1]
-      @spare = c
+      self.spare = c
     end
     on
   end
@@ -335,6 +361,7 @@ pub class Scrollback
   # window made narrow and wide again loses nothing. This one is of no use afterwards.
   pub def rewrapped(was : Int32, cols : Int32, n : Int64) : Tuple(Scrollback, Int64)
     s = Scrollback.new(@max, @clusters)
+    s.spare = @spare
     to = 0_i64
     at = @first
     while c = @chunks.shift?
@@ -403,6 +430,7 @@ pub class Scrollback
         look(@x, attr, fg, bg)
       end
       size, n = copy(d + from, stop - from, @into + 2 + @at, Math.min(left, cols - @x))
+      size, n = lone(d + from, @into + 2 + @at, cols - @x) if n == 0
       if n == 0
         # No room, or for half a character only.
         turn(cols)
@@ -454,7 +482,9 @@ pub class Scrollback
   def run(d : UInt8*, at : Int32) : Tuple(Int32, UInt32, UInt32, UInt32)
     attr = get16(d, at + 2).to_u32
     fg = get32(d, at + 4)
-    {get16(d, at), attr & STYLES | (attr >> 7 | (fg >> 26) << 9) << LINK_AT, fg & COLOUR, get32(d, at + 8)}
+    bg = get32(d, at + 8)
+    more = bg >> 19 & OVERLINE | bg >> 16 & (KIND | PROMPT)
+    {get16(d, at), attr & FIRST | more | (attr >> 7 | (fg >> 26) << 9) << LINK_AT, fg & COLOUR, bg & COLOUR}
   end
 
   # Takes a chunk whose lines stay as they are.
@@ -559,8 +589,14 @@ pub class Scrollback
         at &+= 1
       else
         cp = character(d, at, stop)
-        at &+= length(cp)
-        w = width(cp) if cp >= 0x300
+        if cp < 0
+          cp = number(d + at)
+          at &+= 4
+          w = 2
+        else
+          at &+= length(cp)
+          w = width(cp) if cp >= 0x300
+        end
         if w == 0
           mark(to, x, cp) if x > 0
           next
@@ -627,6 +663,22 @@ end
 
 def get32(b : UInt8*, at : Int32) : UInt32
   (b + at).as(UInt32*).value
+end
+
+# The number of a cluster of two cells.
+def number(p : UInt8*) : Int32
+  (p[0].to_i & 7) << 18 | (p[1].to_i & 0x3F) << 12 | (p[2].to_i & 0x3F) << 6 | (p[3].to_i & 0x3F)
+end
+
+# Copies the one character that comes next and `copy` leaves alone: such a number, or a
+# part of an emoji by itself. Answers its bytes and cells; none if it does not fit.
+def lone(from : UInt8*, to : UInt8*, room : Int32) : Tuple(Int32, Int32)
+  return {0, 0} if from[0] < 0xF0
+  cp = number(from)
+  w = cp > 0x10FFFF ? 2 : width(cp)
+  return {0, 0} if w > room
+  4.times { |i| to[i] = from[i] }
+  {4, w}
 end
 
 # cp as UTF-8 at at; answers where it ends.

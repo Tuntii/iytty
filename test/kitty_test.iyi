@@ -1,0 +1,105 @@
+# Kitty's keyboard protocol: what programs ask for, and what they get.
+
+module test/kitty_test
+
+import iytty/input::*
+import iytty/kitty::*
+import test/helper::*
+
+# Turkish Q, as far as these need it: ı is where a US keyboard has i, and there i has '.
+SIGNS = ->(vk : Int32, shift : Bool) do
+  case vk
+  when 0x49       then shift ? 'I'.ord : 'ı'.ord
+  when 0xDE       then shift ? 'İ'.ord : 'i'.ord
+  when 0x32       then shift ? '\''.ord : '2'.ord
+  when 0x20       then 0x20
+  when 0x41..0x5A then shift ? vk : vk + 32
+  else                 0
+  end
+end
+
+def sent(vk : Int32, held : UInt32, unit : Int32, flags : Int32, event : Int32 = 1, scan : Int32 = 0) : String?
+  kitty_key(Record.key(event != 3, vk, scan, unit.to_u16, held), event == 2, flags, SIGNS)
+end
+
+NUM   = 0x20_u32
+CAPS  = 0x80_u32
+ALTGR = RIGHT_ALT | LEFT_CTRL
+ONE   = DISAMBIGUATE
+
+[
+  # What types text does so still.
+  {"a", sent(0x41, 0_u32, 97, ONE), nil},
+  {"Shift+a", sent(0x41, SHIFT, 65, ONE), nil},
+  {"Shift+Space", sent(0x20, SHIFT, 32, ONE), nil},
+  {"AltGr+q", sent(0x51, ALTGR, 64, ONE), nil},
+  {"an accent that waits", sent(0x41, 0_u32, 0, ONE), nil},
+  {"half an emoji", sent(0xE7, 0_u32, 0xD83D, ALL), nil},
+  {"7 on the number pad", sent(0x67, NUM, 55, ONE), nil},
+  # The three that keep a shell usable, and what they are with a modifier.
+  {"Enter", sent(0x0D, NUM, 13, ONE), nil},
+  {"Tab", sent(0x09, 0_u32, 9, ONE), nil},
+  {"Backspace", sent(0x08, 0_u32, 8, ONE), nil},
+  {"Shift+Enter", sent(0x0D, SHIFT | NUM, 13, ONE), "\e[13;2u"},
+  {"Ctrl+Enter", sent(0x0D, LEFT_CTRL, 10, ONE), "\e[13;5u"},
+  {"Shift+Tab", sent(0x09, SHIFT, 9, ONE), "\e[9;2u"},
+  {"Ctrl+Backspace", sent(0x08, RIGHT_CTRL, 127, ONE), "\e[127;5u"},
+  {"Enter let go", sent(0x0D, 0_u32, 0, ONE | EVENTS, 3), nil},
+  # Those that were not told apart.
+  {"Esc", sent(0x1B, 0_u32, 27, ONE), "\e[27u"},
+  {"Ctrl+m", sent(0x4D, LEFT_CTRL, 13, ONE), "\e[109;5u"},
+  {"Ctrl+Shift+m", sent(0x4D, LEFT_CTRL | SHIFT, 13, ONE), "\e[109;6u"},
+  {"Ctrl+Space", sent(0x20, LEFT_CTRL, 32, ONE), "\e[32;5u"},
+  {"Alt+a, with Caps Lock", sent(0x41, LEFT_ALT | CAPS, 65, ONE), "\e[97;3u"},
+  {"Ctrl+Alt+a", sent(0x41, LEFT_ALT | LEFT_CTRL, 0, ONE), "\e[97;7u"},
+  {"Ctrl+ı", sent(0x49, LEFT_CTRL, 9, ONE), "\e[305;5u"},
+  # Those that are no text.
+  {"Up", sent(0x26, ENHANCED, 0, ONE), "\e[A"},
+  {"Ctrl+Left", sent(0x25, ENHANCED | LEFT_CTRL, 0, ONE), "\e[1;5D"},
+  {"Up with Num Lock", sent(0x26, ENHANCED | NUM, 0, ONE), "\e[1;129A"},
+  {"Up on the number pad", sent(0x26, 0_u32, 0, ONE, 1, 0x48), "\e[57419u"},
+  {"Up from a program", sent(0x26, 0_u32, 0, ONE), "\e[A"},
+  {"Enter on it", sent(0x0D, ENHANCED, 13, ONE), "\e[57414u"},
+  {"Page Down", sent(0x22, ENHANCED, 0, ONE), "\e[6~"},
+  {"F1", sent(0x70, 0_u32, 0, ONE), "\e[P"},
+  {"Shift+F3", sent(0x72, SHIFT, 0, ONE), "\e[13;2~"},
+  {"F5", sent(0x74, 0_u32, 0, ONE), "\e[15~"},
+  {"F10", sent(0x79, 0_u32, 0, ONE), "\e[21~"},
+  {"F12", sent(0x7B, 0_u32, 0, ONE), "\e[24~"},
+  {"F13", sent(0x7C, 0_u32, 0, ONE), "\e[57376u"},
+  {"Shift alone", sent(0x10, SHIFT, 0, ONE | EVENTS), nil},
+  # Held and let go.
+  {"Up, held", sent(0x26, ENHANCED, 0, ONE | EVENTS, 2), "\e[1;1:2A"},
+  {"held, but nobody asks", sent(0x26, ENHANCED, 0, ONE, 2), "\e[A"},
+  {"Up, let go", sent(0x26, ENHANCED, 0, ONE | EVENTS, 3), "\e[1;1:3A"},
+  {"let go, but nobody asks", sent(0x26, ENHANCED, 0, ONE, 3), nil},
+  {"Ctrl+a, let go", sent(0x41, LEFT_CTRL, 0, ONE | EVENTS, 3), "\e[97;5:3u"},
+  {"a, let go", sent(0x41, 0_u32, 0, ONE | EVENTS, 3), nil},
+  {"a character by its number", sent(0x12, 0_u32, 0xE9, ALL | EVENTS, 3), nil},
+  {"only events", sent(0x26, ENHANCED, 0, EVENTS), nil},
+  # The other names of a key.
+  {"Ctrl+Shift+a", sent(0x41, LEFT_CTRL | SHIFT, 1, ONE | ALTERNATES, 1, 0x1E), "\e[97:65;6u"},
+  {"Ctrl+ı on a US keyboard", sent(0x49, LEFT_CTRL, 9, ONE | ALTERNATES, 1, 0x17), "\e[305::105;5u"},
+  {"Ctrl+Shift+i", sent(0xDE, LEFT_CTRL | SHIFT, 0, ONE | ALTERNATES, 1, 0x28), "\e[105:304:39;6u"},
+  # Everything.
+  {"every a", sent(0x41, 0_u32, 97, ALL), "\e[97u"},
+  {"every A", sent(0x41, SHIFT, 65, ALL | TEXT), "\e[97;2;65u"},
+  {"a with its text", sent(0x41, 0_u32, 97, ALL | TEXT), "\e[97;;97u"},
+  {"AltGr+q with its text", sent(0x51, ALTGR, 64, ALL | TEXT), "\e[113;;64u"},
+  {"every Enter", sent(0x0D, 0_u32, 13, ALL | TEXT), "\e[13u"},
+  {"every Enter, let go", sent(0x0D, 0_u32, 0, ALL | EVENTS, 3), "\e[13;1:3u"},
+  {"Caps Lock is told", sent(0x41, CAPS, 65, ALL), "\e[97;65u"},
+  {"left Shift", sent(0x10, SHIFT, 0, ALL, 1, 0x2A), "\e[57441;2u"},
+  {"right Shift, let go", sent(0x10, 0_u32, 0, ALL | EVENTS, 3, 0x36), "\e[57447;1:3u"},
+  {"right Ctrl", sent(0x11, RIGHT_CTRL | ENHANCED, 0, ALL), "\e[57448;5u"},
+].each { |what, got, want| expect_eq got, want, what }
+
+# Set, kept and given back; each screen has its own.
+expect_eq term(9, 2, "\e[?u").take_reply, "\e[?0u", "nobody asked"
+expect_eq term(9, 2, "\e[=5u\e[?u\e[=2;2u\e[?u\e[=1;3u\e[?u\e[=8;1u\e[?u").take_reply, "\e[?5u\e[?7u\e[?6u\e[?8u", "set, added, taken away, set"
+expect_eq term(9, 2, "\e[>1u\e[>3u\e[?u\e[<u\e[?u\e[<9u\e[?u").take_reply, "\e[?3u\e[?1u\e[?0u", "kept"
+expect_eq term(9, 2, "\e[>1u\e[?1049h\e[?u\e[>7u\e[?u\e[?1049l\e[?u").take_reply, "\e[?0u\e[?7u\e[?1u", "each screen"
+expect_eq term(9, 2, "\e[>1u\e[!p\e[?u\e[>1u\ec\e[?u").take_reply, "\e[?0u\e[?0u", "a reset"
+expect_eq term(9, 2, "\e[>1u" * 1000 + "\e[<15u\e[?u\e[<u\e[?u").take_reply, "\e[?1u\e[?0u", "only so many are kept"
+expect_eq term(9, 2, "\e[>255u\e[?u").take_reply, "\e[?31u", "what there is"
+expect_eq text(term(9, 2, "ab\e[s\r\n\e[>1u\e[=1u\e[<u\e[uc")), "abc|", "the cursor's place is something else"
