@@ -52,6 +52,8 @@ KEYS_STAY = [
   {"key-resize-down", "alt+shift+down"},
   {"key-scroll-page-up", "shift+pageup"},
   {"key-scroll-page-down", "shift+pagedown"},
+  {"key-last-prompt", "ctrl+shift+pageup"},
+  {"key-next-prompt", "ctrl+shift+pagedown"},
   {"key-find", "ctrl+shift+f"},
   {"key-font-larger", "ctrl+plus"},
   {"key-font-smaller", "ctrl+minus"},

@@ -1601,7 +1601,10 @@ pub class Window
       resize
     when Action::ScrollUp   then scroll(term.rows - 1)
     when Action::ScrollDown then scroll(1 - term.rows)
-    when Action::Find       then look_for
+    when Action::LastPrompt, Action::NextPrompt
+      term.go_to_prompt(a.last_prompt?)
+      scroll(0)
+    when Action::Find then look_for
     when Action::FontLarger, Action::FontSmaller, Action::FontReset
       @renderer.zoom(a.font_larger? ? 1 : a.font_smaller? ? -1 : 0)
       resize

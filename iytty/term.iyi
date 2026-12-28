@@ -238,6 +238,44 @@ pub class Term
     touch_all
   end
 
+  # Goes back to the last command above the view, or on to the next one in it.
+  pub def go_to_prompt(back : Bool) : Nil
+    n = top_line
+    loop do
+      n += back ? -1 : 1
+      break if n < oldest || n > newest
+      return scroll_view((top_line - n).to_i) if row_at(n)[0][0].attr & PROMPT != 0
+    end
+    scroll_view(-@view) unless back
+  end
+
+  # Enter was typed: the cursor is at the end of a command, unless the shell tells where its
+  # prompts are.
+  pub def entered : Nil
+    if @prompt_at
+      prompted
+    elsif !@prompts && !alternate?
+      surface if @deep
+      @prompt_at = @scrollback.next + @s.y
+      prompted
+    end
+  end
+
+  # The prompt that began there is written now.
+  def prompted : Nil
+    surface if @deep
+    n = @prompt_at
+    @prompt_at = nil
+    return if n.nil? || alternate? || n < @scrollback.next || n > newest
+    r = (n - @scrollback.next).to_i
+    while r > 0 && @s.wrapped?(r - 1)
+      r -= 1
+    end
+    row = @s.edit(r)
+    c = row[0]
+    row[0] = Cell.new(c.cp, c.attr | PROMPT, c.fg, c.bg)
+  end
+
   # Keeps that many lines above the screen from now on.
   pub def history=(lines : Int32) : Nil
     surface if @deep
@@ -1197,8 +1235,15 @@ pub class Term
       # ConEmu's and Windows Terminal's way to tell the shell's folder.
       @folder = named(4).gsub("\"", "") if words.size > 2 && words[1] == "9"
     when "133"
-      # FinalTerm's way to tell how a command ended.
-      @code = words.size > 2 ? words[2].to_i? : nil if words.size > 1 && words[1] == "D"
+      # FinalTerm's way to tell where a prompt begins and ends, and how a command did.
+      case words[1]? || ""
+      when "A"
+        surface if @deep
+        @prompts = true
+        @prompt_at = @scrollback.next + @s.y
+      when "B", "C" then prompted
+      when "D"      then @code = words.size > 2 ? words[2].to_i? : nil
+      end
     when "52" then copied(words[2]) if words.size == 3
     end
   end
@@ -1723,6 +1768,9 @@ pub class Term
   @shape : CursorShape = CursorShape::Block
   @copied : String? = nil
   @folder : String? = nil
+  # The line where a prompt began that is not at its end yet, and whether the shell tells of them.
+  @prompt_at : Int64? = nil
+  @prompts : Bool = false
   @code : Int32? = nil
   @wanted : Tuple(Int32, Int32)? = nil
   # The cell of the last mouse event: a move within it is none.

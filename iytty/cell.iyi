@@ -23,8 +23,10 @@ pub DOUBLE  = 0x0800_u32
 pub CURLY   = 0x1000_u32
 pub DOTTED  = 0x1800_u32
 pub DASHED  = 0x2000_u32
+# The first cell of a line that a shell read a command from.
+pub PROMPT = 0x4000_u32
 # Everything there is but what a cell is half of, and links.
-pub STYLES = 0x38FF_u32
+pub STYLES = 0x78FF_u32
 # From this bit on the number that Links has for where the text leads and the colour of the
 # line under it, or 0; 15 bits of it.
 pub LINK_AT = 16
