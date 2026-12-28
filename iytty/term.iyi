@@ -10,19 +10,29 @@ import std/static_array
 import std/text
 import std/unicode::{Unicode}
 import iytty/cell::*
-import iytty/clusters::{Clusters, cluster?}
+import iytty/clusters::{Clusters, cluster?, MAX_MARKS, MAX_PARTS}
 import iytty/links::{Links, LONGEST, ON, address, find}
 import iytty/palette::{COLOURS, TEXT, BACK, light?}
 import iytty/screen::{Screen, Saved, ASCII}
 import iytty/scrollback::{Scrollback}
 import iytty/utf8::{character, copy}
-import iytty/width::{width}
+import iytty/width::{width, flag?, joins?, picture?, tone?}
 
 # Two, so that every character fits.
 MIN_COLS = 2
+# No colour.
+NONE = 0xFFFFFFFF_u32
+# TN, Co and colors, RGB, Tc: xterm-256color, 256, 8 bits each, yes.
+@[SafeReach("only read")]
+CAN = {"544E" => "787465726D2D323536636F6C6F72", "436F" => "323536", "636F6C6F7273" => "323536", "524742" => "38", "5463" => "31"}
+# Puts the emoji on its two sides together; and makes a sign one with colours.
+JOINER   = 0x200D
+COLOURED = 0xFE0F
 pub MAX_COLS = 1000
 pub MAX_ROWS = 500
 MAX_PARAMS = 32
+# Of the ways keys were sent before, the oldest goes first.
+MOST_KEPT = 16
 pub MAX_TITLE = 1024
 # Of a string from the shell: text for the clipboard is the longest.
 MAX_TEXT   = 1_400_000
@@ -89,6 +99,16 @@ pub struct Weblink
   end
 end
 
+# How far a program is, in ConEmu's numbers.
+pub enum Progress
+  None
+  Going
+  Failed
+  # There is no telling how far.
+  Busy
+  Paused
+end
+
 pub class Term
   getter scrollback : Scrollback
   # What the cells' numbers past the last code point stand for.
@@ -101,6 +121,10 @@ pub class Term
   property newline : Bool = false
   # A character in the last column moves the cursor on at once, not with the next one.
   property eager : Bool = false
+  # On the alternate screen the wheel is arrow keys.
+  getter wheel_keys : Bool = true
+  # How wide and high a cell is, in pixels; 0 if there is no window.
+  property cell : Tuple(Int32, Int32) = {0, 0}
   # Whether a program rang the bell since this was last taken back.
   property bell : Bool = false
   # Arrow keys send ESC O, not ESC [.
@@ -109,13 +133,20 @@ pub class Term
   getter bracketed_paste : Bool = false
   # The program wants keys whole (see `key_record`).
   getter key_records : Bool = false
+  # Whether a program was told that it gets keys as kitty sends them, and how: the last is
+  # what holds. The main screen's and the alternate's (see `kitty_key`).
+  @key_flags : Array(Array(Int32)) = [[0], [0]]
   # Lines the view is scrolled back from the newest.
   getter view : Int32 = 0
   getter selection : Tuple(Place, Place)? = nil
   # The program wants to know when the window gets the keyboard and when it loses it.
   getter focus_events : Bool = false
+  # How far the program is that runs, and in percent.
+  getter progress : Tuple(Progress, Int32) = {Progress::None, 0}
   # The program is in the middle of a frame.
   property synchronized : Bool = false
+  # Emoji made of several characters take the cells of one.
+  property clustered : Bool = true
   # The colours in use, as in `COLOURS`; programs may change them.
   getter palette : Array(UInt32) = COLOURS.dup
 
@@ -144,6 +175,35 @@ pub class Term
 
   pub def alternate? : Bool
     @on_alt
+  end
+
+  # What the program wants of kitty's keyboard protocol, or 0.
+  pub def key_flags : Int32
+    @key_flags[@on_alt ? 1 : 0].last
+  end
+
+  # As if none had asked for it.
+  pub def plain_keys : Nil
+    @key_flags = [[0], [0]]
+  end
+
+  # CSI = sets it, > keeps what was and sets it, < goes back.
+  def keep_keys : Nil
+    all = @key_flags[@on_alt ? 1 : 0]
+    flags = arg(0) & 31
+    case @mark
+    when '='.ord
+      now = all.pop
+      all << (arg(1) == 2 ? now | flags : arg(1) == 3 ? now & ~flags : flags)
+    when '>'.ord
+      all.shift if all.size == MOST_KEPT
+      all << flags
+    when '<'.ord
+      Math.min(Math.max(arg(0), 1), all.size).times { all.pop }
+      all << 0 if all.empty?
+    when '?'.ord
+      answer("\e[?#{key_flags}u")
+    end
   end
 
   # ---- What the window draws ----
@@ -200,6 +260,44 @@ pub class Term
     return if to == @view
     @view = to
     touch_all
+  end
+
+  # Goes back to the last command above the view, or on to the next one in it.
+  pub def go_to_prompt(back : Bool) : Nil
+    n = top_line
+    loop do
+      n += back ? -1 : 1
+      break if n < oldest || n > newest
+      return scroll_view((top_line - n).to_i) if row_at(n)[0][0].attr & PROMPT != 0
+    end
+    scroll_view(-@view) unless back
+  end
+
+  # Enter was typed: the cursor is at the end of a command, unless the shell tells where its
+  # prompts are.
+  pub def entered : Nil
+    if @prompt_at
+      prompted
+    elsif !@prompts && !alternate?
+      surface if @deep
+      @prompt_at = @scrollback.next + @s.y
+      prompted
+    end
+  end
+
+  # The prompt that began there is written now.
+  def prompted : Nil
+    surface if @deep
+    n = @prompt_at
+    @prompt_at = nil
+    return if n.nil? || alternate? || n < @scrollback.next || n > newest
+    r = (n - @scrollback.next).to_i
+    while r > 0 && @s.wrapped?(r - 1)
+      r -= 1
+    end
+    row = @s.edit(r)
+    c = row[0]
+    row[0] = Cell.new(c.cp, c.attr | PROMPT, c.fg, c.bg)
   end
 
   # Keeps that many lines above the screen from now on.
@@ -358,6 +456,12 @@ pub class Term
     end
   end
 
+  # The colour of the line under text with that attribute, as a cell has colours, or 0 for
+  # the text's own.
+  pub def line_colour(attr : UInt32) : UInt32
+    @links.colour(attr)
+  end
+
   # ---- Links ----
 
   # The one that is underlined, as the mouse is over it.
@@ -372,18 +476,19 @@ pub class Term
     c = row_at(p.line)[0][p.col]
     to = @links.of(c.attr)
     return written(p) unless to
-    a = link_end(p, -1, c.attr & LINK)
-    b = link_end(p, 1, c.attr & LINK)
+    a = link_end(p, -1, to)
+    b = link_end(p, 1, to)
     Weblink.new(a, b, to, address(text(a, b).gsub("\n", "")) != to)
   end
 
   # Programs that wrap lines themselves do so within links too. One that never ends its link
   # makes all that follows a part of it: no more than an address may take is looked at.
-  def link_end(p : Place, step : Int32, link : UInt32) : Place
+  def link_end(p : Place, step : Int32, to : String) : Place
     n = p.line
     x = p.col
     last = step < 0 ? Math.max(oldest, n - LONGEST // cols) : Math.min(newest, n + LONGEST // cols)
     cells = row_at(n)[0]
+    link = cells[x].attr & LINK
     loop do
       x += step
       if x < 0 || x == cols
@@ -393,7 +498,11 @@ pub class Term
         x = step < 0 ? cols - 1 : 0
       end
       next if cells[x].attr & PAD != 0
-      break unless cells[x].attr & LINK == link
+      # Its underline may change its colour on the way.
+      if cells[x].attr & LINK != link
+        break unless @links.of(cells[x].attr) == to
+        link = cells[x].attr & LINK
+      end
       p = Place.new(n, x)
     end
     p
@@ -466,6 +575,21 @@ pub class Term
     @reply << s if @reply.size < MAX_REPLIES
   end
 
+  # The title, or "", and the text of what a program wants to notify of, once.
+  pub def take_notice : Tuple(String, String)?
+    n = @notice
+    @notice = nil
+    n
+  end
+
+  def tell_light : Nil
+    answer("\e[?997;#{light?(@palette[BACK]) ? 2 : 1}n")
+  end
+
+  def tell_size : Nil
+    answer("\e[48;#{rows};#{cols};#{rows * @cell[1]};#{cols * @cell[0]}t")
+  end
+
   # The text a program put on the clipboard since the last call. None can read it.
   pub def take_copied : String?
     s = @copied
@@ -473,7 +597,13 @@ pub class Term
     s
   end
 
-  # The folder a shell told that it is in, since the last call.
+  # The program that told how far it is has ended.
+  pub def no_progress : Nil
+    @progress = {Progress::None, 0}
+  end
+
+  # The folder a shell told that it is in, since the last call: a path, or an address that
+  # `address_folder` reads.
   pub def take_folder : String?
     s = @folder
     @folder = nil
@@ -549,10 +679,15 @@ pub class Term
       above = Slice(Cell).new(cols, Cell.new)
       @scrollback.pop(above)
     end
+    main = @main
+    alt = @alt
     @main, room = @main.reflowed(cols, rows, above) { |cells, wrapped| @scrollback.push(cells, wrapped, false) }
     @main.lower(Math.min(room, @scrollback.size)) { |cells| @scrollback.pop(cells) } if @view == 0
     @alt = @alt.resized(cols, rows, Math.max(0, @alt.y - rows + 1))
     @s = @on_alt ? @alt : @main
+    main.free
+    alt.free
+    tell_size if @tells_size
     @tabs = default_tabs(cols)
     @scratch = Slice(Cell).new(cols, Cell.new)
     @lot = cols * rows
@@ -799,7 +934,7 @@ pub class Term
 
   # Writes text as far as the row goes and nothing but plain characters come.
   def write(p : UInt8*, i : Int32, n : Int32) : Int32
-    return i if @set != 0 || @insert || !@autowrap
+    return i if @set != 0 || @insert || !@autowrap || open?
     if @s.wrap_next
       # A mark still joins the character in the last column.
       return i unless own?(p, i, n)
@@ -818,9 +953,19 @@ pub class Term
 
   # Whether a character with cells of its own begins at p[i].
   def own?(p : UInt8*, i : Int32, n : Int32) : Bool
+    return false if open?
     return p[i] >= 0x20 && p[i] != 0x7F if p[i] < 0x80
     cp = character(p, i, n)
-    cp >= 0 && (cp < 0x300 || width(cp) > 0)
+    cp >= 0 && (cp < 0x300 || width(cp) > 0 && !joins?(cp))
+  end
+
+  # Whether what comes next may belong to the character before the cursor.
+  def open? : Bool
+    @open >= 0 && @open == here
+  end
+
+  def here : Int32
+    @s.y * @s.cols + @s.x
   end
 
   # The character that ends before p[i].
@@ -866,9 +1011,16 @@ pub class Term
   def char(cp : Int32) : Nil
     # C1 controls written as UTF-8 show nothing.
     return if cp >= 0x80 && cp < 0xA0
+    return if @clustered && cp >= 0xA9 && joined?(cp)
     w = cp < 0x300 ? 1 : width(cp)
     return combine(cp) if w == 0
     @last = cp
+    lay(cp.to_u32, w, w, @attr, @fg, @bg)
+    @open = here if flag?(cp)
+  end
+
+  # Writes a character of w cells at the cursor, of which so many are new in the row.
+  def lay(cp : UInt32, w : Int32, more : Int32, attr : UInt32, fg : UInt32, bg : UInt32) : Nil
     next_row if @s.wrap_next
     if @s.x + w > @s.cols
       # A two-cell character does not fit in the last column.
@@ -879,8 +1031,8 @@ pub class Term
         @s.x = @s.cols - w
       end
     end
-    @s.shift(w, blank) if @insert
-    @s.put(@s.x, cp.to_u32, w == 2, @attr, @fg, @bg)
+    @s.shift(more, blank) if @insert
+    @s.put(@s.x, cp, w == 2, attr, fg, bg)
     if @s.x + w < @s.cols
       @s.x += w
     else
@@ -890,22 +1042,69 @@ pub class Term
     end
   end
 
-  # A combining mark joins the character before it: as the one character Unicode has for
-  # the two, or else as a cluster. Neither takes a cell of its own, nor does an emoji's
-  # joiner, and the emoji after that keeps its cells.
-  def combine(mark : Int32) : Nil
+  # The column of the character before the cursor, or -1.
+  def before : Int32
     x = @s.wrap_next ? @s.x : @s.x - 1
+    x > 0 && @s.edit(@s.y)[x].attr & TAIL != 0 ? x - 1 : x
+  end
+
+  # Whether cp became a part of the character before the cursor: a flag's second letter, a
+  # skin's colour, or a picture after a joiner.
+  def joined?(cp : Int32) : Bool
+    open = open?
+    @open = -1
+    return false unless tone?(cp) || (open && (flag?(cp) || picture?(cp)))
+    x = before
+    return false if x < 0
+    c = @s.edit(@s.y)[x]
+    fits = if tone?(cp)
+             picture?(@clusters.letter(c.cp).to_i)
+           elsif flag?(cp)
+             flag?(c.cp.to_i)
+           else
+             @clusters.last(c.cp) == JOINER
+           end
+    fits && grow(x, cp)
+  end
+
+  # The character at column x of the cursor's row gets one more part and takes two cells.
+  # False if there is no room for the part.
+  def grow(x : Int32, part : Int32) : Bool
+    line = @s.edit(@s.y)
+    c = line[x]
+    cp = @clusters.join(c.cp, part, MAX_PARTS)
+    return false if cp == c.cp
+    if c.attr & WIDE != 0
+      line[x] = Cell.new(cp, c.attr, c.fg, c.bg)
+    else
+      # Written again; in the last column that is in the next row.
+      @s.x = x
+      @s.wrap_next = false
+      lay(cp, 2, 1, c.attr, c.fg, c.bg)
+    end
+    true
+  end
+
+  # A combining mark joins the character before it: as the one character Unicode has for
+  # the two, or else as a cluster. Neither takes a cell of its own.
+  def combine(mark : Int32) : Nil
+    x = before
     return if x < 0
     line = @s.edit(@s.y)
-    x -= 1 if x > 0 && line[x].attr & TAIL != 0
     c = line[x]
     return if c.cp <= 32
+    if @clustered && (mark == JOINER || mark == COLOURED)
+      letter = @clusters.letter(c.cp).to_i
+      @open = here if mark == JOINER && picture?(letter)
+      # A sign that is an emoji from now on, or a key's: a digit, # or *.
+      return if mark == COLOURED && c.attr & WIDE == 0 && (picture?(letter) || (letter >= 0x30 && letter <= 0x39) || letter == 0x23 || letter == 0x2A) && grow(x, mark)
+    end
     cp = c.cp
     unless cluster?(cp)
       one = Unicode.normalize("#{cp.to_i.chr}#{mark.chr}")
       one.each_char { |ch| cp = ch.ord.to_u32 } if one.size == 1
     end
-    cp = @clusters.join(cp, mark) if cp == c.cp
+    cp = @clusters.join(cp, mark, c.attr & WIDE != 0 ? MAX_PARTS : MAX_MARKS) if cp == c.cp
     line[x] = Cell.new(cp, c.attr, c.fg, c.bg)
   end
 
@@ -1050,7 +1249,7 @@ pub class Term
 
   def restore : Nil
     s = @s.saved
-    @attr = @attr & LINK | s.attr & ~LINK
+    @attr = @links.coloured(@attr, @links.colour(s.attr)) | s.attr & ~LINK
     @fg = s.fg
     @bg = s.bg
     @origin = s.origin
@@ -1060,10 +1259,12 @@ pub class Term
 
   # The user's colours and cursor. What a program changed stays, until it is reset.
   pub def defaults(colours : Array(UInt32), shape : CursorShape) : Nil
+    was = light?(@palette[BACK])
     colours.each_with_index { |c, i| @palette[i] = c if @palette[i] == @colours[i] }
     @cursor_shape = shape if @cursor_shape == @shape
     @colours = colours
     @shape = shape
+    tell_light if @tells_light && light?(@palette[BACK]) != was
     touch_all
   end
 
@@ -1085,16 +1286,20 @@ pub class Term
   end
 
   def soft_reset : Nil
+    plain_keys
     @attr = @fg = @bg = 0_u32
     use_sets(ASCII, false)
     @s.saved = Saved.new
     @insert = @origin = @app_cursor = @bracketed_paste = false
     @sgr_mouse = @utf8_mouse = @focus_events = @key_records = @synchronized = false
     @tracking = 0
-    @autowrap = @cursor_visible = true
+    no_progress
+    @autowrap = @cursor_visible = @clustered = true
     @cursor_shape = @shape
     @s.top = 0
     @s.bottom = rows - 1
+    @wheel_keys = true
+    @tells_light = @tells_size = false
   end
 
   # ESC # 8: the screen filled with E.
@@ -1141,14 +1346,42 @@ pub class Term
       n = TEXT + words[0].to_i - 110
       @palette[n] = @colours[n]
       touch_all
+    when "7"
+      # An address: file://computer/folder.
+      @folder = named(2)
     when "9"
+      # iTerm2's way to notify. A number first is one of ConEmu's commands.
+      return @notice = {"", named(2, TURNS)} if words.size > 1 && (words[1].to_i? || 0).clamp(1, 12) != words[1].to_i?
+      going(words) if words.size > 2 && words[1] == "4"
       # ConEmu's and Windows Terminal's way to tell the shell's folder.
       @folder = named(4).gsub("\"", "") if words.size > 2 && words[1] == "9"
+    when "777"
+      # And rxvt's: notify, a title and the text.
+      if words.size > 2 && words[1] == "notify"
+        said = named(11, TURNS).split(";")
+        @notice = said.size == 1 ? {"", said[0]} : {said[0], said[1, said.size - 1].join(";")}
+      end
     when "133"
-      # FinalTerm's way to tell how a command ended.
-      @code = words.size > 2 ? words[2].to_i? : nil if words.size > 1 && words[1] == "D"
+      # FinalTerm's way to tell where a prompt begins and ends, and how a command did.
+      case words[1]? || ""
+      when "A"
+        surface if @deep
+        @prompts = true
+        @prompt_at = @scrollback.next + @s.y
+      when "B", "C" then prompted
+      when "D"      then @code = words.size > 2 ? words[2].to_i? : nil
+      end
     when "52" then copied(words[2]) if words.size == 3
     end
+  end
+
+  # ConEmu's way to tell how far a program is.
+  def going(words : Array(String)) : Nil
+    p = Progress.from_value?(words[2].to_i? || -1)
+    return unless p
+    n = words.size > 3 ? words[3].to_i? : nil
+    # A failure and a pause leave it where it was.
+    @progress = {p, p.none? || p.busy? ? 0 : (n || @progress[1]).clamp(0, 100)}
   end
 
   # OSC 8 ; parameters ; address: the text to come leads there, or with no address nowhere.
@@ -1158,7 +1391,7 @@ pub class Term
       at += 1
     end
     raw = String.build { |io| (at + 1...@text.size).each { |i| io.write_byte(@text[i]) } }
-    @attr = @attr & ~LINK | @links.attribute(raw)
+    @attr = @attr & ~LINK | @links.attribute(raw, @attr)
   end
 
   # The string from that byte on, valid and without control characters whatever came.
@@ -1239,6 +1472,7 @@ pub class Term
   # DECRQSS: how characters are written, the region that scrolls and the cursor's shape,
   # each as the sequence that sets it.
   def dcs : Nil
+    return known if @text.size >= 2 && @text[0] == '+'.ord && @text[1] == 'q'.ord
     return unless @text.size >= 2 && @text[0] == '$'.ord && @text[1] == 'q'.ord
     asked = String.build { |io| (2...@text.size).each { |i| io << @text[i].to_i.chr } }
     set = case asked
@@ -1252,17 +1486,28 @@ pub class Term
   def look : String
     String.build do |io|
       io << "0"
-      {BOLD => 1, DIM => 2, ITALIC => 3, UNDERLINE => 4, INVERSE => 7, HIDDEN => 8, STRIKE => 9}.each do |bit, n|
-        io << ";" << n if @attr & bit != 0
+      {BOLD => 1, DIM => 2, ITALIC => 3, UNDERLINE => 4, INVERSE => 7, HIDDEN => 8, STRIKE => 9, OVERLINE => 53}.each do |bit, n|
+        next if @attr & bit == 0
+        io << ";" << n
+        io << ":" << (@attr >> KIND_AT & 7) + 1 if bit == UNDERLINE && @attr & KIND != 0
       end
-      {@fg, @bg}.each_with_index do |c, i|
+      {@fg, @bg, @links.colour(@attr)}.each_with_index do |c, i|
         n = (c & 0xFF).to_i
         if c & RGB != 0
           io << ";" << 38 + i * 10 << ":2::" << (c >> 16 & 0xFF) << ":" << (c >> 8 & 0xFF) << ":" << n
         elsif c != 0
-          n < 8 ? (io << ";" << 30 + i * 10 + n) : n < 16 ? (io << ";" << 82 + i * 10 + n) : (io << ";" << 38 + i * 10 << ":5:" << n)
+          n < 8 && i < 2 ? (io << ";" << 30 + i * 10 + n) : n < 16 && i < 2 ? (io << ";" << 82 + i * 10 + n) : (io << ";" << 38 + i * 10 << ":5:" << n)
         end
       end
+    end
+  end
+
+  # XTGETTCAP: what the terminal can do, by terminfo's names, all in hexadecimal.
+  def known : Nil
+    names = String.build { |io| (2...@text.size).each { |i| io << @text[i].to_i.chr } }
+    names.split(";").each do |name|
+      what = CAN[name.upcase]?
+      answer(what ? "\eP1+r#{name}=#{what}\e\\" : "\eP0+r\e\\")
     end
   end
 
@@ -1363,6 +1608,7 @@ pub class Term
       return
     end
     if @mark != 0
+      return keep_keys if b == 'u'.ord
       if @mark == '>'.ord
         return if arg(0) != 0
         answer("\e[>0;0;0c") if b == 'c'.ord
@@ -1377,7 +1623,7 @@ pub class Term
       when 'K'.ord then erase_line(arg(0))
       when 'W'.ord then @tabs = default_tabs if arg(0) == 5
       # Whether the colours are dark (1) or light (2).
-      when 'n'.ord then answer("\e[?997;#{light?(@palette[BACK]) ? 2 : 1}n") if arg(0) == 996
+      when 'n'.ord then tell_light if arg(0) == 996
       end
       return
     end
@@ -1425,6 +1671,8 @@ pub class Term
   def window : Nil
     case arg(0)
     when 8  then @wanted = {arg(2) == 0 ? cols : arg(2), arg(1) == 0 ? rows : arg(1)}
+    when 14 then answer("\e[4;#{rows * @cell[1]};#{cols * @cell[0]}t") if @cell[0] > 0
+    when 16 then answer("\e[6;#{@cell[1]};#{@cell[0]}t") if @cell[0] > 0
     when 18 then answer("\e[8;#{rows};#{cols}t")
     when 22 then @titles << @title if arg(1) != 1 && @titles.size < MAX_TITLES
     when 23 then @title = @titles.pop if arg(1) != 1 && @titles.size > 0
@@ -1510,6 +1758,7 @@ pub class Term
     when 1004 then @focus_events = on
     when 1005 then @utf8_mouse = on
     when 1006 then @sgr_mouse = on
+    when 1007 then @wheel_keys = on
     when 1048 then on ? save : restore
     when 1049
       save if on
@@ -1517,6 +1766,11 @@ pub class Term
       restore unless on
     when 2004 then @bracketed_paste = on
     when 2026 then @synchronized = on
+    when 2031 then @tells_light = on
+    when 2048
+      @tells_size = on
+      tell_size if on
+    when 2027 then @clustered = on
     when 9001 then @key_records = on
     end
   end
@@ -1537,8 +1791,12 @@ pub class Term
          when 1004           then @focus_events
          when 1005           then @utf8_mouse
          when 1006           then @sgr_mouse
+         when 1007           then @wheel_keys
          when 2004           then @bracketed_paste
          when 2026           then @synchronized
+         when 2031           then @tells_light
+         when 2048           then @tells_size
+         when 2027           then @clustered
          when 9001           then @key_records
          end
     answer("\e[#{own ? "?" : ""}#{n};#{on.nil? ? 0 : on ? 1 : 2}$y")
@@ -1561,6 +1819,7 @@ pub class Term
   # No colours and nothing else; only OSC 8 ends a link.
   def plain : Nil
     @attr &= LINK
+    @attr = @links.coloured(@attr, 0_u32) if @attr != 0
     @fg = @bg = 0_u32
   end
 
@@ -1573,35 +1832,40 @@ pub class Term
     while i < @count
       p = @params[i]
       case p
+      # First, as programs that send many send these.
+      when 38, 48, 58
+        c, i = colour(i)
+        if c != NONE
+          p == 38 ? (@fg = c) : p == 48 ? (@bg = c) : (@attr = @attr & ~LINK | @links.coloured(@attr, c))
+        end
       when 0  then plain
       when 1  then @attr |= BOLD
       when 2  then @attr |= DIM
       when 3  then @attr |= ITALIC
       when 4
-        # 4:0 is no underline; 4:3 and the other styles draw a plain one.
-        none = i + 1 < @count && @sub[i + 1] && @params[i + 1] == 0
-        @attr = none ? @attr & ~UNDERLINE : @attr | UNDERLINE
+        # 4:0 is no underline, 4:1 a plain one, and up to 4:5 there are other kinds.
+        kind = i + 1 < @count && @sub[i + 1] ? @params[i + 1] : 1
+        @attr &= ~(UNDERLINE | KIND)
+        @attr |= UNDERLINE | (kind > 5 ? 0_u32 : (kind - 1).to_u32 << KIND_AT) if kind > 0
       when 7  then @attr |= INVERSE
       when 8  then @attr |= HIDDEN
       when 9  then @attr |= STRIKE
-      when 21 then @attr |= UNDERLINE
+      when 21 then @attr = @attr & ~KIND | UNDERLINE | DOUBLE
       when 22 then @attr &= ~(BOLD | DIM)
       when 23 then @attr &= ~ITALIC
-      when 24 then @attr &= ~UNDERLINE
+      when 24 then @attr &= ~(UNDERLINE | KIND)
       when 27 then @attr &= ~INVERSE
       when 28 then @attr &= ~HIDDEN
       when 29 then @attr &= ~STRIKE
+      when 53 then @attr |= OVERLINE
+      when 55 then @attr &= ~OVERLINE
+      when 59 then @attr = @attr & ~LINK | @links.coloured(@attr, 0_u32)
       when 30..37 then @fg = PALETTE | (p - 30)
       when 39 then @fg = 0_u32
       when 40..47 then @bg = PALETTE | (p - 40)
       when 49 then @bg = 0_u32
       when 90..97 then @fg = PALETTE | (p - 82)
       when 100..107 then @bg = PALETTE | (p - 92)
-      when 38, 48
-        c, i = colour(i)
-        if c
-          p == 38 ? (@fg = c) : (@bg = c)
-        end
       end
       i += 1
       # Sub-parameters nobody read belong to the parameter before them.
@@ -1611,10 +1875,10 @@ pub class Term
     end
   end
 
-  # The colour after a 38 or 48 at i, and the last parameter it took:
+  # The colour after a 38, 48 or 58 at i, and the last parameter it took:
   # 5;n, 2;r;g;b, 5:n, 2:r:g:b or 2::r:g:b.
-  def colour(i : Int32) : Tuple(UInt32?, Int32)
-    return {nil, i} if i + 1 >= @count
+  def colour(i : Int32) : Tuple(UInt32, Int32)
+    return {NONE, i} if i + 1 >= @count
     colons = @sub[i + 1]
     last = i + 1
     if colons
@@ -1624,18 +1888,18 @@ pub class Term
     end
     case @params[i + 1]
     when 5
-      return {nil, last} if i + 2 >= @count || (colons && last < i + 2)
+      return {NONE, last} if i + 2 >= @count || (colons && last < i + 2)
       return {PALETTE | Math.min(@params[i + 2], 255), Math.max(last, i + 2)}
     when 2
       # With a colour space before the channels there is one more.
       at = colons && last - i >= 5 ? i + 3 : i + 2
-      return {nil, colons ? last : @count - 1} if at + 2 >= @count || (colons && last < at + 2)
+      return {NONE, colons ? last : @count - 1} if at + 2 >= @count || (colons && last < at + 2)
       r = Math.min(@params[at], 255).to_u32
       g = Math.min(@params[at + 1], 255).to_u32
       b = Math.min(@params[at + 2], 255).to_u32
       return {RGB | r << 16 | g << 8 | b, Math.max(last, at + 2)}
     end
-    {nil, last}
+    {NONE, last}
   end
 
   @main : Screen
@@ -1643,6 +1907,9 @@ pub class Term
   # The one in use.
   @s : Screen
   @on_alt : Bool = false
+  # The program wants to know when dark colours become light ones, and when the size changes.
+  @tells_light : Bool = false
+  @tells_size : Bool = false
   @tabs : Slice(Bool)
   @scratch : Slice(Cell)
   @links : Links
@@ -1660,8 +1927,12 @@ pub class Term
   # What `reset` goes back to.
   @colours : Array(UInt32) = COLOURS
   @shape : CursorShape = CursorShape::Block
+  @notice : Tuple(String, String)? = nil
   @copied : String? = nil
   @folder : String? = nil
+  # The line where a prompt began that is not at its end yet, and whether the shell tells of them.
+  @prompt_at : Int64? = nil
+  @prompts : Bool = false
   @code : Int32? = nil
   @wanted : Tuple(Int32, Int32)? = nil
   # The cell of the last mouse event: a move within it is none.
@@ -1683,6 +1954,8 @@ pub class Term
   @stuck : Int32 = 0
   # The last character written, for REP.
   @last : Int32 = 0
+  # Where the cursor was after half a flag or a joiner; -1 if something else came.
+  @open : Int32 = -1
 
   @state : State = State::Ground
   @string_state : State = State::Ground
