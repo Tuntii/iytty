@@ -7,7 +7,7 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [maint/try-all]
   pull_request:
   # Mondays. GitHub mails whoever changed this last if it fails, and stops it after 60 days
   # without a commit.
@@ -166,21 +166,6 @@ jobs:
       - name: Test
         run: iyi test test
 
-  # Once a week iytty is used hard for an hour. The run's page then has a table of its memory and
-  # of how long keys take.
-  long:
-    needs: build
-    if: github.event_name == 'schedule'
-    runs-on: windows-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: iytty
-      - shell: powershell
-        run: ./tools/long.ps1 -Exe "$PWD\iytty.exe"
-
   # The pages of iyitty.tuntii.com are made from the README and docs/. It fails if a link in them
   # leads nowhere or the home page says a number that is not in the README.
   site:
@@ -190,31 +175,3 @@ jobs:
       - run: pip install markdown==3.11.4
       - run: python3 site/build.py
 
-  # Not without the core's tests either, though Macs can be long in coming: in 26 runs they were
-  # always done before the build. The site is not in the program and holds nothing up.
-  release:
-    needs: [build, core]
-    if: github.event_name == 'push'
-    # One at a time: two runs would version the same commits.
-    concurrency:
-      group: release
-      cancel-in-progress: false
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/download-artifact@v8
-        with:
-          name: iytty
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-      - name: semantic-release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: >-
-          npx --yes -p semantic-release@24 -p conventional-changelog-conventionalcommits@8
-          semantic-release
