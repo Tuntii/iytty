@@ -100,6 +100,20 @@ pub class Screen
   end
 
   # The cells of row r, to write.
+  # The cell at column x of the cursor's row.
+  pub def cell(x : Int32) : Cell
+    r = place(@y)
+    x >= 0 && x < @used[r] ? @cells.to_unsafe[r &* @cols &+ x] : Cell.new
+  end
+
+  # Another in its place, of as many cells.
+  pub def change(x : Int32, c : Cell) : Nil
+    r = at(@y)
+    raise "column #{x} of #{@used[r]}" if x < 0 || x >= @used[r]
+    @cells.to_unsafe[r &* @cols &+ x] = c
+    @dirty[@y] = true
+  end
+
   pub def edit(r : Int32) : Slice(Cell)
     i = at(r)
     @used[i] = @cols

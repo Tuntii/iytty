@@ -683,7 +683,7 @@ end
 
 # cp as UTF-8 at at; answers where it ends.
 @[AlwaysInline]
-def put_char(b : UInt8*, at : Int32, cp : UInt32) : Int32
+pub def put_char(b : UInt8*, at : Int32, cp : UInt32) : Int32
   if cp < 0x80
     b[at] = cp.to_u8
     return at + 1
