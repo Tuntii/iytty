@@ -767,6 +767,8 @@ pub class Access
     all.concat(in_page(o, @renderer.bar.top)) if o
     f = @renderer.find
     all.concat(in_search(f)) if f
+    pk = @renderer.picker
+    all.concat(in_picker(pk)) if pk
     q = @renderer.question
     all.concat(in_question(q)) if q
     all
@@ -792,6 +794,8 @@ pub class Access
   def focus : UInt64
     q = @renderer.question
     return ANSWER + q.at.to_u64 if q
+    pk = @renderer.picker
+    return focus_in_picker(pk) if pk
     o = @renderer.page
     return focus_in(o) if o
     return FIND if @renderer.find
@@ -885,7 +889,7 @@ pub class Access
     f = @renderer.find
     found(f) if f && focus == FIND
     o = @renderer.page
-    changed(o) if o && @renderer.question.nil?
+    changed(o) if o && @renderer.question.nil? && @renderer.picker.nil?
     return unless h
     # A reader keeps what is typed to itself until there is another text. So as long as a password
     # is read there is none.
