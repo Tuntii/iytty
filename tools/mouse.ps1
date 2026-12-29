@@ -13,6 +13,7 @@ public static class Mouse {
   [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
   [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
@@ -74,6 +75,12 @@ try {
     [Mouse]::Drag($bar[0], ($r.T + 2), 0, -30); Check "$($box.name): the upper edge" (Now) "$($box.name), $($r.L),$($r.T - 30) ${wide}x$($high + 30), as it was"
     [Mouse]::Drag($bar[0], ($r.T - 28), 0, 30); Check "$($box.name): and back" (Now) $open
     [Mouse]::Click($bar[0], $bar[1], 1); Check "$($box.name): closed" (Now) $shut
+    # Windows' own menus go when another window comes to the front; a question waits.
+    [Mouse]::Click($box.by[0], $box.by[1], 1); $s = Now; if ($s -ne $open) { Check "$($box.name) opens once more" $s $open }
+    [Mouse]::Click(30, 30, 1); $then = if ($box.name -eq 'Profiles') { $shut } else { $open }
+    Check "$($box.name): a press on another window" "$(Now), $([Mouse]::GetForegroundWindow() -eq $h)" "$then, False"
+    [void][Mouse]::SetForegroundWindow($h); Check "$($box.name): back in front" "$(Now), $([Mouse]::GetForegroundWindow() -eq $h)" "$then, True"
+    if ($then -eq $open) { [Mouse]::Click($bar[0], $bar[1], 1); Check "$($box.name): and closed" (Now) $shut }
   }
   # Without a box.
   $r = [Mouse]::Rect($h); [Mouse]::Drag($bar[0], $bar[1], 60, 40); Check 'the title bar moves the window' (Now) ", $($r.L + 60),$($r.T + 40) $($r.Ri - $r.L)x$($r.B - $r.T), as it was"
