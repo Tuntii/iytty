@@ -67,6 +67,23 @@ pub enum CursorShape
   Bar
 end
 
+# What the mouse may look like over a program: those that Windows has.
+pub enum MouseShape
+  Text
+  Arrow
+  Hand
+  Cross
+  Wait
+  Busy
+  Help
+  No
+  Move
+  Across
+  UpDown
+  Falling
+  Rising
+end
+
 pub enum MouseAct
   Press
   Release
@@ -108,12 +125,29 @@ pub enum Progress
   Paused
 end
 
+# The names of CSS, and those of X that programs still send.
+SHAPES = {
+  "text" => MouseShape::Text, "vertical-text" => MouseShape::Text, "xterm" => MouseShape::Text, "ibeam" => MouseShape::Text,
+  "default" => MouseShape::Arrow, "context-menu" => MouseShape::Arrow, "left_ptr" => MouseShape::Arrow, "arrow" => MouseShape::Arrow,
+  "pointer" => MouseShape::Hand, "grab" => MouseShape::Hand, "grabbing" => MouseShape::Hand, "hand" => MouseShape::Hand, "hand1" => MouseShape::Hand, "hand2" => MouseShape::Hand, "pointing_hand" => MouseShape::Hand,
+  "crosshair" => MouseShape::Cross, "cell" => MouseShape::Cross, "cross" => MouseShape::Cross, "tcross" => MouseShape::Cross,
+  "wait" => MouseShape::Wait, "watch" => MouseShape::Wait, "progress" => MouseShape::Busy, "left_ptr_watch" => MouseShape::Busy,
+  "help" => MouseShape::Help, "question_arrow" => MouseShape::Help,
+  "not-allowed" => MouseShape::No, "no-drop" => MouseShape::No, "crossed_circle" => MouseShape::No,
+  "move" => MouseShape::Move, "all-scroll" => MouseShape::Move, "fleur" => MouseShape::Move,
+  "col-resize" => MouseShape::Across, "ew-resize" => MouseShape::Across, "e-resize" => MouseShape::Across, "w-resize" => MouseShape::Across, "sb_h_double_arrow" => MouseShape::Across, "left_side" => MouseShape::Across, "right_side" => MouseShape::Across,
+  "row-resize" => MouseShape::UpDown, "ns-resize" => MouseShape::UpDown, "n-resize" => MouseShape::UpDown, "s-resize" => MouseShape::UpDown, "sb_v_double_arrow" => MouseShape::UpDown, "top_side" => MouseShape::UpDown, "bottom_side" => MouseShape::UpDown,
+  "nwse-resize" => MouseShape::Falling, "nw-resize" => MouseShape::Falling, "se-resize" => MouseShape::Falling, "top_left_corner" => MouseShape::Falling, "bottom_right_corner" => MouseShape::Falling,
+  "nesw-resize" => MouseShape::Rising, "ne-resize" => MouseShape::Rising, "sw-resize" => MouseShape::Rising, "top_right_corner" => MouseShape::Rising, "bottom_left_corner" => MouseShape::Rising,
+}
+
 pub class Term
   getter scrollback : Scrollback
   # What the cells' numbers past the last code point stand for.
   getter clusters : Clusters
   property title : String = ""
   getter cursor_shape : CursorShape = CursorShape::Block
+  getter mouse_shape : MouseShape = MouseShape::Text
   property cursor_visible : Bool = true
   property autowrap : Bool = true
   # A line feed also returns to the first column.
@@ -1342,6 +1376,7 @@ pub class Term
     @tabs = default_tabs
     @title = ""
     @titles.clear
+    @mouse_shape = MouseShape::Text
     @palette = @colours.dup
     @main.saved = @alt.saved = Saved.new
     move(0, 0)
@@ -1435,6 +1470,10 @@ pub class Term
       when "B", "C" then prompted
       when "D"      then @code = words.size > 2 ? words[2].to_i? : nil
       end
+    when "22"
+      # One without a name is the usual one again; an unknown name changes nothing.
+      name = words[1]? || ""
+      @mouse_shape = name.empty? ? MouseShape::Text : SHAPES[name]? || @mouse_shape
     when "52" then copied(words[2]) if words.size == 3
     end
   end

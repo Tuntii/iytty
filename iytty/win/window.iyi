@@ -24,7 +24,7 @@ import iytty/clusters::{Clusters}
 import iytty/links::{address}
 import iytty/motion::{Life, Move}
 import iytty/shortcuts::{Action, NAMED, SIGNS, WITH_CTRL, WITH_ALT, WITH_SHIFT}
-import iytty/term::{Term, Progress, Place, Weblink, MouseAct, CursorShape}
+import iytty/term::{Term, Progress, Place, Weblink, MouseAct, MouseShape, CursorShape}
 import iytty/things::{PLUS, MINIMIZE, MAXIMIZE, EXIT, PAGE, FIND, SEEK, ANSWER, OPEN, UNDO, CLEAR, on_page}
 import iytty/win/access::{Access}
 import iytty/win/driver::{ConsoleError}
@@ -265,6 +265,8 @@ IDC_IBEAM        = 32513_u64
 IDC_SIZEWE       = 32644_u64
 IDC_SIZENS       = 32645_u64
 IDC_HAND         = 32649_u64
+# By MouseShape.
+MICE = [IDC_IBEAM, IDC_ARROW, IDC_HAND, 32515_u64, 32514_u64, 32650_u64, 32651_u64, 32648_u64, 32646_u64, IDC_SIZEWE, IDC_SIZENS, 32642_u64, 32643_u64]
 VK_RMENU         = 0xA5
 WM_SETICON       = 0x0080_u32
 IMAGE_ICON       = 1_u32
@@ -595,6 +597,11 @@ pub class Window
       next unless h.console.term.bell
       h.console.term.bell = false
       ring
+    end
+    # The mouse may rest while a program changes its shape.
+    if asked != @mouse_as
+      @mouse_as = asked
+      aim if @mouse
     end
     # While the settings are shown, no program sizes the window.
     fit if !@paged && @tabs.tab.panes.any? { |p| {p.host.console.term.cols, p.host.console.term.rows} != p.fits }
@@ -1097,9 +1104,7 @@ pub class Window
       0_i64
     when WM_SETCURSOR
       return nil unless lp & 0xFFFF == HTCLIENT
-      cut = @over_cut
-      return nil unless @over_bar || @over_slide || cut || @link
-      LibWin.SetCursor(LibWin.LoadCursorW(null, @link && !@over_slide ? IDC_HAND : @over_bar || !cut ? IDC_ARROW : cut.level ? IDC_SIZEWE : IDC_SIZENS))
+      aim
       1_i64
     when WM_MOUSELEAVE, WM_NCMOUSELEAVE
       # That it left one of the two may come after it moved in the other.
@@ -1666,8 +1671,24 @@ pub class Window
     # What the text does not say is told, where the mouse is not.
     @renderer.tell(found && found.other ? found.to : nil, at ? at[1] > @renderer.sheet.h * 2 // 3 : false)
     @changed = true if found != @link
-    LibWin.SetCursor(LibWin.LoadCursorW(null, found ? IDC_HAND : IDC_IBEAM)) if found.nil? != @link.nil? && at && !@over_bar && @over_cut.nil?
     @link = found
+    aim if at
+  end
+
+  # Gives the mouse the shape that is right where it is.
+  def aim : Nil
+    cut = @over_cut
+    shape = @link && !@over_slide ? IDC_HAND : @over_bar || @over_slide ? IDC_ARROW : cut ? (cut.level ? IDC_SIZEWE : IDC_SIZENS) : MICE[asked.value]
+    LibWin.SetCursor(LibWin.LoadCursorW(null, shape))
+  end
+
+  # The shape that the program under the mouse asks for.
+  def asked : MouseShape
+    at = @mouse
+    return MouseShape::Text if at.nil? || @paged
+    n = @tabs.tab.tree.at(at[0], at[1])
+    @tabs.tab.panes.each { |p| return p.host.console.term.mouse_shape if p.number == n }
+    MouseShape::Text
   end
 
   # Opens it in the browser. That is asked by its address alone, and only if it is one of the
@@ -2229,6 +2250,7 @@ pub class Window
   @twice_at : Place = Place.new(0_i64, 0)
   # Where the mouse is, if it is over the window, and the link that is lit there.
   @mouse : Tuple(Int32, Int32)? = nil
+  @mouse_as : MouseShape = MouseShape::Text
   @link : Weblink? = nil
   # The one that was in the last frame.
   @link_shown : Weblink? = nil
