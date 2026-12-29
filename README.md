@@ -350,6 +350,8 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
   lines](docs/help.md#wsl-tabs-do-not-show-the-linux-folder-or-the-heart) in `~/.bashrc` make `bash`
   do so. Without them the tab does not show the Linux folder, the heart stays as at the prompt, and
   iytty asks before it closes only while a program fills the screen.
+- With WSL 1, `wsl` typed in the PowerShell or `cmd` of two tabs may show the second shell in the
+  first tab. A tab or pane opened with WSL has its own.
 - PowerShell does not tell Windows which folder it is in; iytty reads it off its usual prompt,
   `PS C:\Users>`. With another prompt its tab shows no folder, and a new tab opens where the
   shell was started, unless the prompt tells of it (OSC 9;9 or 7).
