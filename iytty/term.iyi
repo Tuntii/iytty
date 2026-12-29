@@ -1149,7 +1149,8 @@ pub class Term
     if @s.x + w > edge
       # A two-cell character does not fit in the last column.
       if @autowrap
-        edge == @s.cols ? @s.pad : @s.erase(@s.y, @s.x, edge, Cell.new)
+        # Between margins the row does not go on in the next.
+        @s.narrow ? @s.erase(@s.y, @s.x, edge, Cell.new) : @s.pad
         next_row
         edge = @s.edge
       else

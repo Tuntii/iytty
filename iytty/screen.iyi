@@ -172,7 +172,11 @@ pub class Screen
   end
 
   pub def wrap(r : Int32, on : Bool) : Nil
-    @wrapped[at(r)] = on
+    i = at(r)
+    @wrapped[i] = on
+    # A cell left unused for the sake of the next row is one like others then.
+    x = (i + 1) * @cols - 1
+    @cells[x] = Cell.new if !on && @cells[x].attr & PAD != 0
   end
 
   pub def dirty?(r : Int32) : Bool
