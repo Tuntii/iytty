@@ -5,6 +5,8 @@ $here = "$PWD"
 git worktree add -q --detach "$here/src-$Name" $Ref
 Copy-Item bench/stream.iyi, bench/texts.iyi "$here/src-$Name/bench/"
 Push-Location "$here/src-$Name"
+# Its cache is made by a plain build only.
+iyi build --release bench/stream.iyi -o plain.exe
 $said = iyi build --release --cross-compile --emit asm,obj bench/stream.iyi -o stream | Out-String
 $link = ($said -split "`r?`n" | Where-Object { $_ -match 'link\.exe' } | Select-Object -First 1)
 if (!$link) { throw "no link command: $said" }

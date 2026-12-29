@@ -77,3 +77,4 @@ jobs:
           Copy-Item got/ghostty-vt-1.1.0/ghostty-bench.exe out/ghosttyvt-0.exe
           got/iytty/write.exe 50
           .github/try/measure.ps1
+# 2
