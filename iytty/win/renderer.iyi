@@ -376,7 +376,8 @@ pub class Renderer
   end
 
   def draw_view(v : View, t : Term, front : Bool, focused : Bool, blink : Bool, whole : Bool) : Nil
-    begin_anew(v, t, front) if whole || v.size != {t.cols, t.rows} || v.back != t.palette[BACK] || v.pointer != t.palette[POINTER]
+    all = t.seen_palette
+    begin_anew(v, t, front) if whole || v.size != {t.cols, t.rows} || v.back != all[BACK] || v.pointer != all[POINTER]
     v.left = v.cols
     v.top = v.rows
     v.right = v.bottom = -1
@@ -539,8 +540,8 @@ pub class Renderer
 
   def begin_anew(v : View, t : Term, front : Bool) : Nil
     v.size = {t.cols, t.rows}
-    v.back = t.palette[BACK]
-    v.pointer = t.palette[POINTER]
+    v.back = t.seen_palette[BACK]
+    v.pointer = t.seen_palette[POINTER]
     v.ground = seen_through(v.back)
     v.mark = front ? v.pointer | OPAQUE : blend(v.back | OPAQUE, v.pointer | OPAQUE, @faint)
     r = v.room
@@ -572,6 +573,7 @@ pub class Renderer
 
   def draw_row(v : View, t : Term, r : Int32, cursor : Bool, front : Bool, focused : Bool) : Nil
     n = t.top_line + r
+    all = t.seen_palette
     f = @find
     # Before the cells: they are only there until the next line is read.
     marks = f && f.term == t ? f.marks(n) : nil
@@ -591,7 +593,7 @@ pub class Renderer
     first = v.cols
     last = -1
     fg = bg = what = 0_u32
-    chosen = t.palette[SELECTION] | OPAQUE
+    chosen = all[SELECTION] | OPAQUE
     any = 0_u32
     v.cols.times do |x|
       c = cells[x]
@@ -599,7 +601,7 @@ pub class Renderer
       same = x > 0 && c.same_look?(cells[x - 1])
       c = Cell.new(c.cp, c.attr | HIDDEN, c.fg, c.bg) if @gone && c.attr & BLINK != 0
       unless same
-        fg, bg = colours(c, t.palette)
+        fg, bg = colours(c, all)
         # What a program gave no background may let through what is behind the window.
         bg = c.bg == 0 && c.attr & INVERSE == 0 ? v.ground : bg | OPAQUE
         fg |= OPAQUE
@@ -616,12 +618,12 @@ pub class Renderer
       under = @s.found if marks && marks.any? { |m| x >= m[0] && x < m[1] }
       if x >= from && x < to
         under = chosen
-        over = t.palette[SELECTED_TEXT] | OPAQUE unless t.palette[SELECTED_TEXT] == NONE
+        over = all[SELECTED_TEXT] | OPAQUE unless all[SELECTED_TEXT] == NONE
       end
       # A two-cell character under the cursor is one block.
       if x == at || (tail && x == at + 1)
         if kind == 0
-          over = (t.palette[POINTER_TEXT] == NONE ? under : t.palette[POINTER_TEXT]) | OPAQUE
+          over = (all[POINTER_TEXT] == NONE ? under : all[POINTER_TEXT]) | OPAQUE
           under = pointer
         end
         what |= kind
@@ -635,7 +637,7 @@ pub class Renderer
       if c.attr & UNDERLINE != 0 && c.attr & (KIND | LINK) != 0
         own = c.attr & HIDDEN != 0 ? 0_u32 : t.line_colour(c.attr)
         if own != 0 || c.attr & KIND != 0
-          line = own == 0 ? over : colours(Cell.new(0_u32, 0_u32, own), t.palette)[0] | OPAQUE
+          line = own == 0 ? over : colours(Cell.new(0_u32, 0_u32, own), all)[0] | OPAQUE
           line = blend(v.back | OPAQUE, line, @faint) unless front || own == 0
           sort |= OWN | (c.attr & KIND) >> KIND_AT << SORT | line & 0xFFFFFF
         end

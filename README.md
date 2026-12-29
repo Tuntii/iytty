@@ -126,7 +126,8 @@ Programs may size the window (`mode con cols=100 lines=40`, or `CSI 8 t`), chang
 None can read the clipboard. One that tells how far it is (OSC 9;4), as `winget` does, fills iytty's
 button in the taskbar. One that has something to tell (OSC 9 and 777) gets one
 of Windows' notifications if you are elsewhere. One may also change the mouse's shape over its
-pane (OSC 22), by the names of CSS or of X.
+pane (OSC 22), by the names of CSS or of X, get the mouse in pixels (mode 1016) and reverse the
+screen's colours (mode 5).
 
 If iytty itself goes wrong it says so, and leaves what it was in `%APPDATA%\iytty\crash.txt`:
 of help in an [issue](https://github.com/Tuntii/iytty/issues). There is no text of yours in it
