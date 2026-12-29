@@ -1,0 +1,67 @@
+# For the trial of pictures only: a PNG read by Windows (WIC, -D wic) or by iyi's own std/png
+# (-D own), or by neither, for what the program weighs without them. In ms: the first time, and the
+# middle of 30.
+# Run: png.exe FILE.png
+
+@[Unsafe("calls WIC through raw COM pointers")]
+module bench/wic
+
+import std/file::{File}
+import std/float
+import std/png::{Png, PngError}
+import std/time::{Time}
+import github.com/tuntii/kilim/kilim/win32::*
+
+@[Link("ole32")]
+@[Link("shlwapi")]
+lib ::LibWic
+  fun CoInitializeEx(reserved : Void*, how : UInt32) : Int32
+  fun CoCreateInstance(clsid : LibD2D::Guid*, outer : Void*, context : UInt32, iid : LibD2D::Guid*, out : Void**) : Int32
+  fun SHCreateMemStream(from : UInt8*, size : UInt32) : Void*
+end
+
+def by_windows(raw : String) : Int32
+  factory = decoder = frame = converter = null
+  clsid = guid(0xcacaf262_u32, 0x9370_u16, 0x4615_u16, StaticArray[0xa1_u8, 0x3b_u8, 0x9f_u8, 0x55_u8, 0x39_u8, 0xda_u8, 0x4c_u8, 0x0a_u8])
+  iid = guid(0xec5ec8a9_u32, 0xc395_u16, 0x4314_u16, StaticArray[0x9c_u8, 0x77_u8, 0x54_u8, 0xd7_u8, 0xa9_u8, 0x35_u8, 0xff_u8, 0x70_u8])
+  return -1 if LibWic.CoCreateInstance(pointerof(clsid), null, 1_u32, pointerof(iid), pointerof(factory)) < 0
+  stream = LibWic.SHCreateMemStream(raw.to_unsafe, raw.bytesize.to_u32)
+  # IWICImagingFactory::CreateDecoderFromStream, ::CreateFormatConverter; IWICBitmapDecoder::GetFrame
+  return -2 if com(Proc(Void*, Void*, Void*, UInt32, Void**, Int32), slot(factory, 4)).call(factory, stream, null, 0_u32, pointerof(decoder)) < 0
+  return -3 if com(Proc(Void*, UInt32, Void**, Int32), slot(decoder, 13)).call(decoder, 0_u32, pointerof(frame)) < 0
+  w = h = 0_u32
+  # IWICBitmapSource::GetSize
+  com(Proc(Void*, UInt32*, UInt32*, Int32), slot(frame, 3)).call(frame, pointerof(w), pointerof(h))
+  com(Proc(Void*, Void**, Int32), slot(factory, 10)).call(factory, pointerof(converter))
+  # GUID_WICPixelFormat32bppPBGRA
+  format = guid(0x6fddc324_u32, 0x4e03_u16, 0x4bfe_u16, StaticArray[0xb1_u8, 0x85_u8, 0x3d_u8, 0x77_u8, 0x76_u8, 0x8d_u8, 0xc9_u8, 0x10_u8])
+  # IWICFormatConverter::Initialize, IWICBitmapSource::CopyPixels
+  return -4 if com(Proc(Void*, Void*, LibD2D::Guid*, UInt32, Void*, Float64, UInt32, Int32), slot(converter, 8)).call(converter, frame, pointerof(format), 0_u32, null, 0.0, 0_u32) < 0
+  to = Pointer(UInt8).malloc((w * h * 4).to_u64)
+  return -5 if com(Proc(Void*, Void*, UInt32, UInt32, UInt8*, Int32), slot(converter, 7)).call(converter, null, w * 4, w * h * 4, to) < 0
+  sum = to[(w * h * 2).to_i].to_i
+  [converter, frame, decoder, stream, factory].each { |o| release(o) }
+  sum
+end
+
+def own(raw : String) : Int32
+  f = Png.decode(raw)
+  return -1 if f.is_a?(PngError)
+  f.image.to_rgba8.byte_at(0).to_i
+end
+
+raw = File.read(Program.args[0])
+LibWic.CoInitializeEx(null, 2_u32)
+all = [] of Float64
+said = 0
+31.times do
+  t0 = Time.monotonic
+  {% if flag?(:wic) %}
+    said = by_windows(raw)
+  {% elsif flag?(:own) %}
+    said = own(raw)
+  {% end %}
+  all << (Time.monotonic - t0).total_milliseconds
+end
+first = all[0]
+puts "first #{(first * 100).round / 100} middle #{(all.sorted[15] * 100).round / 100} (#{said})"

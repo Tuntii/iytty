@@ -1,0 +1,61 @@
+# Pictures are characters of two cells: they scroll, are written over and cleared as those are.
+
+@[Unsafe("reads pixels through pointers")]
+module test/pictures_test
+
+import iytty/cell::*
+import iytty/pictures::{TILE, ROOM, tile?}
+import iytty/term::{Term}
+import test/helper::*
+
+def picture(cols : Int32, rows : Int32, s : String) : Term
+  t = Term.new(cols, rows, 1000)
+  t.cell = {10, 20}
+  feed(t, s)
+end
+
+# 40 x 40 pixels, the upper six rows of them red.
+RED = "\ePq\"1;1;40;40#1;2;100;0;0#1!40~\e\\"
+
+t = picture(20, 5, "ab" + RED)
+cells = t.line(0_i64)
+expect_eq (0...8).map { |x| cells[x].cp }.to_a, [97_u32, 98_u32, TILE, 0_u32, TILE + 1, 0_u32, 0_u32, 0_u32], "two tiles behind the text"
+expect_eq({cells[2].attr, cells[3].attr}, {WIDE, TAIL}, "of two cells each")
+expect_eq t.line(1_i64)[2].cp, TILE + 2, "and two below"
+expect_eq({t.cursor_col, t.cursor_row}, {2, 1}, "the cursor is in the last row")
+i = t.clusters.pictures.tile(TILE, 10, 20)
+red = i.bytes.as(UInt32*)
+expect_eq({i.w, i.h, red[0], red[20 * 5], red[20 * 6]}, {20, 20, 0xFFFF0000_u32, 0xFFFF0000_u32, 0_u32}, "its pixels")
+expect_eq t.clusters.pictures.tile(TILE, 5, 10).w, 10, "at another size of cells"
+
+feed(t, "\r\n" * 20)
+expect_eq t.line(0_i64)[2].cp, TILE, "from the history"
+t.resize(10, 5)
+t.resize(20, 5)
+expect_eq t.line(0_i64)[2].cp, TILE, "after changes of size"
+t = picture(20, 5, RED + "\e[Hx")
+expect_eq({t.line(0_i64)[0].cp, t.line(0_i64)[1].cp, t.line(0_i64)[2].cp}, {120_u32, 0_u32, TILE + 1}, "a letter written over it")
+t = picture(20, 5, RED + "\e[2J")
+expect !tile?(t.line(0_i64)[0].cp), "cleared"
+
+t = picture(20, 3, "1\r\n2\r\n3" + RED)
+expect_eq t.scrollback.next, 1_i64, "one that does not fit below scrolls"
+
+t = picture(20, 5, "\e_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\e\\")
+expect_eq t.take_reply, "\e_Gi=31;OK\e\\", "a program asks"
+expect !tile?(t.line(0_i64)[0].cp), "and nothing is shown"
+t = picture(20, 5, "\e_Gi=7,a=T,f=24,s=1,v=1,c=4,r=2,m=1;/w\e\\\e_Gm=0;AA\e\\")
+expect_eq t.take_reply, "\e_Gi=7;OK\e\\", "in two pieces"
+expect_eq({t.line(1_i64)[2].cp, t.cursor_col, t.cursor_row}, {TILE + 3, 4, 1}, "as large as asked for")
+expect_eq t.clusters.pictures.tile(TILE, 10, 20).bytes.as(UInt32*)[0], 0xFFFF0000_u32, "red"
+t = picture(20, 5, "\e_Gi=7,a=T,f=24,s=1,v=1,m=1\e\\\e_Gm=1;/wAA\e\\\e_Gm=0\e\\")
+expect_eq t.take_reply, "\e_Gi=7;OK\e\\", "the first and the last piece without pixels, as chafa sends them"
+
+t = picture(20, 5, "\e_Gi=7,a=T,f=24,s=900,v=900;/wAA\e\\")
+expect t.take_reply.includes?("EINVAL"), "not what it says it is"
+
+# What is too large is cut, and what makes no sense is left out.
+{"\ePq!999999999~!999999999~\e\\", "\ePq\"1;1;999999999;999999999~\e\\", "\ePq" + "-" * 100_000 + "~\e\\", "\ePq#999999;2;999;999;999~!!!;;;;;;;;;;~\e\\", "\ePq~~~", "\ePq\e\\"}.each do |s|
+  t = picture(20, 5, s)
+  expect t.clusters.pictures.size <= ROOM, "room for #{s[0, 20].inspect}"
+end

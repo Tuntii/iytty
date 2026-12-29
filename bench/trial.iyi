@@ -1,0 +1,66 @@
+# For the trial of ligatures and pictures only: a file in a real window's frame, scrolled back and
+# forth line by line, all rows drawn each time. The middle and the mean of a frame, how long the
+# file took to read, and the last frame as a PNG.
+# Run: trial.exe FONT FILE COLS ROWS OUT.png (or -)
+
+@[Unsafe("opens a window through Win32")]
+module bench/trial
+
+import std/file::{File}
+import std/float
+import std/io
+import std/png::{Png, Image, Layout}
+import std/slice::{Bytes}
+import std/time::{Time}
+import github.com/tuntii/kilim/kilim/win32::*
+import iytty/settings::{Settings}
+import iytty/term::{Term}
+import iytty/win/font::{Font}
+import iytty/win/renderer::{Renderer}
+
+font, file, cols, rows, png = Program.args
+cols = cols.to_i
+rows = rows.to_i
+text = File.read(file)
+cls = wide("STATIC")
+hwnd = LibWin.CreateWindowExW(0_u32, cls.to_unsafe, cls.to_unsafe, WS_POPUP, 0, 0, 100, 100, null, null, null, null)
+s = Settings.read("font = #{font}") { |_| nil }
+r = Renderer.new(hwnd, 96_u32, Font.new(96_u32, nil, nil, s), s)
+w = cols * r.cell_w + 2 * r.pad_x
+h = rows * r.cell_h + r.pad_y + r.pad_low
+LibWin.SetWindowPos(hwnd, null, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
+LibWin.ShowWindow(hwnd, 8)
+r.resize(w, h)
+t = Term.new(cols, rows)
+t.cell = {r.cell_w, r.cell_h}
+t0 = Time.monotonic
+t.feed(Bytes.of(text))
+read = (Time.monotonic - t0).total_milliseconds
+t.scroll_view(-100_000)
+r.draw(t, true)
+image = String.build do |io|
+  (w * h).times do |i|
+    c = r.sheet.pixels[i]
+    io.write_byte((c >> 16 & 0xFF).to_u8)
+    io.write_byte((c >> 8 & 0xFF).to_u8)
+    io.write_byte((c & 0xFF).to_u8)
+  end
+end
+File.open(png, "wb") { |f| f << Png.encode(Image.new(w, h, Layout::RGB, 8, image)) } unless png == "-"
+step = 1
+all = [] of Float64
+(20 + 1500).times do |i|
+  was = t.view
+  t.scroll_view(step)
+  if t.view == was
+    step = -step
+    t.scroll_view(step)
+  end
+  t0 = Time.monotonic
+  r.draw(t, true)
+  all << (Time.monotonic - t0).total_milliseconds if i >= 20
+end
+mean = all.sum / all.size
+middle = all.sorted[all.size // 2]
+puts "#{(middle * 1000).round.to_i} #{(mean * 1000).round.to_i} #{(read * 1000).round.to_i} #{r.cell_w}x#{r.cell_h}"
+LibWin.DestroyWindow(hwnd)

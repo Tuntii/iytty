@@ -15,7 +15,7 @@ import iytty/ink::{Ink}
 pub TILE = 0x120000_u32
 MOST = 131_072
 # What the pixels of all pictures may take, in bytes: the oldest go first.
-ROOM = 67_108_864_i64
+pub ROOM = 67_108_864_i64
 # Of one picture, in pixels.
 pub LARGEST = 16_777_216
 

@@ -328,7 +328,7 @@ pub class Font
 
   # Asks the font which characters of ASCII it may draw differently next to others: in one
   # without ligatures there are none, and then no row is looked at for them.
-  def find_joining : Nil
+  pub def find_joining : Nil
     unless @analyzer
       base = made = null
       # IDWriteFactory::CreateTextAnalyzer; IDWriteTextAnalyzer1, since Windows 8
@@ -688,7 +688,7 @@ pub class Font
   @analyzer : Void*? = nil
   # Whether the font has ligatures, and by face the characters that may be in one.
   getter joins : Bool = false
-  @joining : StaticArray(Bool, 376)
+  getter joining : StaticArray(Bool, 376)
   @pieces : Array(Ink)
   # By their text and face, the number of their first piece.
   @ligatures : Hash(UInt64, UInt32)

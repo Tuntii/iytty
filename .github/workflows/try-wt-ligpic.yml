@@ -1,0 +1,131 @@
+name: try-ligpic
+on:
+  push:
+    branches: [try/ligatures-pictures]
+permissions:
+  contents: read
+env:
+  IYI_VERSION: 0.22.0
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        v: [base, all]
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Install iyi
+        shell: pwsh
+        run: |
+          foreach ($i in 1..5) {
+            try {
+              irm -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/iyilang/iyi/v$env:IYI_VERSION/install.ps1 | iex
+              break
+            } catch {
+              if ($i -eq 5) { throw }
+              Start-Sleep 20
+            }
+          }
+          "$env:LOCALAPPDATA\Programs\iyi\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - name: The variant
+        shell: bash
+        run: |
+          git config user.name try; git config user.email try@example.invalid
+          sha() { git log --format=%H --grep "$1" -1 HEAD; }
+          L=$(sha '^try: ligatures'); X=$(sha '^try: pictures in sixels'); K=$(sha '^try: pictures the way of kitty')
+          mkdir keep; cp bench/trial.iyi bench/wic.iyi keep
+          case ${{ matrix.v }} in
+            base) git checkout -q $L~1;;
+            lig) git checkout -q $L;;
+            sixel) git checkout -q $L~1; git cherry-pick $X;;
+            pic) git checkout -q $L~1; git cherry-pick $X $K;;
+          esac
+          cp keep/*.iyi bench/; rm -r keep
+          mkdir -p out; git log --oneline -4
+      - run: iyi build --release iytty.iyi -o out/iytty.exe
+      - run: iyi build --release bench/trial.iyi -o out/trial.exe
+      - run: iyi build --release bench/stream.iyi -o out/stream.exe
+      - if: matrix.v == 'base'
+        run: |
+          iyi build --release bench/write.iyi -o out/write.exe
+          iyi build --release -D wic bench/wic.iyi -o out/png-wic.exe
+          iyi build --release -D own bench/wic.iyi -o out/png-own.exe
+          iyi build --release bench/wic.iyi -o out/png-none.exe
+      - if: matrix.v == 'all'
+        run: iyi build --release bench/joins.iyi -o out/joins.exe
+      - shell: pwsh
+        run: Get-ChildItem out\*.exe | ForEach-Object { "SIZE ${{ matrix.v }} $($_.Name) $($_.Length)" }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: v-${{ matrix.v }}
+          path: out
+      - if: matrix.v == 'all'
+        shell: pwsh
+        run: |
+          foreach ($t in 'pictures', 'term', 'fuzz') { "== $t"; iyi test --timeout 180 "test/$($t)_test.iyi" }
+          exit 0
+  data:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - shell: pwsh
+        run: |
+          pip install --quiet matplotlib
+          python trial/make.py . d (Get-Command magick).Source
+          Invoke-WebRequest https://github.com/microsoft/cascadia-code/releases/download/v2407.24/CascadiaCode-2407.24.zip -OutFile c.zip
+          Expand-Archive c.zip c
+          New-Item -ItemType Directory fonts | Out-Null
+          Copy-Item c\ttf\CascadiaCode.ttf, c\ttf\CascadiaMono.ttf, c\ttf\CascadiaCodeItalic.ttf fonts
+      - uses: actions/upload-artifact@v7
+        with:
+          name: data
+          path: |
+            d
+            fonts
+  shots:
+    needs: [build, data]
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: v-*
+          path: v
+      - uses: actions/download-artifact@v8
+        with:
+          name: data
+      - name: Fonts
+        shell: pwsh
+        run: |
+          Get-ChildItem v -Directory | ForEach-Object { Rename-Item $_.FullName ($_.Name -replace '^v-') }
+          foreach ($f in Get-ChildItem fonts) {
+            if (-not (Test-Path "C:\Windows\Fonts\$($f.Name)")) { Copy-Item $f C:\Windows\Fonts }
+            Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts' "$($f.BaseName) (TrueType)" $f.Name
+          }
+          v\all\joins.exe 'Cascadia Code'
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory out | Out-Null
+          foreach ($v in 'base', 'all') {
+            & "v\$v\trial.exe" "Cascadia Code`nfont-size = 18" d\show.txt 72 10 "out\ligatures-$v.png"
+            & "v\$v\trial.exe" "Cascadia Code" d\show.txt 72 10 "out\ligatures-12-$v.png"
+            foreach ($k in 'sixel', 'kitty') { & "v\$v\trial.exe" "Cascadia Mono" "d\plot-$k-end.txt" 100 26 "out\plot-$k-$v.png" }
+          }
+      - shell: pwsh
+        run: |
+          Invoke-WebRequest https://hpjansson.org/chafa/releases/static/chafa-1.18.3-1-x86_64-windows.zip -OutFile chafa.zip; Expand-Archive chafa.zip chafa
+          Invoke-WebRequest https://github.com/sxyazi/yazi/releases/latest/download/yazi-x86_64-pc-windows-msvc.zip -OutFile yazi.zip; Expand-Archive yazi.zip yazi
+      - shell: powershell
+        run: |
+          ./trial/shots.ps1 -Exe v\base\iytty.exe -Out out\base
+          ./trial/shots.ps1 -Exe v\all\iytty.exe -Out out\all
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots
+          path: out

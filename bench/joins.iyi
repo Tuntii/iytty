@@ -1,0 +1,26 @@
+# For the trial of ligatures only: which characters of ASCII a font may draw differently next to
+# others, by DirectWrite's answer, and what some texts become.
+# Run: joins.exe FONT
+
+@[Unsafe("hands cells to the font through a pointer")]
+module bench/joins
+
+import std/time::{Time}
+import iytty/cell::{Cell}
+import iytty/settings::{Settings}
+import iytty/win/font::{Font}
+
+s = Settings.read("font = #{Program.args[0]}") { |_| nil }
+f = Font.new(96_u32, nil, nil, s)
+t0 = Time.monotonic
+100.times { f.find_joining }
+puts "#{f.family}: asked in #{((Time.monotonic - t0).total_milliseconds * 10).round.to_i} us, joins #{f.joins}"
+4.times do |k|
+  puts "  face #{k}: " + (0...94).select { |i| f.joining[k * 94 + i] }.map { |i| (33 + i).chr }.join
+end
+["=>", "!=", "===", "->", "|>", "<=", "www", "0xF", "ab", "();", "),", "<!--", "=====", "========"].each do |text|
+  cells = text.chars.map { |c| Cell.new(c.ord.to_u32) }
+  t0 = Time.monotonic
+  n = f.ligature(cells.to_unsafe, cells.size)
+  puts "  #{text}  #{n == 0 ? "letters" : "ligature"}  #{((Time.monotonic - t0).total_milliseconds * 1000).round.to_i} us"
+end
