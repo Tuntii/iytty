@@ -26,12 +26,13 @@ module test/tabs_test
     (Time.monotonic - since).total_milliseconds
   end
 
-  # Runs all of them, as the window does, until one shows the text. False if that takes
-  # over ten seconds.
+  # Runs all of them, as the window does, until one shows the text. False if that takes far
+  # longer than it ever should: a machine just started reads a program from its disk for ten
+  # seconds at times.
   def shows?(tabs : Tabs, h : Host, want : String) : Bool
     t0 = Time.monotonic
     until text(h.console.term).includes?(want)
-      return false if ms(t0) > 10_000
+      return false if ms(t0) > 30_000
       h.wait(1)
       tabs.work(8.0)
     end
