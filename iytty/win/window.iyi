@@ -1741,7 +1741,9 @@ pub class Window
   def tell(act : MouseAct, button : Int32, wp : UInt64, x : Int32, y : Int32, twice : Bool = false) : Bool
     col, row = cell(x, y)
     if console.mouse_sequences?
-      s = term.mouse(act, button, col, row, down?(VK_MENU), wp & MK_CONTROL != 0)
+      v = @tabs.tab.front.view
+      pixel = { (x - v.x).clamp(0, term.cols * @renderer.cell_w - 1), (y - v.y).clamp(0, term.rows * @renderer.cell_h - 1) }
+      s = term.mouse(act, button, col, row, down?(VK_MENU), wp & MK_CONTROL != 0, pixel)
       return false unless s
       console.input.write(s)
     else
