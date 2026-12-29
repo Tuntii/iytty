@@ -24,7 +24,22 @@ public static class Mouse {
   // Of the main display, in 65536ths.
   public static void To(int x, int y) { int w = GetSystemMetrics(0), h = GetSystemMetrics(1); Send(0x8001, (x * 65536 + w - 1) / w, (y * 65536 + h - 1) / h); }
   public static void Click(int x, int y, int times) { To(x, y); To(x, y); while (times-- > 0) { Send(2, 0, 0); Send(4, 0, 0); } }
-  public static void Drag(int x, int y, int dx, int dy) { To(x, y); To(x, y); Send(2, 0, 0); for (int i = 1; i <= 8; i++) To(x + dx * i / 8, y + dy * i / 8); Thread.Sleep(100); Send(4, 0, 0); }
+  public static void Drag(int x, int y, int dx, int dy) { Drag(x, y, dx, dy, 100); }
+  // It rests there for so many ms before it lets go.
+  public static void Drag(int x, int y, int dx, int dy, int ms) { To(x, y); To(x, y); Send(2, 0, 0); for (int i = 1; i <= 8; i++) To(x + dx * i / 8, y + dy * i / 8); Thread.Sleep(ms); Send(4, 0, 0); }
+  [DllImport("user32.dll")] static extern bool OpenClipboard(IntPtr h);
+  [DllImport("user32.dll")] static extern bool CloseClipboard();
+  [DllImport("user32.dll")] static extern IntPtr GetClipboardData(uint f);
+  [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr m);
+  [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr m);
+  // What is selected: a right click copies it. .NET's own way to the clipboard fails here.
+  public static string Copy(IntPtr h) {
+    IntPtr at = (IntPtr)(150 << 16 | 150); PostMessageW(h, 0x204, (IntPtr)2, at); PostMessageW(h, 0x205, IntPtr.Zero, at); Thread.Sleep(500);
+    while (!OpenClipboard(IntPtr.Zero)) Thread.Sleep(1);
+    IntPtr m = GetClipboardData(13); string s = "";
+    if (m != IntPtr.Zero) { s = Marshal.PtrToStringUni(GlobalLock(m)); GlobalUnlock(m); }
+    CloseClipboard(); return s;
+  }
   public static void Type(IntPtr h, string s) { foreach (char c in s) { PostMessageW(h, 0x102, (IntPtr)c, (IntPtr)1); Thread.Sleep(5); } }
   public static R Rect(IntPtr h) { R r; GetWindowRect(h, out r); return r; }
   public static string Is(IntPtr h) { return IsIconic(h) ? "minimized" : IsZoomed(h) ? "maximized" : "as it was"; }
@@ -54,6 +69,11 @@ try {
   Check "the menu opens at once with a dead share in PATH ($ms ms)" ($ms -lt 1000) $true
   Check 'and is open' (Now) "Profiles$shut"
   [Mouse]::Click($text[0], $text[1], 1); Check 'a press on the text closes it' (Now) $shut
+  # A selection goes on while the mouse rests past the edge of the text, here on the title bar.
+  # It is a line at least each 60 ms; the moves alone would come to 24 with the 16 rows of the window.
+  [Mouse]::Type($h, "for /L %i in (1,1,200) do @echo %i`r"); Start-Sleep 1
+  [Mouse]::Drag($text[0], ($r.B - 120), 0, ($r.T + 15 - $r.B + 120), 3000); $n = @([Mouse]::Copy($h) -split "`n").Count
+  Check "a selection dragged past the edge goes on ($n lines)" ($n -gt 40) $true
   [Mouse]::Type($h, "C:\Windows\System32\ping.exe -n 600 127.0.0.1`r"); Start-Sleep 1
   # The menu's button is beside the tab's name, which is another one now.
   $menu = Middle 'Open profile menu'; $exit = Middle 'Close'; $least = Middle 'Minimize'; $most = Middle 'Maximize'; $bar = @([int](($menu[0] + $least[0]) / 2), $least[1])

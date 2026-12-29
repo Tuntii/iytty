@@ -219,6 +219,9 @@ READ_MS = 8.0
 WHEEL_LINES = 3
 # How far the wheel turns for a notch; touchpads send parts of it.
 NOTCH = 120
+# The timer for a selection that goes past the edge of the text, and how often it scrolls, in ms.
+FOLLOW    = 2_u64
+FOLLOW_MS = 50_u32
 # In a mouse message's wparam.
 MK_LBUTTON = 0x01_u64
 MK_RBUTTON = 0x02_u64
@@ -978,7 +981,7 @@ pub class Window
       noticed(lp & 0xFFFF)
       return 0_i64
     when WM_TIMER
-      work
+      wp == FOLLOW ? follow_drag : work
       return 0_i64
     when WM_SETFOCUS, WM_KILLFOCUS
       @focused = msg == WM_SETFOCUS
@@ -2189,15 +2192,32 @@ pub class Window
   def drag(lp : Int64) : Nil
     a = @anchor
     return unless a
-    # Past the edge, the view follows.
-    y = hi16(lp)
-    r = @tabs.tab.front.view.room
-    scroll(1) if y < r.y
-    scroll(-1) if y >= r.y + r.h
     e = place(lp)
     return if e == a && term.selection.nil?
+    out = past(hi16(lp)) != 0
+    LibIytty.SetTimer(@hwnd, FOLLOW, FOLLOW_MS, null) if out && @outside.nil?
+    @outside = out ? lp : nil
     take(a, e)
     @changed = true
+  end
+
+  # How many lines the view is to go on with the mouse at that height: none over the text, and more
+  # the further out it is.
+  def past(y : Int32) : Int32
+    row = (y - @tabs.tab.front.view.y) // @renderer.cell_h
+    row < 0 ? -row : Math.min(term.rows - 1 - row, 0)
+  end
+
+  # The mouse is past the edge of the text, where it may rest, and the view follows.
+  def follow_drag : Nil
+    lp = @outside
+    if lp.nil? || @anchor.nil?
+      @outside = nil
+      LibIytty.KillTimer(@hwnd, FOLLOW)
+      return
+    end
+    scroll(past(hi16(lp)))
+    drag(lp)
   end
 
   def take(a : Place, b : Place) : Nil
@@ -2578,6 +2598,8 @@ pub class Window
   @fade_from : Float64 = 0.0
   # Where a selection under way began.
   @anchor : Place? = nil
+  # Where the mouse is past the edge of the text, as its message told.
+  @outside : Int64? = nil
   # Where the letter goes that an input method is making, while it is.
   @typing_at : Tuple(Int32, Int32, Int32, Int32)? = nil
   # What is selected as a whole, by how many clicks it began with.
