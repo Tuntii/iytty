@@ -152,6 +152,39 @@ pub def wsl_in_folder(cmd : String, folder : String?) : String
   after.empty? ? "#{before} --cd #{quote_arg(folder)}" : "#{before} --cd #{quote_arg(folder)} #{after}"
 end
 
+# The same for the wsl.exe of Windows 10, whose --cd takes no Linux folder: the line without it, and
+# the folder to start wsl.exe in, where the shell begins, too. distro: Windows' default one.
+pub def wsl_without_cd(cmd : String, distro : String?) : Tuple(String, String?)
+  return {cmd, nil} unless wsl_runs?(cmd)
+  head = i = skip_token(cmd, 0)
+  while i < cmd.bytesize
+    from = i
+    i = skip_blanks(cmd, i)
+    at = i
+    i = skip_token(cmd, i)
+    option = cmd[at, i - at]
+    break if option == "--" || option == "-e" || option == "--exec" || (!option.starts_with?("-") && option != "~")
+    next unless VALUED.includes?(option)
+    at = skip_blanks(cmd, i)
+    i = skip_token(cmd, at)
+    next unless option == "--cd"
+    folder = cmd[at, i - at].gsub("\"", "")
+    rest = cmd[head, from - head] + cmd[i, cmd.bytesize - i]
+    return {"#{cmd[0, head]} ~#{rest}", nil} if folder == "~"
+    name = wsl_distro(cmd) || distro
+    break unless name && folder.starts_with?("/")
+    return {"#{cmd[0, head]}#{rest}", "\\\\wsl$\\#{name}#{folder.gsub("/", "\\")}"}
+  end
+  {cmd, nil}
+end
+
+def skip_blanks(s : String, i : Int32) : Int32
+  while i < s.bytesize && (s.byte_at(i) == 0x20 || s.byte_at(i) == 0x09)
+    i += 1
+  end
+  i
+end
+
 def skip_token(s : String, i : Int32) : Int32
   n = s.bytesize
   quoted = false

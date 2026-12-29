@@ -14,8 +14,8 @@ import iytty/command::{address_folder, called, folder?, program, prompt_folder, 
 import iytty/console::{Console, Reply, INPUT}
 import iytty/mood::{Mood, Face, Mark}
 import iytty/win/driver::*
-import iytty/win/wsl::{default_distro, no_distro, wsl_1?}
-import iytty/wsl::{linux_folder, wsl?, wsl_distro}
+import iytty/win/wsl::{default_distro, no_distro, old_wsl?, wsl_1?}
+import iytty/wsl::{linux_folder, wsl?, wsl_distro, wsl_without_cd}
 
 lib ::LibHost
   # CONSOLEENDTASK.
@@ -79,6 +79,10 @@ pub class Host
   pub def self.start(command : String, cols : Int32, rows : Int32, folder : String? = nil, clusters : Clusters = Clusters.new) : Host | ConsoleError
     missing = no_distro(command)
     return ConsoleError.new(missing) if missing
+    if wsl?(command) && old_wsl?
+      command, begins = wsl_without_cd(command, default_distro)
+      folder = begins || folder
+    end
     # WSL 1 tells consoles apart by the process that serves them: a second one of iytty's would get
     # no text, and its keys and its shell would go to the first.
     d = Driver.open(apart: wsl_1?(command))

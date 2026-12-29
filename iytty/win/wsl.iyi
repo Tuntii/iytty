@@ -6,6 +6,7 @@ module iytty/win/wsl
 import std/slice::{Slice}
 import github.com/tuntii/kilim/kilim/win32::{com, from_wide, null, wide}
 import iytty/win/store::{SYSTEM}
+import iytty/win/version::{windows}
 import iytty/wsl::{Distro, internal_distro?, wsl?, wsl_distro, wsl_runs?}
 
 @[Link("kernel32")]
@@ -71,6 +72,13 @@ pub def default_distro : String?
   list = installed_distros
   d = list[0]?
   d ? d.name : nil
+end
+
+# Whether wsl.exe is the one that came with Windows 10, whose --cd takes no Linux folder: Windows
+# 11's does, and so does the one that `wsl --update` installs.
+pub def old_wsl? : Bool
+  build = windows.split(".")[2]? || ""
+  (build.to_i? || 0) < 22_000 && LibC.GetFileAttributesW(wide("#{Program.env("ProgramW6432") || "C:\\Program Files"}\\WSL\\wsl.exe").to_unsafe) == -1
 end
 
 # Why that command line cannot open a shell in WSL, or nil. wsl.exe would say so too, but it ends

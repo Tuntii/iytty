@@ -45,6 +45,16 @@ expect_eq wsl_in_folder("wsl.exe --cd /tmp", "/home/me"), "wsl.exe --cd /tmp", "
 expect_eq wsl_in_folder("wsl.exe ~ -d Debian", "/home/me"), "wsl.exe ~ -d Debian", "keeps ~"
 ["--list", "-l -v", "--status", "--shutdown", "-t Debian", "--install -d Debian"].each { |o| expect_eq wsl_in_folder("wsl.exe #{o}", "~"), "wsl.exe #{o}", "#{o} opens no shell" }
 
+# --cd of Windows 10's wsl.exe takes no Linux folder.
+[
+  {"wsl.exe -d Ubuntu", "wsl.exe -d Ubuntu", nil},
+  {"wsl.exe -d Ubuntu --cd ~", "wsl.exe ~ -d Ubuntu", nil},
+  {"wsl.exe -d Ubuntu-24.04 --cd \"/home/me/a b\" htop -d 1", "wsl.exe -d Ubuntu-24.04 htop -d 1", "\\\\wsl$\\Ubuntu-24.04\\home\\me\\a b"},
+  {"wsl.exe --cd /etc", "wsl.exe", "\\\\wsl$\\Debian\\etc"},
+  {"wsl.exe --cd \"C:\\a b\" -d Ubuntu", "wsl.exe --cd \"C:\\a b\" -d Ubuntu", nil},
+  {"wsl.exe -d Ubuntu ls --cd /etc", "wsl.exe -d Ubuntu ls --cd /etc", nil},
+].each { |line, rest, folder| expect_eq wsl_without_cd(line, "Debian"), {rest, folder}, "without --cd: #{line}" }
+
 # CLI --wsl flag.
 [
   {"--wsl", "", "wsl.exe"},
