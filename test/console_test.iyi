@@ -234,6 +234,10 @@ expect_eq c.events, [{CTRL_C, 0_u32}], "and is told"
 c.events.clear
 expect ask(c, 4).nil?, "a new line"
 expect_eq type(c, "d\r"), "4:0:d\r\n;", "without the old text"
+c.call(5_u64, ME, INPUT, 0x1000005_u32, packed("1 1 2 4 4 4 4", 1, 0, 7, 0, 0, 0, 36), utf16("CMD.EXE"), 200)
+c.key(Record.key(true, 0x43, 0, 3_u16, LEFT_CTRL))
+c.serve { |id, r, body| expect_eq({id, r.status, n16(body, 16)}, {5_u64, 257, 0}, "nothing was read, whatever the program left there") }
+c.events.clear
 call(c, 0x1000002, packed("4", 0x1F0), NONE, 0, INPUT)
 press(c, 0x43, LEFT_CTRL, 3)
 expect c.events.empty?, "a program that wants Ctrl+C itself"

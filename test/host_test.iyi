@@ -197,7 +197,10 @@ module test/host_test
     see(h, "|durdXu|", "a line from the history, changed")
     type(h, "cd C:\\Windows\\Syst\u0006")
     see(h, "$cd C:\\Windows\\System", "completing a name")
-    press(h, 0x1B, 0_u32, 0x1B)
+    press(h, 0x43, LEFT_CTRL, 3)
+    quiet(h)
+    type(h, "echo yeni\r")
+    see(h, "$echo yeni|yeni|", "Ctrl+C after that gives another prompt")
 
     # A line that wraps, another width, and a prompt after it.
     long = (0...100).map { |i| (97 + i % 26).chr }.join
