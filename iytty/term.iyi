@@ -184,8 +184,8 @@ pub class Term
   getter palette : Array(UInt32) = COLOURS.dup
   # Whether the shell marks its prompts (OSC 133) and commands (`133;C`), and whether a command is currently running.
   getter prompts : Bool = false
-  getter commands : Bool = false
-  getter command_active : Bool = false
+  property commands : Bool = false
+  property command_active : Bool = false
 
   def initialize(cols : Int32, rows : Int32, scrollback : Int32 = 10_000, @clusters : Clusters = Clusters.new)
     cols = cols.clamp(MIN_COLS, MAX_COLS)

@@ -132,8 +132,9 @@ pub class Host
     @waited = false if asks && !@asked
     @asked = true if asks
     # Cygwin's shells wait for keys in a way of their own that no call tells of.
-    # Shells that mark commands with OSC 133;C tell directly when a command runs, even across wsl.
-    waits = if @console.term.commands
+    # wsl always waits for keys itself, but a shell in it may mark its commands with OSC 133;C.
+    # One that has ended leaves its last mark behind.
+    waits = if @console.term.commands && wsl?
               !@console.term.command_active || @console.term.alternate?
             else
               asks || @console.term.alternate? || (!@asked && @console.clients.all? { |c| c.app == app })
@@ -180,8 +181,7 @@ pub class Host
     f = folder
     # With a prompt of the user's own there is no telling where PowerShell is.
     win = @told.nil? && (@program == "powershell" || @program == "pwsh") ? nil : f
-    here = current
-    where = here == @linux_here && @linux_folder ? @linux_folder : win
+    where = linux || win
     app = @program == "wsl" && !@wsl_name.empty? ? @wsl_name : @program
     @label.name, @label.folder = called(@titled, app, where, Program.env("USERPROFILE"))
   end
@@ -389,8 +389,12 @@ pub class Host
   # Where a new WSL tab or pane should begin: a POSIX path if told, otherwise the Windows folder.
   pub def wsl_folder : String?
     win = folder
-    here = current
-    here == @linux_here && @linux_folder ? @linux_folder : win
+    linux || win
+  end
+
+  # The folder a shell in wsl told of last; nil once wsl has ended.
+  def linux : String?
+    wsl? && current == @linux_here ? @linux_folder : nil
   end
 
   def tell(folder : String, here : String?) : Nil
@@ -472,6 +476,8 @@ pub class Host
     first = shell
     # Only the shell is there. Cygwin's makes a copy of itself first, which starts the program.
     started(d.process) if first && (@console.clients.size == 1 || (app != first && @console.clients.all? { |c| c.app == first }))
+    # What the shell marked before is not a command in Linux.
+    @console.term.commands = @console.term.command_active = false if app == "wsl.exe"
     out_handle = @console.connect(d.process, word(b, 28), app)
     ids = Slice(UInt64).new(3, d.process)
     ids[1] = INPUT
