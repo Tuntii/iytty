@@ -582,8 +582,10 @@ pub class Renderer
     from, to = t.selected(n) || {0, 0}
     lit, unlit = t.lit(n) || {0, 0}
     at = cursor ? t.cursor_col : -2
-    if front && r >= v.rows - note(v.cols).size
-      cells = note(v.cols)[r - v.rows]
+    notes = front ? note(v.cols) : nil
+    shown_notes = notes ? Math.min(notes.size, v.rows) : 0
+    if notes && r >= v.rows - shown_notes
+      cells = notes[r - (v.rows - shown_notes)]
       from = to = lit = unlit = 0
       marks = nil
       at = -2
