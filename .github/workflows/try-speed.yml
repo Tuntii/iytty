@@ -49,14 +49,16 @@ jobs:
           "$env:LOCALAPPDATA\Programs\iyi\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
       - shell: pwsh
         run: |
-          mkdir out > $null
+          mkdir out, out-line > $null
           iyi build --release bench/write.iyi -o write.exe
           iyi build --release bench/more.iyi -o more.exe
           .github/try/layouts.ps1 79c8bc0 a-readme 6
           .github/try/layouts.ps1 v0.25.0 b-v0.25.0 6
           .github/try/layouts.ps1 458028ea0ed3c0c3a776700cf6a8021d756954e2 c-next 6
+          .github/try/layouts.ps1 v0.25.0 b-v0.25.0 4 line
+          .github/try/layouts.ps1 458028ea0ed3c0c3a776700cf6a8021d756954e2 c-next 4 line
       - uses: actions/upload-artifact@v7
-        with: { name: iytty, path: "out/*\nwrite.exe\nmore.exe" }
+        with: { name: iytty, path: "out/*\nout-line/*\nwrite.exe\nmore.exe" }
   measure:
     needs: [ghostty, iytty]
     strategy:
@@ -78,3 +80,5 @@ jobs:
           Copy-Item got/ghostty-vt-1.1.0/ghostty-bench.exe out/ghosttyvt-0.exe
           if ('${{ matrix.n }}' -eq '3') { got/iytty/more.exe } else { got/iytty/write.exe 50 }
           .github/try/measure.ps1
+          'Typing at a prompt, us a character'
+          foreach ($i in 1..3) { Get-ChildItem got/iytty/out-line/*.exe | ForEach-Object { "$($_.BaseName) $(& $_.FullName)" } }

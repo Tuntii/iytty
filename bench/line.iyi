@@ -1,0 +1,26 @@
+# Typing at a prompt that iytty edits itself: the best of so many, microseconds a character.
+module bench/line
+
+import std/float
+import std/time::{Time}
+import iytty/term::{Term}
+import iytty/line::{Line}
+
+def type(n : Int32, middle : Bool) : Float64
+  best = 1.0e9
+  (n > 5000 ? 3 : 200_000 // n).times do
+    t = Term.new(120, 30)
+    l = Line.new(t, true, [] of String, 50, "")
+    if middle
+      n.times { l.key(0x41, 'b', false) }
+      (n // 2).times { l.key(0x25, '\0', false) }
+    end
+    t0 = Time.monotonic
+    n.times { l.key(0x41, 'a', false) }
+    us = (Time.monotonic - t0).total_milliseconds * 1000 / n
+    best = us if us < best
+  end
+  best
+end
+
+puts [10, 80, 500, 4000, 24_000].map { |n| "#{n}: #{(type(n, false) * 100).round / 100}" }.join("  ") + "  middle of 80: #{(type(80, true) * 100).round / 100}"
