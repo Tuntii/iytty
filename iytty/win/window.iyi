@@ -1221,7 +1221,7 @@ pub class Window
       return HTCLIENT
     end
     pk = @renderer.picker
-    if pk && pk.box.has?(p.x, p.y)
+    if pk
       @over_bar = true
       return HTCLIENT
     end
