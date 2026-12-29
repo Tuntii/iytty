@@ -73,4 +73,36 @@ LETTERS = ['a', 'b', ' ', ' ', 'ş', '漢', '\t', '\u{1}', '🙂']
   end
 end
 
+{% if flag?(:win32) %}
+  import iytty/win/host::{Host}
+
+  # ---- Calls of more than 2 GB ----
+
+  # They need as much memory, which only GitHub's machines have for sure.
+  if Program.env("GITHUB_ACTIONS") && python?
+    # What is written goes to the input, which takes none: a screen would be busy with it for long.
+    code = "import ctypes as c; k=c.windll.kernel32; k.GetStdHandle.restype=k.VirtualAlloc.restype=c.c_void_p; n=c.c_uint(); b=c.c_void_p(k.VirtualAlloc(None,c.c_size_t(0x90000000),0x3000,4)); " \
+           "print('buffer', bool(b.value)); r=k.ReadFile(c.c_void_p(k.GetStdHandle(-10)),b,c.c_uint(0x90000000),c.byref(n),None); print('read', r, n.value); w=k.WriteFile(c.c_void_p(k.GetStdHandle(-10)),b,c.c_uint(0x90000000),c.byref(n),None); print('wrote', w); print('after')"
+    h = Host.start("python.exe -c \"#{code}\"", 60, 20)
+    expect h.is_a?(Host), "Python starts"
+    if h.is_a?(Host)
+      from = Time.monotonic
+      typed = false
+      until h.ended || text(h.console.term).includes?("after") || (Time.monotonic - from).total_seconds > 60
+        h.wait(20)
+        h.work(20.0)
+        if !typed && h.console.asks?
+          typed = true
+          h.console.paste("ab\n")
+          h.settle
+        end
+      end
+      said = text(h.console.term).rstrip("|")
+      h.close
+      puts said
+      expect said.includes?("buffer True"), "there is memory for it: #{said}"
+      expect said.ends_with?("read 1 4|wrote 0|after"), "calls of 2 GB: #{said}"
+    end
+  end
+{% end %}
 puts "hostile: ok"
