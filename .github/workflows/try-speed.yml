@@ -1,3 +1,4 @@
+# Next to Ghostty's: a change of this file, pushed, runs it. Ghostty's two programs are cached.
 name: try-speed
 on:
   push:
@@ -78,4 +79,3 @@ jobs:
           Copy-Item got/ghostty-vt-1.1.0/ghostty-bench.exe out/ghosttyvt-0.exe
           if ('${{ matrix.n }}' -eq '3') { got/iytty/more.exe } else { got/iytty/write.exe 50 }
           .github/try/measure.ps1
-# 2
