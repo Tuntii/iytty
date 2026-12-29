@@ -67,6 +67,8 @@ home = "C:\\Users\\ada"
   {"", "/home/ada/poise", {"Ubuntu", "poise"}, "a POSIX folder"},
   {"", "/", {"Ubuntu", "/"}, "the POSIX root"},
 ].each { |c| expect_eq called(c[0], c[1] == "/home/ada/poise" || c[1] == "/" ? "Ubuntu" : "cmd", c[1], home), c[2], c[3] }
+expect_eq [called("a\u{200F}b\u{FEFF}", "cmd", nil, home), called("", "cmd", "C:\\a\u{202E}b", home), called("👨\u{200D}👩", "cmd", nil, home)],
+  [{"ab", ""}, {"cmd", "ab"}, {"👨\u{200D}👩", ""}], "only what shows"
 [
   {"PS C:\\Users\\ada> ", "C:\\Users\\ada"},
   {"PS D:\\çay ocağı> git st", "D:\\çay ocağı"},

@@ -3,6 +3,7 @@
 module iytty/command
 
 import std/text
+import iytty/width::{unseen?}
 
 # What runs when nothing is asked for, and in each further tab.
 pub SHELL = "powershell.exe -NoLogo"
@@ -119,9 +120,15 @@ pub def folder?(s : String) : Bool
   s.bytesize > 2 && s.byte_at(1) == 0x3A && s.byte_at(2) == 0x5C && (s.byte_at(0) | 0x20).to_i.chr.letter?
 end
 
+def seen(s : String) : String
+  s.chars.any? { |c| unseen?(c.ord) } ? s.chars.reject { |c| unseen?(c.ord) }.join : s
+end
+
 # What to call a console: a title that its program chose, or else the program and its folder.
 # Shells start with the path of their program as a title, and cmd puts behind it what it runs.
 pub def called(title : String, program : String, folder : String?, home : String?) : Tuple(String, String)
+  title = seen(title)
+  folder = seen(folder) if folder
   title = title.partition("Administrator: ")[2] if title.starts_with?("Administrator: ")
   title = title.strip
   runs = title.partition(".exe - ")[2]

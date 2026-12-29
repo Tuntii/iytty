@@ -15,7 +15,7 @@ import iytty/palette::{COLOURS, TEXT, BACK, light?, POINTER, POINTER_TEXT}
 import iytty/screen::{Screen, Saved, ASCII}
 import iytty/scrollback::{Scrollback, put_char}
 import iytty/utf8::{character, copy, length}
-import iytty/width::{width, flag?, joins?, picture?, tone?}
+import iytty/width::{width, flag?, joins?, picture?, tone?, unseen?}
 
 # Two, so that every character fits.
 MIN_COLS = 2
@@ -36,8 +36,6 @@ pub MAX_TITLE = 1024
 # Of a string from the shell: text for the clipboard is the longest.
 MAX_TEXT   = 1_400_000
 MAX_TITLES =        10
-# Characters that turn the text after them around: a title would not be what it seems.
-TURNS = [0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069]
 # Answers that wait for the shell: more questions get none.
 MAX_REPLIES = 4096
 
@@ -1461,7 +1459,7 @@ pub class Term
 
   # The title, 0 and 2; colours; text for the clipboard, 52. Others, as links, are ignored.
   def osc : Nil
-    return @title = named(2, TURNS) if @text.size > 1 && @text[1] == 0x3B && (@text[0] == 0x30 || @text[0] == 0x32)
+    return @title = named(2, true) if @text.size > 1 && @text[1] == 0x3B && (@text[0] == 0x30 || @text[0] == 0x32)
     # What was cut off is no text for the clipboard.
     return if @text.size == MAX_TEXT
     return linked if @text.size > 1 && @text[1] == 0x3B && @text[0] == 0x38
@@ -1497,14 +1495,14 @@ pub class Term
       @folder = named(2).gsub("\"", "")
     when "9"
       # iTerm2's way to notify. A number first is one of ConEmu's commands.
-      return @notice = {"", named(2, TURNS)} if words.size > 1 && (words[1].to_i? || 0).clamp(1, 12) != words[1].to_i?
+      return @notice = {"", named(2, true)} if words.size > 1 && (words[1].to_i? || 0).clamp(1, 12) != words[1].to_i?
       going(words) if words.size > 2 && words[1] == "4"
       # ConEmu's and Windows Terminal's way to tell the shell's folder.
       @folder = named(4).gsub("\"", "") if words.size > 2 && words[1] == "9"
     when "777"
       # And rxvt's: notify, a title and the text.
       if words.size > 2 && words[1] == "notify"
-        said = named(11, TURNS).split(";")
+        said = named(11, true).split(";")
         @notice = said.size == 1 ? {"", said[0]} : {said[0], said[1, said.size - 1].join(";")}
       end
     when "133"
@@ -1553,10 +1551,11 @@ pub class Term
     @attr = @attr & ~LINK | @links.attribute(raw, @attr)
   end
 
-  # The string from that byte on, valid and without control characters whatever came.
-  def named(from : Int32, without : Array(Int32) = [] of Int32) : String
+  # The string from that byte on, valid and without control characters whatever came; to be read by
+  # the user, also without what does not show.
+  def named(from : Int32, read : Bool = false) : String
     raw = String.build { |io| (from...Math.min(@text.size, MAX_TITLE + from)).each { |i| io.write_byte(@text[i]) } }
-    String.build { |io| raw.each_char { |c| io << c unless c.ord < 0x20 || (c.ord >= 0x7F && c.ord < 0xA0) || without.includes?(c.ord) } }
+    String.build { |io| raw.each_char { |c| io << c unless c.ord < 0x20 || (c.ord >= 0x7F && c.ord < 0xA0) || (read && unseen?(c.ord)) } }
   end
 
   # Sets a colour or, for ?, tells it.

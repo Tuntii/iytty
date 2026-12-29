@@ -325,7 +325,7 @@ feed(t, "\e]52;;#{"QUJD" * 30_000}\e\\")
 expect_eq (t.take_copied || "").size, 90_000, "a long text"
 feed(t, "\e]2;#{"a" * 5000}\a")
 expect_eq t.title.size, MAX_TITLE, "a title has an end"
-feed(t, "\e]2;a\u{9B}2J\u{7F}b\u{85}ş\u{202E}\a\e]9;9;C:\\a\u{9C}b\a")
+feed(t, "\e]2;a\u{9B}2J\u{7F}b\u{85}ş\u{202E}\u{200B}\u{200F}\u{2028}\a\e]9;9;C:\\a\u{9C}b\a")
 expect_eq({t.title, t.take_folder}, {"a2Jbş", "C:\\ab"}, "nor control characters, in one byte or two")
 
 # Questions that nobody takes the answers of are not answered without end.
