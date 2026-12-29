@@ -73,6 +73,57 @@ LETTERS = ['a', 'b', ' ', ' ', 'ş', '漢', '\t', '\u{1}', '🙂']
   end
 end
 
+# ---- Margins, regions and long characters ----
+
+EDGES = ["", "0", "1", "2", "3", "7", "40", "999", "1000", "1001", "65536", "2147483647", "2147483648", "99999999999999999999"]
+MOVES = ["@", "P", "X", "L", "M", "S", "T", "b", "A", "B", "C", "D", "E", "F", "G", "d", "I", "Z", "a", "e", "`", "J", "K"]
+MODES = ["\e[?69h", "\e[?69h", "\e[?69l", "\e[?6h", "\e[?6l", "\e[?5h", "\e[?5l", "\e[4h", "\e[4l", "\e[?7h", "\e[?7l", "\e[?2027h", "\e[?2027l", "\e[?1049h", "\e[?1049l", "\e[?3h", "\e7", "\e8", "\eM", "\eD", "\eE", "\e#8", "\e[!p", "\n", "\r", "\t", "\b"]
+LONG = ["漢" * 30, "e" + "\u{301}" * 1000, "👨" + "\u{200D}👩" * 300, "🇹" * 99, "\u{200D}" * 99, "\u{FE0F}" * 50, "\u{1112}" * 40 + "\u{1161}" * 40, "क्" * 60, "x" * 200, "ｱﾞ" * 20]
+
+def one(r : Dice, of : Array(String)) : String
+  of[r.below(of.size)]
+end
+
+def whole?(t : Term) : Bool
+  return false unless t.cursor_col >= 0 && t.cursor_col < t.cols && t.screen.y >= 0 && t.screen.y < t.rows
+  t.rows.times do |y|
+    cells = t.line(t.top_line + y)
+    cells.each_with_index do |cell, x|
+      return false if cell.attr & WIDE != 0 && !(x + 1 < t.cols && cells[x + 1].attr & TAIL != 0)
+      return false if cell.attr & TAIL != 0 && !(x > 0 && cells[x - 1].attr & WIDE != 0)
+    end
+  end
+  true
+end
+
+soon("margins and regions") do
+  150.times do |seed|
+    r = Dice.new((seed + 1).to_u64 &* 0xD6E8FEB86659FD93_u64 | 1_u64)
+    t = Term.new(2 + r.below(50), 1 + r.below(15), 200)
+    parts = Term.new(t.cols, t.rows, 200)
+    300.times do |i|
+      s = case r.below(6)
+          when 0 then one(r, MODES)
+          when 1 then "\e[#{one(r, EDGES)};#{one(r, EDGES)}#{r.below(2) == 0 ? "r" : "s"}"
+          when 2 then "\e[#{r.below(t.cols + 2)};#{r.below(t.cols + 2)}#{r.below(2) == 0 ? "r" : "s"}"
+          when 3 then "\e[#{r.below(t.rows + 2)};#{r.below(t.cols + 2)}H" + one(r, LONG)
+          when 4 then "\e[4#{r.below(8)}m" + one(r, LONG)
+          else        "\e[#{one(r, EDGES)}#{one(r, MOVES)}"
+          end
+      feed(t, s)
+      s.each_byte { |b| parts.feed(Slice(UInt8).new(1, b)) }
+      expect whole?(t), "seed #{seed}, #{i}: after #{s[0, 40].inspect}"
+      if r.below(60) == 0
+        cols = 2 + r.below(50)
+        rows = 1 + r.below(15)
+        [t, parts].each { |x| x.resize(cols, rows) }
+        expect whole?(t), "seed #{seed}, #{i}: at #{cols}x#{rows}"
+      end
+    end
+    expect_eq({text(parts), cursor(parts)}, {text(t), cursor(t)}, "seed #{seed}: byte by byte")
+  end
+end
+
 {% if flag?(:win32) %}
   import std/dir::{Dir}
   import std/file::{File}
