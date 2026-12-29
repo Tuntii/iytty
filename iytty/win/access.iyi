@@ -118,7 +118,8 @@ class Calls
 
   # NotificationKind_ActionCompleted. All is read (2), or that and then only the newest (4).
   def say(who : Void*, text : Slice(UInt16), all : Bool) : Nil
-    return if @say.address == 0
+    # What was found can be gone by then: there is nothing to say.
+    return if @say.address == 0 || text.empty?
     s = string(text)
     id = string(text[0, 1])
     com(Proc(Void*, Int32, Int32, Void*, Void*, Int32), @say).call(who, 2, all ? 2 : 4, s, id)
