@@ -23,7 +23,7 @@ import iytty/scroll::{thumb}
 import iytty/settings::{Settings}
 import iytty/shapes::{Canvas, away, blend, cover}
 import iytty/term::{Term, CursorShape, MAX_COLS}
-import iytty/win/font::{Font, Sheet}
+import iytty/win/font::{Font, Sheet, LONGEST}
 import iytty/win/names::{Names}
 import iytty/win/view::{View, Look, SHIFT}
 
@@ -588,6 +588,28 @@ pub class Renderer
     @all = true
   end
 
+  # Of each cell of a row the number of its piece of a ligature, or 0. Letters that the cursor is
+  # on or next to in one stay letters, so that one sees what is there.
+  def joined(cells : Slice(Cell), n : Int32, at : Int32) : Slice(UInt32)
+    @joined = Slice(UInt32).new(n, 0_u32) if @joined.size < n
+    @joined.fill(0_u32)
+    x = 0
+    while x < n
+      to = x + 1
+      if @font.joining?(cells[x])
+        while to < n && @font.joining?(cells[to]) && cells[to].same_look?(cells[x])
+          to += 1
+        end
+        if to - x > 1 && to - x <= LONGEST && (at < x || at >= to)
+          first = @font.ligature(cells.to_unsafe + x, to - x)
+          (to - x).times { |i| @joined[x + i] = first + i } if first != 0
+        end
+      end
+      x = to
+    end
+    @joined
+  end
+
   def draw_row(v : View, t : Term, r : Int32, cursor : Bool, front : Bool, focused : Bool) : Nil
     n = t.top_line + r
     all = t.seen_palette
@@ -609,6 +631,7 @@ pub class Renderer
     end
     pointer = v.mark
     kind = !(focused && front) ? BOX : t.cursor_shape.block? ? 0_u32 : t.cursor_shape.bar? ? BAR : FLOOR
+    pieces = @font.joins ? joined(cells, v.cols, t.cursor_row == r ? t.cursor_col : -1) : nil
     first = v.cols
     last = -1
     fg = bg = what = 0_u32
@@ -631,6 +654,7 @@ pub class Renderer
       end
       tail = c.attr & TAIL != 0
       what = tail ? what | TAIL << SHIFT : c.cp | (c.attr & STYLE) << SHIFT
+      what = pieces[x] | (c.attr & STYLE) << SHIFT if pieces && pieces[x] != 0
       what |= UNDERLINE << SHIFT if x >= lit && x < unlit
       over = fg
       under = bg
@@ -784,6 +808,7 @@ pub class Renderer
     end
   end
 
+  @joined : Slice(UInt32) = Slice(UInt32).new(0, 0_u32)
   @font : Font
   @names : Names
   @s : Settings
