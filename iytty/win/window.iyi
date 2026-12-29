@@ -11,12 +11,13 @@ import std/time::{Time}
 import github.com/tuntii/kilim/kilim/win32::*
 import iytty/bar::{Label, Part}
 import iytty/panes::{Node, Side}
-import iytty/command::{SHELL}
+import iytty/command::{git_root, places, program, SHELL}
 import iytty/console::{Console}
 import iytty/find::{Find}
 import iytty/input::*
 import iytty/page::{Page, Wish}
 import iytty/palette::{light?, BACK}
+import iytty/picker::{Choice, Picker}
 import iytty/question::{Question, still, lines, first_lines}
 import iytty/scroll::{view_at}
 import iytty/settings::{Settings, FILE}
@@ -25,10 +26,12 @@ import iytty/links::{address}
 import iytty/motion::{Life, Move}
 import iytty/shortcuts::{Action, NAMED, SIGNS, WITH_CTRL, WITH_ALT, WITH_SHIFT}
 import iytty/term::{Term, Progress, Place, Weblink, MouseAct, MouseShape, CursorShape}
-import iytty/things::{PLUS, MINIMIZE, MAXIMIZE, EXIT, PAGE, FIND, SEEK, ANSWER, OPEN, UNDO, CLEAR, on_page}
+import iytty/things::{PLUS, MENU, PICKER_ITEM, MINIMIZE, MAXIMIZE, EXIT, PAGE, FIND, SEEK, ANSWER, OPEN, UNDO, CLEAR, on_page}
 import iytty/win/access::{Access}
 import iytty/win/driver::{ConsoleError}
 import iytty/win/host::{Host}
+import iytty/win/wsl::{default_distro, installed_distros}
+import iytty/wsl::{Distro, quote_arg, wsl?, wsl_cli, wsl_command, wsl_distro, wsl_in_folder}
 import iytty/win/font::{fail, Font}
 import iytty/win/renderer::{Renderer}
 import iytty/win/shadow::{Shadow}
@@ -311,9 +314,12 @@ pub class Window
     LibWin.SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
     @store = Store.new
     @s = @store.read || Settings.new
+    cli_wsl = wsl_cli(command, @s.wsl_distro)
+    start_cmd = cli_wsl ? wsl_in_folder(cli_wsl, @s.wsl_start_folder) : command
     # First, so that the program starts while the window is made.
-    h = command.empty? ? shell(@s.cols, @s.rows, start_folder, Clusters.new) : Host.start(command, @s.cols, @s.rows)
+    h = start_cmd.empty? ? shell(@s.cols, @s.rows, start_folder, Clusters.new) : Host.start(start_cmd, @s.cols, @s.rows, cli_wsl ? start_folder : nil)
     fail(h.message) if h.is_a?(ConsoleError)
+    h.as(Host).chosen = true if cli_wsl
     inst = LibWin.GetModuleHandleW(Pointer(UInt16).new(0_u64))
     wc = LibWin::WndClassExW.new
     wc.cb_size = sizeof(LibWin::WndClassExW).to_u32
@@ -362,7 +368,8 @@ pub class Window
 
   # The user's shell, or the usual one if that does not start.
   def shell(cols : Int32, rows : Int32, folder : String?, clusters : Clusters) : Host | ConsoleError
-    h = Host.start(@s.shell, cols, rows, folder, clusters)
+    cmd = wsl?(@s.shell) ? wsl_in_folder(@s.shell, @s.wsl_start_folder) : @s.shell
+    h = Host.start(cmd, cols, rows, folder, clusters)
     @no_shell = h.is_a?(ConsoleError) ? h.message : ""
     h = Host.start(SHELL, cols, rows, folder, clusters) if h.is_a?(ConsoleError) && @s.shell != SHELL
     h.chosen = true if h.is_a?(Host)
@@ -422,6 +429,11 @@ pub class Window
     if line && folder
       kind = LibC.GetFileAttributesW(wide(folder).to_unsafe)
       wrong = wrong + ["#{FILE}, line #{line}: there is no folder \"#{folder}\""] if kind == -1 || kind & 0x10 == 0
+    end
+    line = @s.lines["wsl-distro"]?
+    if line && !@s.wsl_distro.empty?
+      known = installed_distros
+      wrong = wrong + ["#{FILE}, line #{line}: there is no WSL distribution \"#{@s.wsl_distro}\""] unless known.any? { |d| d.name.downcase == @s.wsl_distro.downcase }
     end
     wrong = wrong[0, NOTES] + ["and #{wrong.size - NOTES} more"] if wrong.size > NOTES
     @renderer.note = wrong
@@ -648,6 +660,11 @@ pub class Window
       return answer(id == ANSWER) if id == ANSWER || id == ANSWER + 1
       return
     end
+    if pk = @renderer.picker
+      return choose_picker((id - PICKER_ITEM).to_i, false) if id >= PICKER_ITEM && id < PICKER_ITEM + pk.choices.size.to_u64
+      # As a press next to it: the menu has no button of its own for that.
+      return close_picker
+    end
     s = on_page(id)
     p = front_page
     if p && (s || id == OPEN || id == UNDO)
@@ -662,6 +679,7 @@ pub class Window
     f = @find
     case id
     when PLUS     then another
+    when MENU     then open_dropdown
     when MINIMIZE then LibWin.ShowWindow(@hwnd, SW_MINIMIZE)
     when MAXIMIZE then zoom
     when EXIT     then leave(@tabs.all)
@@ -687,7 +705,7 @@ pub class Window
   def heed(a : Access) : Nil
     a.front = @focused
     a.hidden = @paged
-    a.typing = @paged || @find || @renderer.question ? nil : host
+    a.typing = @paged || @find || @renderer.question || @renderer.picker ? nil : host
   end
 
   # Moves the heart on, while somebody can see it.
@@ -986,6 +1004,8 @@ pub class Window
       p = front_page
       if @renderer.question
         point(lo16(lp), hi16(lp))
+      elsif @renderer.picker
+        point_picker(lo16(lp), hi16(lp))
       elsif p
         @changed = true if p.moved(lo16(lp), hi16(lp) - @renderer.bar.top)
         obey
@@ -997,7 +1017,15 @@ pub class Window
       find_link
       return 0_i64
     when WM_MOUSEWHEEL
-      wheel(wp, lp) unless @renderer.question
+      if pk = @renderer.picker
+        # Touchpads send parts of a notch.
+        @wheel += hi16(wp.unsafe_to_i64)
+        pk.scroll(@wheel // NOTCH)
+        @wheel = @wheel % NOTCH
+        @changed = true
+      elsif !@renderer.question
+        wheel(wp, lp)
+      end
       return 0_i64
     end
     LibWin.DefWindowProcW(@hwnd, msg, wp, lp)
@@ -1192,6 +1220,11 @@ pub class Window
       @over_bar = true
       return HTCLIENT
     end
+    pk = @renderer.picker
+    if pk
+      @over_bar = true
+      return HTCLIENT
+    end
     f = @find
     if f && f.box.has?(p.x, p.y)
       @over_bar = true
@@ -1203,7 +1236,7 @@ pub class Window
       return HTCLIENT
     end
     unless part
-      @over_slide = q.nil? && over_slide?(p.x, p.y)
+      @over_slide = q.nil? && pk.nil? && over_slide?(p.x, p.y)
       return HTCLIENT if @over_slide
       @over_cut = @tabs.tab.tree.cut_at(p.x, p.y, (NEAR * @renderer.k).to_i)
       return HTCLIENT
@@ -1257,9 +1290,18 @@ pub class Window
     name_tabs if different
   end
 
+  # What a new tab or pane gets: beside a console that was opened with WSL another of its
+  # distribution, else the user's shell.
+  def next_one : Host?
+    name = host.wsl_distro_name
+    # The shell in the settings may say more than the distribution: a user, or a command.
+    name = nil if wsl?(@s.shell) && (wsl_distro(@s.shell) || default_distro) == name
+    name ? one_more(true, name) : one_more
+  end
+
   # Another tab, in the folder of the one in front.
   def another : Nil
-    h = one_more
+    h = next_one
     return unless h
     @tabs.add(h)
     leave_page
@@ -1274,22 +1316,170 @@ pub class Window
     return unless r
     level = r.w > r.h if level.nil?
     return unless tree.room?(level, (LEAST_PANE * @renderer.k).to_i)
-    h = one_more
+    h = next_one
     return unless h
     @tabs.split(h, level)
     shown
   end
 
+  def wsl_target_folder : String?
+    f = @s.wsl_start_folder
+    return f unless f.empty?
+    host.wsl_folder || start_folder
+  end
+
+  def split_direction : Bool?
+    tree = @tabs.tab.tree
+    r = tree.rects[tree.front]?
+    return nil unless r
+    level = r.w > r.h
+    tree.room?(level, (LEAST_PANE * @renderer.k).to_i) ? level : nil
+  end
+
+  def open_wsl(distro : String?, split_pane : Bool) : Nil
+    return unless @tabs.room?
+    return if split_pane && @paged
+    target = distro && !distro.empty? ? distro : (@s.wsl_distro.empty? ? nil : @s.wsl_distro)
+    if target.nil? && installed_distros.empty?
+      @renderer.note = ["No WSL distribution installed. Run: wsl --install"]
+      @changed = true
+      return
+    end
+    level = false
+    if split_pane
+      dir = split_direction
+      return if dir.nil?
+      level = dir
+    end
+    h = one_more(true, target)
+    return unless h
+    if split_pane
+      @tabs.split(h, level)
+    else
+      @tabs.add(h)
+      leave_page
+    end
+    shown
+  end
+
+  def pick_wsl : Nil
+    @renderer.question = nil
+    @renderer.picker = Picker.new(installed_distros)
+    @changed = true
+  end
+
+  # Opens a Windows Terminal-style profile dropdown anchored to the bar's menu button.
+  def open_dropdown : Nil
+    @renderer.question = nil
+    distros = installed_distros
+    choices = dropdown_choices(distros)
+    spot = @renderer.bar.spots.find { |s| s.part.menu? }
+    bottom = @renderer.bar.low > 0
+    ax = spot ? spot.x + spot.w : @renderer.sheet.w.to_f64 - 8 * @renderer.k
+    ay = spot ? (bottom ? spot.y : spot.y + spot.h) : @renderer.bar.top.to_f64
+    note = distros.empty? ? "No WSL installed (run: wsl --install)" : ""
+    @renderer.picker = Picker.new(choices, {ax, ay}, bottom, note)
+    @changed = true
+  end
+
+  def dropdown_choices(distros : Array(Distro)) : Array(Choice)
+    all = [] of Choice
+    if @s.shell != SHELL && !wsl?(@s.shell) && !["powershell", "pwsh", "cmd"].includes?(program(@s.shell))
+      all << Choice.new(program(@s.shell), "Default", @s.shell)
+    end
+    all << Choice.new("Windows PowerShell", "Shell", SHELL)
+    all << Choice.new("PowerShell", "Shell", "pwsh.exe -NoLogo") if command_available?("pwsh.exe")
+    all << Choice.new("Command Prompt", "Shell", "cmd.exe")
+    if git_bash = git_bash_path
+      all << Choice.new("Git Bash", "Shell", "\"#{git_bash}\" -i -l")
+    end
+    distros.each do |d|
+      all << Choice.new(d.name, "WSL #{d.version}", "", true, d.name, d.default)
+    end
+    all
+  end
+
+  def file_exists?(path : String) : Bool
+    kind = LibC.GetFileAttributesW(wide(path).to_unsafe)
+    kind != -1 && kind & 0x10 == 0
+  end
+
+  def command_available?(exe : String) : Bool
+    path = (Program.env("PATH") || "").split(";")
+    all = places(exe, path)
+    !all.nil? && all.any? { |p| file_exists?(p) }
+  end
+
+  def git_bash_path : String?
+    path = (Program.env("PATH") || "").split(";")
+    candidates = [] of String
+    (places("git.exe", path) || [] of String).each do |p|
+      root = git_root(p)
+      candidates << "#{root}\\bin\\bash.exe" if root && file_exists?(p)
+    end
+    {"ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"}.each do |var|
+      root = Program.env(var)
+      candidates << "#{root}\\Git\\bin\\bash.exe" if root && !root.empty?
+    end
+    if local = Program.env("LOCALAPPDATA")
+      candidates << "#{local}\\Programs\\Git\\bin\\bash.exe" unless local.empty?
+    end
+    candidates << "C:\\Program Files\\Git\\bin\\bash.exe"
+    candidates.find { |p| file_exists?(p) }
+  end
+
+  def open_profile(command : String, split_pane : Bool) : Nil
+    return unless @tabs.room?
+    return if split_pane && @paged
+    level = false
+    if split_pane
+      dir = split_direction
+      return if dir.nil?
+      level = dir
+    end
+    h = Host.start(command, term.cols, term.rows, start_folder || host.folder, term.clusters)
+    if h.is_a?(ConsoleError)
+      @renderer.note = said(h.message)
+      @changed = true
+      return
+    end
+    h.chosen = true
+    console.focus(false)
+    h.stand_in
+    ready(h)
+    if split_pane
+      @tabs.split(h, level)
+    else
+      @tabs.add(h)
+      leave_page
+    end
+    shown
+  end
+
   # A console for another shell, or nil.
-  def one_more : Host?
+  def one_more(wsl : Bool = false, distro : String? = nil) : Host?
     return nil unless @tabs.room?
-    h = shell(term.cols, term.rows, start_folder || host.folder, term.clusters)
-    follow
+    h = if wsl
+          cmd = wsl_command(distro && !distro.empty? ? distro : (@s.wsl_distro.empty? ? nil : @s.wsl_distro), wsl_target_folder)
+          Host.start(cmd, term.cols, term.rows, nil, term.clusters)
+        elsif wsl?(@s.shell)
+          cmd = wsl_in_folder(@s.shell, wsl_target_folder)
+          started = Host.start(cmd, term.cols, term.rows, start_folder || host.folder, term.clusters)
+          @no_shell = started.is_a?(ConsoleError) ? started.message : ""
+          started = Host.start(SHELL, term.cols, term.rows, start_folder || host.folder, term.clusters) if started.is_a?(ConsoleError)
+          follow
+          started
+        else
+          started = shell(term.cols, term.rows, start_folder || host.folder, term.clusters)
+          follow
+          started
+        end
     if h.is_a?(ConsoleError)
       @renderer.note = said(h.message)
       @changed = true
       return nil
     end
+    h.chosen = true if wsl || wsl?(@s.shell)
     console.focus(false)
     h.stand_in
     ready(h)
@@ -1320,6 +1510,7 @@ pub class Window
     return unless i
     # What it was about may be gone.
     @renderer.question = nil
+    @renderer.picker = nil
     return @quit = true if @tabs.all.size == 1
     seen = i == @tabs.at
     @tabs.close(h)
@@ -1356,6 +1547,7 @@ pub class Window
     LibWin.ShowWindow(@hwnd, SW_RESTORE) if LibIytty.IsIconic(@hwnd) != 0
     # The taskbar can close a window that is behind others.
     LibIytty.SetForegroundWindow(@hwnd)
+    @renderer.picker = nil
     @renderer.question = q
     @changed = true
   end
@@ -1386,6 +1578,40 @@ pub class Window
     answer(false) unless twice || q.box.has?(x, y)
   end
 
+  def close_picker : Nil
+    @renderer.picker = nil
+    @changed = true
+  end
+
+  def choose_picker(index : Int32, split_pane : Bool) : Nil
+    pk = @renderer.picker
+    @renderer.picker = nil
+    @changed = true
+    return if index < 0 || pk.nil?
+    c = pk.choice_at(index)
+    return unless c
+    c.wsl ? open_wsl(c.distro, split_pane) : open_profile(c.command, split_pane)
+  end
+
+  def point_picker(x : Int32, y : Int32) : Nil
+    pk = @renderer.picker
+    return unless pk
+    over = pk.over(x, y)
+    at = over && over >= 0 ? pk.offset + over : pk.at
+    return if over == pk.hot && at == pk.at
+    pk.hot = over
+    pk.at = at
+    @changed = true
+  end
+
+  def press_picker(pk : Picker, x : Int32, y : Int32, twice : Bool) : Nil
+    i = pk.over(x, y)
+    pk.held = !i.nil?
+    pk.at = pk.offset + i if i && i >= 0
+    @changed = true
+    close_picker unless twice || pk.box.has?(x, y)
+  end
+
   # ---- The settings screen, a tab of its own after the others ----
 
   # That screen, if it is in front.
@@ -1395,6 +1621,7 @@ pub class Window
 
   def show_page : Nil
     return if @paged
+    @renderer.picker = nil
     stop_finding
     page = @page || Page.new(@store.text, @store.themes)
     @page = page
@@ -1529,8 +1756,9 @@ pub class Window
       LibWin.SetCapture(@hwnd)
     elsif part[0].tab? && button == 1
       close_tab(part[1])
-    elsif button == 0
+    elsif button == 0 || (part[0].plus? && (button == 1 || button == 2))
       @pressed = part
+      @pressed_button = button
       LibWin.SetCapture(@hwnd)
     end
   end
@@ -1551,9 +1779,13 @@ pub class Window
   def release_bar(part : Tuple(Part, Int32), over : Tuple(Part, Int32)?) : Nil
     LibWin.ReleaseCapture
     @pressed = nil
+    button = @pressed_button
+    @pressed_button = 0
     return unless over == part
     case part[0]
-    when Part::Plus     then another
+    when Part::Plus
+      button == 2 ? pick_wsl : button == 1 ? open_wsl(host.wsl_distro_name, false) : another
+    when Part::Menu     then open_dropdown
     when Part::Close    then close_tab(part[1]) if part[1] < @renderer.bar.labels.size
     when Part::Minimize then LibWin.ShowWindow(@hwnd, SW_MINIMIZE)
     when Part::Exit     then leave(@tabs.all)
@@ -1679,7 +1911,7 @@ pub class Window
     at = @mouse
     found = where = nil
     # Ctrl and Alt are AltGr, which types.
-    if at && @focused && !@paged && down?(VK_CONTROL) && !down?(VK_MENU) && @renderer.question.nil? && !@over_bar && @over_cut.nil? && @anchor.nil? && @held == 0
+    if at && @focused && !@paged && down?(VK_CONTROL) && !down?(VK_MENU) && @renderer.question.nil? && @renderer.picker.nil? && !@over_bar && @over_cut.nil? && @anchor.nil? && @held == 0
       n = @tabs.tab.tree.at(at[0], at[1])
       @tabs.tab.panes.each do |p|
         next unless p.number == n
@@ -1763,6 +1995,11 @@ pub class Window
       press_question(q, lo16(lp), hi16(lp), twice) if button == 0
       return
     end
+    pk = @renderer.picker
+    if pk
+      press_picker(pk, lo16(lp), hi16(lp), twice) if button == 0
+      return
+    end
     f = @find
     if f && f.box.has?(lo16(lp), hi16(lp))
       at = f.over(lo16(lp), hi16(lp))
@@ -1831,8 +2068,19 @@ pub class Window
       answer(q.at == 0) if q.over(lo16(lp), hi16(lp)) == q.at
       return
     end
+    pk = @renderer.picker
+    if pk && pk.held && button == 0
+      pk.held = false
+      over = pk.over(lo16(lp), hi16(lp))
+      if over == -1
+        close_picker
+      elsif over
+        choose_picker(pk.offset + over, wp & MK_SHIFT != 0)
+      end
+      return
+    end
     pressed = @pressed
-    return release_bar(pressed, @renderer.bar.at(lo16(lp), hi16(lp))) if pressed && button == 0
+    return release_bar(pressed, @renderer.bar.at(lo16(lp), hi16(lp))) if pressed && button == @pressed_button
     p = front_page
     if p
       p.release
@@ -1971,6 +2219,18 @@ pub class Window
       yes.nil? ? (@changed = true) : answer(yes)
       return true
     end
+    pk = @renderer.picker
+    if down && pk
+      if msg.lparam >> 30 & 1 == 0 && (vk < 0x10 || vk > 0x12)
+        picked = pk.key(vk)
+        if picked
+          picked < 0 ? close_picker : choose_picker(picked, down?(VK_SHIFT))
+        else
+          @changed = true
+        end
+      end
+      return true
+    end
     page = front_page
     return page_key(page, msg, vk, down, alt) if page
     f = @find
@@ -2044,6 +2304,9 @@ pub class Window
       resize
     when Action::Settings
       @paged ? open_file : show_page
+    when Action::WslTab   then open_wsl(host.wsl_distro_name, false)
+    when Action::WslSplit then open_wsl(host.wsl_distro_name, true)
+    when Action::WslPick  then pick_wsl
     else
       # A tab by its number; the last one, however many there are.
       return false if n == 1
@@ -2060,7 +2323,7 @@ pub class Window
   end
 
   def typed(r : Record, again : Bool = false) : Nil
-    return if @renderer.question
+    return if @renderer.question || @renderer.picker
     page = front_page
     if page
       page.type(r.unit)
@@ -2231,6 +2494,7 @@ pub class Window
   # The mouse is over the bar, and pressed that part of it.
   @over_bar : Bool = false
   @pressed : Tuple(Part, Int32)? = nil
+  @pressed_button : Int32 = 0
   # Where the mouse took hold of the tab in front, and how far in the tab that is.
   @carried : Tuple(Int32, Float64)? = nil
   @find : Find? = nil

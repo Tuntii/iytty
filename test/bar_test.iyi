@@ -46,7 +46,7 @@ end
 
 # One: its name next to the heart, and no tab around it.
 b = bar("", ["cmd"])
-expect_eq({b.top, b.low, b.spots.size}, {46, 0, 4}, "the window's three buttons and the plus")
+expect_eq({b.top, b.low, b.spots.size}, {46, 0, 5}, "the window's three buttons, the plus and the menu")
 expect_eq drawn(b, 1112)[1], ["cmd 51 21", "poise 79 35"], "the name and the folder"
 expect_eq({b.at(60, 20), b.at(600, 45), b.at(600, 46)}, {({Part::Bar, 0}), ({Part::Bar, 0}), nil}, "the name moves the window, and the text is not the bar's")
 expect_eq({b.at(1111, 0), b.at(1111, 45)}, {({Part::Exit, 0}), ({Part::Exit, 0})}, "the corner closes the window")
@@ -56,12 +56,12 @@ expect_eq({b.at(1111, 0), b.at(1111, 45)}, {({Part::Exit, 0}), ({Part::Exit, 0})
   w = (1112 * k).to_i
   {1, 2, 4, 9, 30}.each do |n|
     b = bar("", (1..n).map { |i| "powershell" }.to_a, w, k, n - 1)
-    {Part::Exit, Part::Maximize, Part::Minimize, Part::Plus}.each { |p| expect_eq middle(b, p), {p, 0}, "#{n} at #{k}: #{p}" }
+    {Part::Exit, Part::Maximize, Part::Minimize, Part::Plus, Part::Menu}.each { |p| expect_eq middle(b, p), {p, 0}, "#{n} at #{k}: #{p}" }
     n.times { |i| expect_eq b.at((spot(b, Part::Tab, i).x + 5 * k).to_i, 20), {Part::Tab, i}, "#{n} at #{k}: tab #{i}" } if n > 1
     expect_eq middle(b, Part::Close, n - 1), {Part::Close, n - 1}, "#{n} at #{k}: the one in front can be closed" if n > 1 && n < 30
     b.spots.each { |o| expect o.x >= 0 && o.x + o.w <= w + 0.01 && o.y >= 0, "#{n} at #{k}: #{o.part} is in the window" }
-    plus = spot(b, Part::Plus)
-    expect plus.x + plus.w <= spot(b, Part::Minimize).x, "#{n} at #{k}: the plus is next to the buttons, not on them"
+    menu = spot(b, Part::Menu)
+    expect menu.x + menu.w <= spot(b, Part::Minimize).x, "#{n} at #{k}: the menu is next to the buttons, not on them"
     drawn(b, w)
   end
 end

@@ -30,7 +30,22 @@ path, in quotes if there are blanks in it:
 
     shell = "C:\Program Files\Git\bin\bash.exe" -i -l
 
-For Linux on Windows it is `shell = wsl.exe`, or `wsl.exe -d Debian` for a certain one.
+For Linux on Windows you can click the **⌄** button next to **+**, press **Ctrl+Shift+L** for a WSL tab, **Ctrl+Shift+P** (or right-click **+**) to choose a distribution, run `iytty --wsl`, or set `shell = wsl.exe` (or `shell = wsl.exe -d Debian`).
+
+## WSL tabs do not show the Linux folder or the heart
+
+To let a WSL shell tell iytty its folder (OSC 7) and when commands start and end (OSC 133), put
+this into `~/.bashrc`:
+
+    __iytty_prompt() {
+      local ec=$?
+      printf '\e]133;D;%d\e\\\e]7;file://%s%s\e\\\e]133;A\e\\' "$ec" "$HOSTNAME" "${PWD// /%20}"
+    }
+    PROMPT_COMMAND="__iytty_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+    PS0='\e]133;C\e\\'
+
+Then new WSL tabs and split panes open in the same Linux directory, and the heart shows running
+and failed commands.
 
 ## A program does not get a key
 

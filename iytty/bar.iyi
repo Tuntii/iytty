@@ -17,6 +17,7 @@ pub enum Part
   # The × of a tab, by the tab's number.
   Close
   Plus
+  Menu
   Minimize
   Maximize
   Exit
@@ -57,6 +58,7 @@ RIGHT  =  9.0
 GAP    =  4.0
 HEART  = 26.0
 BUTTON = 30.0
+MENU   = 20.0
 # So far beside its place the heart may come when it moves, and so much room above it, in its own
 # square of 256, it takes for all it does.
 SWAY = 7.0
@@ -77,6 +79,7 @@ pub class Bar
   property shift : Float64 = 0.0
   # The window fills the display.
   property zoomed : Bool = false
+  property menu_open : Bool = false
   # How high the bar is, and the one at the bottom; 0 without one.
   getter top : Int32 = 0
   getter low : Int32 = 0
@@ -110,11 +113,12 @@ pub class Bar
     end
     left = @s.heart ? (LEFT + HEART + 11) * @k : LEFT * @k
     ends = @ends = right - 3 * step - 2 * GAP * @k
+    add = (BUTTON + MENU + GAP) * @k
     if many?
       y = @low > 0 ? (@h - @low).to_f64 : 0.0
       left = LEFT * @k if @low > 0
       ends = right if @low > 0
-      each = Math.min((ends - left - step) / @labels.size, (TAB + GAP) * @k)
+      each = Math.min((ends - left - add) / @labels.size, (TAB + GAP) * @k)
       each = Math.max(each, 1.0)
       @first = left
       @each = each
@@ -126,10 +130,13 @@ pub class Bar
         end
         @spots << Spot.new(Part::Tab, i, x, y, each, high)
       end
-      @spots << Spot.new(Part::Plus, 0, left + each * @labels.size, y, step, high)
+      x = left + each * @labels.size
+      @spots << Spot.new(Part::Plus, 0, x, y, BUTTON * @k, high)
+      @spots << Spot.new(Part::Menu, 0, x + BUTTON * @k, y, MENU * @k, high)
     else
-      x = left + Math.min(wide(@labels[0]) + 10 * @k, Math.max(ends - left - step, 0.0))
-      @spots << Spot.new(Part::Plus, 0, x, 0.0, step, high)
+      x = left + Math.min(wide(@labels[0]) + 10 * @k, Math.max(ends - left - add, 0.0))
+      @spots << Spot.new(Part::Plus, 0, x, 0.0, BUTTON * @k, high)
+      @spots << Spot.new(Part::Menu, 0, x + BUTTON * @k, 0.0, MENU * @k, high)
     end
   end
 
@@ -187,7 +194,7 @@ pub class Bar
     unless many? && @low == 0
       x = @s.heart ? (LEFT + HEART + 11) * @k : LEFT * @k
       l = @labels[@front]
-      room = @ends - x - (many? ? 0.0 : (BUTTON + GAP) * @k)
+      room = @ends - x - (many? ? 0.0 : (BUTTON + MENU + GAP) * @k)
       name(l, x, middle, Math.max(room, 0.0), p.tab_text, p.faint) { |s, tx, ty, w, colour| yield s, tx, ty, w, colour }
     end
     # The one in front may be on top of others, and the × of a tab is on top of it, though the
@@ -220,8 +227,15 @@ pub class Bar
         next unless o.tab == @front || @hot[1] == o.tab && (@hot[0].tab? || @hot[0].close?)
         c.round(o.x + moved, o.y, o.w, o.h, o.w / 2, blend(p.tab, p.tab_text, 50_u32)) if hot
         cross(c, o.x + moved + o.w / 2, y, 3.0, 1.05, hot ? p.tab_text : p.button)
+      when Part::Menu
+        active = hot || @menu_open
+        x = o.x + o.w / 2
+        h = Math.min(BUTTON * @k, o.h - 6 * @k)
+        c.round(o.x + 1 * @k, y - h / 2, o.w - 2 * @k, h, Math.min(@s.tab_radius * @k, h / 2), p.tab) if active
+        colour = active ? p.tab_text : !many? ? p.plus : p.button
+        icon(c, o.part, x, y, colour)
       else
-        x = o.x + BUTTON * @k / 2 + (o.part.plus? ? 0.0 : GAP * @k / 2)
+        x = o.x + (o.part.plus? ? o.w / 2 : BUTTON * @k / 2 + GAP * @k / 2)
         r = Math.min(BUTTON * @k, o.h - 4 * @k) / 2
         c.round(x - r, y - r, 2 * r, 2 * r, r, o.part.exit? ? p.heart : p.tab) if hot
         colour = hot ? (o.part.exit? ? 0xFFFFFFFF_u32 : p.tab_text) : o.part.plus? && !many? ? p.plus : p.button
@@ -259,6 +273,9 @@ pub class Bar
     when Part::Plus
       a = 5 * @k
       c.lines([[{x - a, y}, {x + a, y}], [{x, y - a}, {x, y + a}]], wide, colour)
+    when Part::Menu
+      a = 3.5 * @k
+      c.lines([[{x - a, y - a * 0.45}, {x, y + a * 0.55}, {x + a, y - a * 0.45}]], wide, colour)
     when Part::Minimize
       a = 5 * @k
       c.lines([[{x - a, y}, {x + a, y}]], wide, colour)

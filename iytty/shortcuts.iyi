@@ -41,6 +41,9 @@ pub enum Action
   FontSmaller
   FontReset
   Settings
+  WslTab
+  WslSplit
+  WslPick
 end
 
 pub ACTIONS = [
@@ -79,6 +82,9 @@ pub ACTIONS = [
   {"key-font-smaller", "ctrl+minus", ""},
   {"key-font-reset", "ctrl+0", ""},
   {"key-settings", "ctrl+comma", "Opens the settings, and there this file."},
+  {"key-wsl-tab", "ctrl+shift+l", "Opens a new tab with Linux on Windows (WSL)."},
+  {"key-wsl-split", "alt+shift+l", "Splits the pane with Linux on Windows (WSL)."},
+  {"key-wsl-pick", "ctrl+shift+p", "Chooses which Linux distribution (WSL) to open."},
 ]
 
 pub WITH_CTRL  = 1

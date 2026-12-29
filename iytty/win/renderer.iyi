@@ -17,6 +17,7 @@ import iytty/motion::{Pose, REST}
 import iytty/page::{Page}
 import iytty/panes::{Rect}
 import iytty/palette::{colours, BACK, POINTER, POINTER_TEXT, SELECTION, SELECTED_TEXT, NONE}
+import iytty/picker::{Picker}
 import iytty/question::{Area, Question}
 import iytty/scroll::{thumb}
 import iytty/settings::{Settings}
@@ -87,8 +88,9 @@ pub class Renderer
   getter bar : Bar
   # The room between panes.
   property cuts : Array(Rect) = [] of Rect
-  # What the window asks, if anything, over all of it.
+  # What the window asks, or a distribution picker, over all of it.
   getter question : Question? = nil
+  getter picker : Picker? = nil
 
   def initialize(@hwnd : Void*, @dpi : UInt32, @font : Font = Font.new(dpi), @s : Settings = Settings.new)
     @bar = Bar.new(@s, @dpi / 96.0)
@@ -245,6 +247,11 @@ pub class Renderer
     @all = true
   end
 
+  pub def picker=(@picker : Picker?) : Nil
+    @bar.menu_open = (p = @picker) ? p.dropdown? : false
+    @all = true
+  end
+
   # Tells at the window's lower edge where a link leads, or at the upper one; nil: no more.
   pub def tell(address : String?, above : Bool = false) : Nil
     return if address == @address && above == @above
@@ -339,7 +346,7 @@ pub class Renderer
     page = @page
     return paint_page(page) if page
     # What changes may be under it.
-    @all = true if @question || @address || @scrolled || @find
+    @all = true if @question || @picker || @address || @scrolled || @find
     whole = @all
     if whole
       @clear = @s.opacity < 1
@@ -355,6 +362,7 @@ pub class Renderer
     paint_bar
     paint_told
     paint_question
+    paint_picker
     show
     @all = false
   end
@@ -371,6 +379,7 @@ pub class Renderer
     p.draw(Canvas.new(@sheet.pixels + @bar.top * @sheet.w, @sheet.w, @sheet.w, high), ->(c : Canvas, s : String, x : Float64, y : Float64, w : Float64, colour : UInt32, m : Bool) { (m ? mono : names).draw(c, s, x, y, w, colour) })
     paint_bar
     paint_question
+    paint_picker
     show
     @all = false
   end
@@ -413,7 +422,7 @@ pub class Renderer
   # The bar alone, after a change there.
   pub def show_bar : Nil
     b = @bar
-    return if b.top == 0 || @all || @question || @address
+    return if b.top == 0 || @all || @question || @picker || @address
     paint_bar
     copy(0, 0, @sheet.w, b.top)
     copy(0, @sheet.h - b.low, @sheet.w, b.low) if b.low > 0
@@ -465,6 +474,14 @@ pub class Renderer
     c = canvas
     q.lay(@s, k, @sheet.w, @sheet.h) { |s| @names.width(s) }
     q.draw(c) { |s, x, y, w, colour| @names.draw(c, s, x, y, w, colour) }
+  end
+
+  def paint_picker : Nil
+    pk = @picker
+    return unless pk
+    c = canvas
+    pk.lay(@s, k, @sheet.w, @sheet.h) { |s| @names.width(s) }
+    pk.draw(c) { |s, x, y, w, colour| @names.draw(c, s, x, y, w, colour) }
   end
 
   def paint_bar : Nil

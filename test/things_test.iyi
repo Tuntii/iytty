@@ -6,10 +6,12 @@ import iytty/bar::{Bar, Label}
 import iytty/find::{Find}
 import iytty/mood::{Mark}
 import iytty/page::{Page, Wish}
+import iytty/picker::{Choice, Picker}
 import iytty/question::{Question}
 import iytty/settings::{Settings}
 import iytty/term::{Term}
 import iytty/things::*
+import iytty/wsl::{Distro}
 import test/helper::*
 
 def told(all : Array(Thing)) : Array(String)
@@ -31,7 +33,7 @@ b.front = 1
 b.lay(1112, 638)
 all = in_bar(b, [1000_u64, 2000_u64, PAGE])
 expect_eq told(all), ["0>1 Tabs Tabs", "1>1000 Tab build, poise, failed 1/3", "1000>1001 Button Close build", "1>2000 Tab logs, done 2/3 on", "2000>2001 Button Close logs",
-                      "1>6 Tab settings 3/3", "6>7 Button Close settings", "0>2 Button New tab", "0>3 Button Minimize", "0>4 Button Maximize", "0>5 Button Close"], "the bar"
+                      "1>6 Tab settings 3/3", "6>7 Button Close settings", "0>2 Button New tab", "0>12 Button Open profile menu", "0>3 Button Minimize", "0>4 Button Maximize", "0>5 Button Close"], "the bar"
 expect all.all? { |t| t.at.w > 0 && t.at.h > 0 }, "each is somewhere"
 expect_eq all[0].at.w, all[1].at.w * 3, "the list is as wide as its tabs"
 expect_eq in_bar(b, [1000_u64]).count { |t| t.kind.tab? }, 1, "tabs that are closed, but still drawn, are not there"
@@ -48,6 +50,30 @@ expect_eq told(in_search(f)), ["0>8 Field Find=ağaç", "0>9 Button Find above",
 
 q = Question.new("Close the window?", ["ping is still running."], "Close", ->{ nil })
 expect_eq told(in_question(q)), ["0>16 Box Close the window? (ping is still running.)", "16>32 Words ping is still running.", "16>17 Button Close", "16>18 Button Cancel"], "a question"
+
+pk = Picker.new([Distro.new("Ubuntu", true, 2), Distro.new("Debian", false, 2)])
+pk.lay(Settings.new, 1.0, 1112, 638) { |s| s.size * 7 }
+expect_eq told(in_picker(pk)), ["0>13 List Open WSL", "13>128 Item Ubuntu (default) (WSL 2) 1/2 on", "13>129 Item Debian (WSL 2) 2/2", "13>14 Button Cancel"], "wsl picker"
+expect_eq focus_in_picker(pk), PICKER_ITEM, "picker focus"
+
+dd = Picker.new([Choice.new("PowerShell", "Shell", "pwsh.exe")], {280.0, 46.0}, false)
+dd.lay(Settings.new, 1.0, 1112, 638) { |s| s.size * 7 }
+expect_eq told(in_picker(dd)), ["0>13 List Profiles", "13>128 Item PowerShell (Shell) 1/1 on"], "profile dropdown"
+
+# A menu longer than the window, before it is drawn and after: the row the keys are at is always there.
+long = Picker.new(Array(Choice).new(12) { |i| Choice.new("Shell #{i}", "Shell") }, {280.0, 46.0}, false, "No WSL installed")
+expect in_picker(long).any? { |t| t.id == focus_in_picker(long) }, "before it is drawn"
+expect_eq long.key(0x26), nil, "to the last row"
+long.lay(Settings.new, 1.0, 600, 300) { |s| s.size * 7 }
+all = in_picker(long)
+expect_eq told(all)[0], "0>13 List Profiles (No WSL installed)", "what is said below"
+expect_eq all.count { |t| t.kind.item? }, 12, "all rows"
+expect_eq all.select { |t| t.kind.item? && t.at.w > 0 }.map { |t| t.name }, Array(String).new(long.shown) { |i| "Shell #{12 - long.shown + i}" }, "those that are seen"
+
+none = Picker.new([] of Distro)
+none.lay(Settings.new, 1.0, 1112, 638) { |s| s.size * 7 }
+expect_eq told(in_picker(none)), ["0>13 List No WSL distribution found", "13>15 Words Run wsl --install in a terminal to add one.", "13>14 Button Close"], "no distribution"
+expect in_picker(none).any? { |t| t.id == focus_in_picker(none) && t.keyed? }, "its button takes the keys"
 
 # The settings' screen. own: what the user has changed.
 def page(own : Hash(String, String)) : Page

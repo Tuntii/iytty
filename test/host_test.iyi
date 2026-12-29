@@ -305,6 +305,15 @@ module test/host_test
       end
       close(h, shell)
     end
+    # As a shell in wsl or behind ssh leaves it that ended: the last mark says a command runs.
+    h = start("cmd.exe /k prompt $e]133;C$e\\$g$s")
+    see(h, ">", "a prompt with a mark")
+    quiet(h)
+    h.look(true, 0.0)
+    h.look(true, 1000.0)
+    got = {h.console.term.commands, h.mood.face}
+    close(h, "cmd")
+    expect_eq got, {true, Face::Idle}, "the heart after a mark that was left behind"
   end
 
   if "files and doskey".includes?(only)

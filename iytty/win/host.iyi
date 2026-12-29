@@ -14,6 +14,8 @@ import iytty/command::{address_folder, called, folder?, program, prompt_folder, 
 import iytty/console::{Console, Reply, INPUT}
 import iytty/mood::{Mood, Face, Mark}
 import iytty/win/driver::*
+import iytty/win/wsl::{default_distro}
+import iytty/wsl::{linux_folder, wsl?, wsl_distro}
 
 lib ::LibHost
   # CONSOLEENDTASK.
@@ -84,10 +86,11 @@ pub class Host
       d.close
       return p
     end
-    Host.new(d, p, Console.new(cols, rows, clusters), program(command))
+    Host.new(d, p, Console.new(cols, rows, clusters), program(command), wsl_distro(command) || "")
   end
 
-  def initialize(@driver : Driver, @process : Void*, @console : Console, @program : String)
+  def initialize(@driver : Driver, @process : Void*, @console : Console, @program : String, @wsl_name : String = "")
+    @wsl_name = default_distro || "" if @program == "wsl" && @wsl_name.empty?
     @data = Slice(UInt8).new(PIECE, 0_u8)
     @answer = Slice(UInt8).new(256, 0_u8)
     # Until there is a window: Cygwin's programs know consoles apart by this number.
@@ -105,6 +108,16 @@ pub class Host
     @console.window = @window.address unless @window.address == 0
   end
 
+  # Whether this console runs WSL, directly or inside a shell.
+  pub def wsl? : Bool
+    @program == "wsl" || @console.clients.any? { |c| program("\"#{c.app}\"") == "wsl" }
+  end
+
+  # The WSL distribution's name, if known.
+  pub def wsl_distro_name : String?
+    @wsl_name.empty? ? nil : @wsl_name
+  end
+
   # ---- What its tab says ----
 
   # Looks at what the programs do. True if the tab or the heart is different now.
@@ -119,7 +132,13 @@ pub class Host
     @waited = false if asks && !@asked
     @asked = true if asks
     # Cygwin's shells wait for keys in a way of their own that no call tells of.
-    waits = asks || @console.term.alternate? || (!@asked && @console.clients.all? { |c| c.app == app })
+    # wsl always waits for keys itself, but a shell in it may mark its commands with OSC 133;C.
+    # One that has ended leaves its last mark behind.
+    waits = if @console.term.commands && wsl?
+              !@console.term.command_active || @console.term.alternate?
+            else
+              asks || @console.term.alternate? || (!@asked && @console.clients.all? { |c| c.app == app })
+            end
     @mood.see(!waits, front, now)
     @name_at = now + CALM_MS if waits && !@waited
     @waited = waits
@@ -143,6 +162,9 @@ pub class Host
     names = @console.clients.map { |c| c.app == own ? "" : program("\"#{c.app}\"") }
     others = names.select { |n| !n.empty? && !shell?(n) }
     return others unless others.empty?
+    if wsl? && (@console.term.command_active || @console.term.alternate?)
+      return [@wsl_name.empty? ? "wsl" : @wsl_name]
+    end
     @mood.face.busy? && !names.empty? ? [names[0].empty? ? @program : names[0]] : [] of String
   end
 
@@ -155,9 +177,13 @@ pub class Host
     @titled = @console.term.title
     seen = prompt_folder(@console.term.line_so_far)
     tell(seen, current) if seen
+    # Always drain take_folder so OSC 7/9;9 updates arrive even under custom PowerShell prompts.
+    f = folder
     # With a prompt of the user's own there is no telling where PowerShell is.
-    where = @told.nil? && (@program == "powershell" || @program == "pwsh") ? nil : folder
-    @label.name, @label.folder = called(@titled, @program, where, Program.env("USERPROFILE"))
+    win = @told.nil? && (@program == "powershell" || @program == "pwsh") ? nil : f
+    where = linux || win
+    app = @program == "wsl" && !@wsl_name.empty? ? @wsl_name : @program
+    @label.name, @label.folder = called(@titled, app, where, Program.env("USERPROFILE"))
   end
 
   # Enter was pressed: what comes next may be quick, and leave the shell in another folder.
@@ -336,9 +362,39 @@ pub class Host
   pub def folder : String?
     here = current
     told = @console.term.take_folder
-    told = address_folder(told, Program.env("COMPUTERNAME") || "") if told && told.starts_with?("file:")
-    tell(told, here) if told
+    if told
+      if told.starts_with?("file:")
+        pc = Program.env("COMPUTERNAME") || ""
+        win = address_folder(told, pc)
+        if win
+          tell(win, here)
+          @linux_folder = nil
+        elsif (linux = linux_folder(told, pc))
+          @linux_folder = linux
+          @linux_here = here
+          @told = nil
+        end
+      elsif told.starts_with?("/")
+        @linux_folder = told
+        @linux_here = here
+        @told = nil
+      else
+        tell(told, here)
+        @linux_folder = nil if folder?(told)
+      end
+    end
     here == @here ? @told || here : here
+  end
+
+  # Where a new WSL tab or pane should begin: a POSIX path if told, otherwise the Windows folder.
+  pub def wsl_folder : String?
+    win = folder
+    linux || win
+  end
+
+  # The folder a shell in wsl told of last; nil once wsl has ended.
+  def linux : String?
+    wsl? && current == @linux_here ? @linux_folder : nil
   end
 
   def tell(folder : String, here : String?) : Nil
@@ -420,6 +476,8 @@ pub class Host
     first = shell
     # Only the shell is there. Cygwin's makes a copy of itself first, which starts the program.
     started(d.process) if first && (@console.clients.size == 1 || (app != first && @console.clients.all? { |c| c.app == first }))
+    # What the shell marked before is not a command in Linux.
+    @console.term.commands = @console.term.command_active = false if app == "wsl.exe"
     out_handle = @console.connect(d.process, word(b, 28), app)
     ids = Slice(UInt64).new(3, d.process)
     ids[1] = INPUT
@@ -512,6 +570,9 @@ pub class Host
   # The folder told of last, and the program's own at that time.
   @told : String? = nil
   @here : String? = nil
+  @linux_folder : String? = nil
+  @linux_here : String? = nil
+  @wsl_name : String
   @control : Void*
   @data : Bytes
   @answer : Bytes

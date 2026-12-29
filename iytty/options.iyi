@@ -64,7 +64,8 @@ pub DOES = ["Copy", "Paste", "New tab", "Close the pane", "Next tab", "Previous 
             "Another pane", "Pane to the right", "Pane below", "Go to the left", "Go to the right", "Go up", "Go down",
             "Move an edge left", "Move an edge right", "Move an edge up", "Move an edge down", "A page up", "A page down",
             "The command before", "The next command", "Find text",
-            "Larger text", "Smaller text", "Text as in the settings", "Settings"]
+            "Larger text", "Smaller text", "Text as in the settings", "Settings",
+            "New WSL tab", "Split with WSL", "Choose WSL distribution"]
 
 # Made when the screen is opened, so that a start does not have to.
 pub def pages : Array(Tuple(String, Array(Row)))
@@ -138,6 +139,8 @@ pub def pages : Array(Tuple(String, Array(Row)))
     {"Shell", [
       words("Shell", "shell", "in new tabs"),
       words("Starts in", "start-folder", "empty: where you are"),
+      words("WSL distribution", "wsl-distro", "empty: the default one"),
+      words("WSL starts in", "wsl-start-folder", "empty: as above"),
       number("Lines kept", "history", 0.0, 1_000_000.0, 1000.0),
       choice("Bell", "bell", ["flash", "sound", "flash, sound", "off"]),
       switch("Notifications", "notifications", "when a program tells you something"),

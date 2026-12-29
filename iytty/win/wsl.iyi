@@ -1,0 +1,93 @@
+# Discovers installed WSL distributions from the Windows Registry, without starting wsl.exe.
+
+@[Unsafe("reads the Windows Registry through advapi32.dll")]
+module iytty/win/wsl
+
+import std/slice::{Slice}
+import github.com/tuntii/kilim/kilim/win32::{com, from_wide, null, wide}
+import iytty/win/store::{SYSTEM}
+import iytty/wsl::{Distro, internal_distro?}
+
+@[Link("kernel32")]
+lib ::LibWslReg
+  fun LoadLibraryExA(name : UInt8*, file : Void*, flags : UInt32) : Void*
+  fun GetProcAddress(library : Void*, name : UInt8*) : Void*
+end
+
+HKEY_CURRENT_USER = 0xFFFFFFFF80000001_u64
+KEY_READ          = 0x20019_u32
+REG_SZ            = 1_u32
+REG_DWORD         = 4_u32
+ERROR_NO_MORE     = 259
+
+# Lists installed WSL distributions, with the default one first and the rest in order.
+pub def installed_distros : Array(Distro)
+  advapi = LibWslReg.LoadLibraryExA("advapi32.dll".to_unsafe, null, SYSTEM)
+  return [] of Distro if advapi.address == 0
+
+  open_fn = LibWslReg.GetProcAddress(advapi, "RegOpenKeyExW".to_unsafe)
+  close_fn = LibWslReg.GetProcAddress(advapi, "RegCloseKey".to_unsafe)
+  enum_fn = LibWslReg.GetProcAddress(advapi, "RegEnumKeyExW".to_unsafe)
+  query_fn = LibWslReg.GetProcAddress(advapi, "RegQueryValueExW".to_unsafe)
+  return [] of Distro if open_fn.address == 0 || close_fn.address == 0 || enum_fn.address == 0 || query_fn.address == 0
+
+  reg_open = com(Proc(UInt64, UInt16*, UInt32, UInt32, UInt64*, Int32), open_fn)
+  reg_close = com(Proc(UInt64, Int32), close_fn)
+  reg_enum = com(Proc(UInt64, UInt32, UInt16*, UInt32*, Void*, Void*, Void*, Void*, Int32), enum_fn)
+  reg_query = com(Proc(UInt64, UInt16*, Void*, UInt32*, Void*, UInt32*, Int32), query_fn)
+
+  root = 0_u64
+  return [] of Distro if reg_open.call(HKEY_CURRENT_USER, wide("Software\\Microsoft\\Windows\\CurrentVersion\\Lxss").to_unsafe, 0_u32, KEY_READ, pointerof(root)) != 0
+
+  default_guid = read_string(reg_query, root, "DefaultDistribution") || ""
+  found = [] of Distro
+  name_buf = Slice(UInt16).new(256, 0_u16)
+  i = 0_u32
+  loop do
+    name_len = 256_u32
+    rc = reg_enum.call(root, i, name_buf.to_unsafe, pointerof(name_len), null, null, null, null)
+    break if rc == ERROR_NO_MORE || rc != 0
+    i += 1
+    sub_name = from_wide(name_buf.to_unsafe, name_len.to_i)
+    sub = 0_u64
+    next if reg_open.call(root, wide(sub_name).to_unsafe, 0_u32, KEY_READ, pointerof(sub)) != 0
+    state = read_dword(reg_query, sub, "State")
+    name = read_string(reg_query, sub, "DistributionName")
+    flags = read_dword(reg_query, sub, "Flags") || 0_u32
+    reg_close.call(sub)
+    next unless state == 1_u32 && name && !name.empty? && !internal_distro?(name)
+    is_default = !default_guid.empty? && sub_name.downcase == default_guid.downcase
+    version = flags & 8_u32 != 0 ? 2 : 1
+    found << Distro.new(name, is_default, version)
+  end
+  reg_close.call(root)
+
+  first = found.select { |d| d.default }
+  rest = found.reject { |d| d.default }.sorted_by { |d| d.name.downcase }
+  first + rest
+end
+
+pub def default_distro : String?
+  list = installed_distros
+  d = list[0]?
+  d ? d.name : nil
+end
+
+def read_string(query : Proc(UInt64, UInt16*, Void*, UInt32*, Void*, UInt32*, Int32), key : UInt64, value : String) : String?
+  kind = 0_u32
+  bytes = 1024_u32
+  buf = Slice(UInt16).new(512, 0_u16)
+  rc = query.call(key, wide(value).to_unsafe, null, pointerof(kind), buf.to_unsafe.as(Void*), pointerof(bytes))
+  return nil if rc != 0 || kind != REG_SZ || bytes < 2_u32
+  units = bytes.to_i // 2
+  units -= 1 if units > 0 && buf[units - 1] == 0_u16
+  from_wide(buf.to_unsafe, units)
+end
+
+def read_dword(query : Proc(UInt64, UInt16*, Void*, UInt32*, Void*, UInt32*, Int32), key : UInt64, value : String) : UInt32?
+  kind = 0_u32
+  data = 0_u32
+  bytes = 4_u32
+  rc = query.call(key, wide(value).to_unsafe, null, pointerof(kind), pointerof(data).as(Void*), pointerof(bytes))
+  rc == 0 && kind == REG_DWORD ? data : nil
+end

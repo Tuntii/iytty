@@ -1,0 +1,107 @@
+# The WSL distribution picker fits in the window at every size and answers keys and mouse clicks.
+
+@[Unsafe("draws into memory through a pointer")]
+module test/picker_test
+
+import iytty/picker::*
+import iytty/settings::{Settings}
+import iytty/shapes::{Canvas}
+import iytty/wsl::{Distro}
+import test/helper::*
+
+def sample : Array(Distro)
+  [Distro.new("Ubuntu", true, 2), Distro.new("Debian", false, 2), Distro.new("Arch", false, 1)]
+end
+
+def lay(pk : Picker, w : Int32, h : Int32, k : Float64 = 1.0, text : String = "") : Picker
+  pk.lay(Settings.read(text) { |n| nil }, k, w, h) { |s| (s.size * 7 * k).to_i }
+  pk
+end
+
+{1.0, 1.5, 2.0}.each do |k|
+  { {280, 120}, {500, 320}, {1112, 638} }.each do |size|
+    {[] of Distro, sample}.each do |list|
+      w = (size[0] * k).to_i
+      h = (size[1] * k).to_i
+      pk = lay(Picker.new(list), w, h, k)
+      b = pk.box
+      expect b.x >= 0 && b.y >= 0 && b.x + b.w <= w && b.y + b.h <= h, "#{size} at #{k}: #{b}"
+      expect pk.button.x >= b.x && pk.button.x + pk.button.w <= b.x + b.w, "button in box"
+      expect_eq pk.over((pk.button.x + 2).to_i, (pk.button.y + 2).to_i), -1, "button hit"
+      if pk.shown > 0
+        expect pk.rows.all? { |r| r.x >= b.x && r.x + r.w <= b.x + b.w && r.y >= b.y && r.y + r.h <= b.y + b.h }, "rows in box"
+        expect_eq pk.over((pk.rows[0].x + 4).to_i, (pk.rows[0].y + 4).to_i), 0, "first row hit"
+      end
+    end
+  end
+end
+
+# Keyboard navigation and selection.
+pk = Picker.new(sample)
+expect_eq pk.at, 0, "starts at default"
+expect_eq pk.key(0x28), nil, "down stays open"
+expect_eq pk.at, 1, "moved down"
+expect_eq pk.key(0x26), nil, "up stays open"
+expect_eq pk.at, 0, "moved up"
+expect_eq pk.key(0x26), nil, "wraps to last"
+expect_eq pk.at, 2, "at last"
+expect_eq pk.key(0x32), 1, "number key 2 selects Debian"
+expect_eq pk.key(0x0D), 2, "Enter returns current"
+expect_eq pk.key(0x1B), -1, "Esc cancels"
+
+# Empty list.
+empty = Picker.new([] of Distro)
+expect_eq({empty.key(0x0D), empty.key(0x1B), empty.key(0x28)}, {-1, -1, nil}, "empty picker")
+
+# Drawing produces non-empty pixels inside the box.
+lay(pk, 600, 400)
+c = Canvas.new(Pointer(UInt32).malloc(600_u64 * 400), 600, 600, 400)
+said = [] of String
+pk.draw(c) { |s, x, y, w, colour| said << s }
+expect said.includes?("Open WSL"), "title drawn"
+expect said.includes?("1  Ubuntu (default)"), "default distro drawn"
+expect said.includes?("Cancel"), "cancel drawn"
+expect_eq c.pixels[0], 0_u32, "nothing drawn outside"
+
+# Anchored dropdown menu mode (Windows Terminal-style profile menu).
+choices = [
+  Choice.new("Windows PowerShell", "Shell", "powershell.exe -NoLogo"),
+  Choice.new("Command Prompt", "Shell", "cmd.exe"),
+  Choice.new("Ubuntu-24.04", "WSL 2", "", true, "Ubuntu-24.04", true),
+]
+dd = Picker.new(choices, {280.0, 46.0}, false)
+lay(dd, 1112, 638)
+expect dd.dropdown?, "is dropdown"
+expect dd.box.y >= 46 && dd.box.x + dd.box.w <= 1112 && dd.box.y + dd.box.h <= 638, "dropdown anchored below top bar"
+expect_eq dd.over((dd.rows[2].x + 4).to_i, (dd.rows[2].y + 4).to_i), 2, "wsl row hit"
+picked_choice = dd.choice_at(2)
+expect_eq(picked_choice ? picked_choice.distro : nil, "Ubuntu-24.04", "choice_at distro")
+
+# Only one row is highlighted (at), never a second grey hovered row.
+dd.at = 2
+dd.hot = 0
+dc = Canvas.new(Pointer(UInt32).malloc(1112_u64 * 638), 1112, 1112, 638)
+dd.draw(dc) { |s, x, y, w, colour| nil }
+r0 = dd.rows[0]
+r2 = dd.rows[2]
+expect_eq dc.pixels[(r0.y + 4).to_i * 1112 + (r0.x + 12).to_i], 0xFF262626_u32, "non-selected row has no grey hover"
+expect_eq dc.pixels[(r2.y + 4).to_i * 1112 + (r2.x + 12).to_i], 0xFFF0323C_u32, "selected row is red"
+
+# Anchored above bottom bar when tabs are at bottom.
+dd_bot = Picker.new(choices, {280.0, 592.0}, true)
+lay(dd_bot, 1112, 638)
+expect dd_bot.box.y + dd_bot.box.h <= 592, "dropdown anchored above bottom bar"
+
+# Scrolling a long list.
+many = (1..12).map { |i| Choice.new("Distro #{i}", "WSL 2", "", true, "d#{i}") }.to_a
+long_dd = Picker.new(many, {300.0, 46.0}, false)
+lay(long_dd, 800, 600)
+expect_eq long_dd.shown, 9, "shows at most 9 rows"
+long_dd.scroll(-2)
+expect_eq long_dd.offset, 2, "scrolls down"
+long_dd.scroll(1)
+expect_eq long_dd.offset, 1, "scrolls up"
+expect_eq long_dd.at, 2, "the chosen row stays in sight"
+long_dd.scroll(-2)
+lay(long_dd, 800, 600)
+expect_eq({long_dd.offset, long_dd.at}, {3, 3}, "the next frame does not scroll back")

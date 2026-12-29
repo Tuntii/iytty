@@ -91,6 +91,8 @@ pub KEYS = [
   {"scroll-bar-color", "", ""},
   {"shell", SHELL, "What runs in the first tab, if iytty is not told what to, and in each other tab and pane."},
   {"start-folder", "", "Where it starts; without this in the folder iytty is started in, and then in that of the pane you are in."},
+  {"wsl-distro", "", "Which Linux distribution (WSL) to open when none is named; without this the default one."},
+  {"wsl-start-folder", "", "Where a new WSL tab or pane begins when not in another's folder, such as ~ or /home/me."},
   {"history", "10000", "Lines kept above the screen of each pane, from 0 to 1000000."},
   {"bell", "flash", "When a program rings: flash on the taskbar if you are elsewhere, sound, or both as flash, sound; or off."},
   {"notifications", "on", "Shows what a program tells you (OSC 9 and 777) as one of Windows' notifications, unless you are there; off: it does not."},
@@ -148,6 +150,8 @@ pub class Settings
   getter shell : String = SHELL
   # Empty: none.
   getter start_folder : String = ""
+  getter wsl_distro : String = ""
+  getter wsl_start_folder : String = ""
   getter history : Int32 = 10_000
   getter flash : Bool = true
   getter sound : Bool = false
@@ -359,6 +363,12 @@ pub class Settings
       nil
     when "start-folder"
       @start_folder = v.strip('"')
+      nil
+    when "wsl-distro"
+      @wsl_distro = v.strip('"')
+      nil
+    when "wsl-start-folder"
+      @wsl_start_folder = v.strip('"')
       nil
     when "history" then number(key, v, 0.0, 1_000_000.0) { |n| @history = n.round.to_i }
     when "bell"

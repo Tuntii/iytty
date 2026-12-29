@@ -73,14 +73,17 @@ If something does not work, [docs/help.md](docs/help.md) may have it.
 
 ## Use
 
-`iytty` runs PowerShell, or the shell in your settings. `iytty vim notes.txt` runs that instead,
+`iytty` runs PowerShell, or the shell in your settings. `iytty --wsl` opens your default Linux
+distribution (or `iytty --wsl Debian` for a specific one), `iytty vim notes.txt` runs that instead,
 and `iytty --version` says which iytty it is. A program without a folder in its name is looked for
 in Windows' own folders and in `PATH`; one in the folder you are in needs `.\` before it, as in
 PowerShell.
 
 | | |
 |---|---|
-| New tab | Ctrl+Shift+T, or the +: your shell, in the folder of the tab in front |
+| New tab | Ctrl+Shift+T, or the +: your shell, or the same distribution beside a WSL tab, in the folder of the tab in front |
+| New WSL tab | Click the ⌄ button next to +, Ctrl+Shift+L, or middle-click +; Ctrl+Shift+P or right-click + to choose a distribution |
+| Split with WSL | Alt+Shift+L, or Shift+Enter in the WSL chooser |
 | Close a tab | its ×, or the middle button, or Ctrl+Shift+W in its only pane; the last one closes the window. If a program runs there, iytty asks first: Enter closes, Esc does not |
 | Another tab | Ctrl+Tab, Ctrl+Shift+Tab; the left Ctrl and Alt with 1 to 8, and 9 for the last |
 | Move a tab | drag it to its new place |
@@ -189,10 +192,10 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
   `scrollback.iyi` is the packed history, `reflow.iyi` wraps rows to another width,
   `width.iyi` has the width of each character, `keys.iyi` what keys send, `palette.iyi` the
   colours, `links.iyi` finds addresses, `themes.iyi` those of the themes, `ink.iyi` puts letters on them, `settings.iyi`
-  reads the settings file, `edit.iyi` changes a line of it, `options.iyi` lists the settings by pages, `page.iyi` is the screen for them, `field.iyi` a line one types there, `shortcuts.iyi` its keys, `command.iyi` finds what to run and what to call it. `bar.iyi` is
+  reads the settings file, `edit.iyi` changes a line of it, `options.iyi` lists the settings by pages, `page.iyi` is the screen for them, `field.iyi` a line one types there, `shortcuts.iyi` its keys, `command.iyi` finds what to run and what to call it, `wsl.iyi` parses WSL commands and POSIX folders, `picker.iyi` is the WSL chooser. `bar.iyi` is
   the title bar, `panes.iyi` how a tab is divided, `question.iyi` the box in which iytty asks, `scroll.iyi` knows how far down a scroll bar is, `find.iyi` looks for text and is the box for that, `reader.iyi` goes through the text as a screen reader does, `things.iyi` lists what else is in the window for one, `shapes.iyi` draws round things, the heart too, `mood.iyi` knows its face and `motion.iyi` how it moves.
 - `iytty/win/`: `driver.iyi` exchanges messages with the console driver, `host.iyi` starts the
-  shell and hands its calls to the core, `font.iyi` gets the letters from DirectWrite and
+  shell and hands its calls to the core, `wsl.iyi` reads installed WSL distributions from the registry, `font.iyi` gets the letters from DirectWrite and
   emoji from Direct2D, `names.iyi` writes the names in the bar, `renderer.iyi` puts frames
   together in memory, `shadow.iyi` is the window's shadow, `store.iyi` finds the settings file,
   writes it and notices when it changes, `version.iyi` says the version, `crash.iyi` what went wrong if iytty itself did, `tabs.iyi` answers the shells of all panes by turns, `view.iyi` is what the frame has of one, `access.iyi` answers screen readers,
@@ -322,8 +325,9 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
 
 - There are 30 panes at most, in all tabs. Panes cannot be moved to another tab.
 - A program in a window with panes cannot size it.
-- Before it closes a pane, a tab or the window, iytty asks if a program runs there. It does not
-  see what runs inside of `wsl` or on the other side of `ssh`; `ssh` itself counts as a program.
+- Before it closes a pane, a tab or the window, iytty asks if a program runs there. For `wsl`,
+  it sees full-screen programs on the alternate screen and commands marked with OSC 133; for `ssh`,
+  `ssh` itself counts as a program.
 - PowerShell does not tell Windows which folder it is in; iytty reads it off its usual prompt,
   `PS C:\Users>`. With another prompt its tab shows no folder, and a new tab opens where the
   shell was started, unless the prompt tells of it (OSC 9;9 or 7).

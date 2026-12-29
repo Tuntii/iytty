@@ -8,6 +8,7 @@ import iytty/bar::{Bar, Label, Part}
 import iytty/find::{Find}
 import iytty/options::{Row}
 import iytty/page::{Page, Hit, FACES, caps}
+import iytty/picker::{Picker}
 import iytty/question::{Area, Question}
 
 pub enum Kind
@@ -52,7 +53,7 @@ pub class Thing
 
   # Whether keys can go to it.
   pub def keyed? : Bool
-    @kind.text? || @kind.field? || @kind.item? || @kind.switch? || @kind.number? || @kind.choice? || @up == BOX
+    @kind.text? || @kind.field? || @kind.item? || @kind.switch? || @kind.number? || @kind.choice? || @up == BOX || @id == PICKER_CANCEL
   end
 end
 
@@ -68,16 +69,21 @@ pub EXIT     =  5_u64
 pub PAGE     =  6_u64
 pub FIND     =  8_u64
 # Its buttons, in the order of `Find#buttons`.
-pub SEEK     =  9_u64
-pub BOX      = 16_u64
+pub SEEK          =   9_u64
+pub MENU          =  12_u64
+pub PICKER        =  13_u64
+pub PICKER_CANCEL =  14_u64
+PICKER_NOTE       =  15_u64
+pub BOX           =  16_u64
 # Those of a question, as `Question#buttons`, and its lines.
 pub ANSWER   = 17_u64
 LINES        = 32_u64
 # On the settings' screen: the list of pages, what is below, and with this bit what is on a page.
-PAGES        = 64_u64
-pub OPEN     = 65_u64
-pub UNDO     = 66_u64
-NOTE         = 67_u64
+PAGES           =  64_u64
+pub OPEN        =  65_u64
+pub UNDO        =  66_u64
+NOTE            =  67_u64
+pub PICKER_ITEM = 128_u64
 SET          = 1_u64 << 60
 # The part that takes a row back.
 pub CLEAR    = 0xFFFFE
@@ -106,7 +112,7 @@ pub def in_bar(b : Bar, ids : Array(UInt64)) : Array(Thing)
     c = b.spots.find { |o| o.part.close? && o.tab == s.tab }
     all << Thing.new(t.id + 1, t.id, Kind::Button, "Close #{l.name}", Area.new(c.x, c.y, c.w, c.h)) if c
   end
-  [{Part::Plus, PLUS, "New tab"}, {Part::Minimize, MINIMIZE, "Minimize"}, {Part::Maximize, MAXIMIZE, b.zoomed ? "Restore" : "Maximize"}, {Part::Exit, EXIT, "Close"}].each do |p|
+  [{Part::Plus, PLUS, "New tab"}, {Part::Menu, MENU, "Open profile menu"}, {Part::Minimize, MINIMIZE, "Minimize"}, {Part::Maximize, MAXIMIZE, b.zoomed ? "Restore" : "Maximize"}, {Part::Exit, EXIT, "Close"}].each do |p|
     s = b.spots.find { |o| o.part == p[0] }
     all << Thing.new(p[1], WINDOW, Kind::Button, p[2], Area.new(s.x, s.y, s.w, s.h)) if s
   end
@@ -133,6 +139,32 @@ pub def in_question(q : Question) : Array(Thing)
   q.said.each_with_index { |s, i| all << Thing.new(LINES + i.to_u64, BOX, Kind::Words, s, q.box) }
   q.names.each_with_index { |s, i| all << Thing.new(ANSWER + i.to_u64, BOX, Kind::Button, s, q.buttons[i]? || NOWHERE) }
   all
+end
+
+pub def in_picker(pk : Picker) : Array(Thing)
+  title = pk.dropdown? ? "Profiles" : (pk.choices.empty? ? "No WSL distribution found" : "Open WSL")
+  all = [Thing.new(PICKER, WINDOW, Kind::List, title, pk.box)]
+  all[0].about = pk.note
+  if !pk.dropdown? && pk.choices.empty?
+    all << Thing.new(PICKER_NOTE, PICKER, Kind::Words, "Run wsl --install in a terminal to add one.", pk.box)
+  end
+  # All of them, also those that are scrolled away or were not drawn yet: the keys may be there.
+  pk.choices.each_with_index do |ch, i|
+    r = i < pk.offset ? nil : pk.rows[i - pk.offset]?
+    item = Thing.new(PICKER_ITEM + i.to_u64, PICKER, Kind::Item, ch.default ? "#{ch.name} (default)" : ch.name, r || NOWHERE)
+    item.about = ch.tag
+    item.on = i == pk.at
+    item.place = {i + 1, pk.choices.size}
+    all << item
+  end
+  unless pk.dropdown?
+    all << Thing.new(PICKER_CANCEL, PICKER, Kind::Button, pk.choices.empty? ? "Close" : "Cancel", pk.button)
+  end
+  all
+end
+
+pub def focus_in_picker(pk : Picker) : UInt64
+  pk.choices.empty? ? PICKER_CANCEL : PICKER_ITEM + pk.at.to_u64
 end
 
 # A page (row -1), a row (part -1), or a part of one.
