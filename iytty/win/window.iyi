@@ -81,6 +81,7 @@ lib ::LibIytty
   # In ms, or INFINITE: the user wants no cursor to blink.
   fun GetCaretBlinkTime : UInt32
   fun GetDoubleClickTime : UInt32
+  fun GetDriveTypeW(root : UInt16*) : UInt32
 end
 
 @[Link("dwmapi")]
@@ -1388,7 +1389,8 @@ pub class Window
       all << Choice.new(program(@s.shell), "Default", @s.shell)
     end
     all << Choice.new("Windows PowerShell", "Shell", SHELL)
-    all << Choice.new("PowerShell", "Shell", "pwsh.exe -NoLogo") if command_available?("pwsh.exe")
+    pwsh = (places("pwsh.exe", path) || [] of String).find { |p| file_exists?(p) }
+    all << Choice.new("PowerShell", "Shell", "\"#{pwsh}\" -NoLogo") if pwsh
     all << Choice.new("Command Prompt", "Shell", "cmd.exe")
     if git_bash = git_bash_path
       all << Choice.new("Git Bash", "Shell", "\"#{git_bash}\" -i -l")
@@ -1399,19 +1401,20 @@ pub class Window
     all
   end
 
+  # Not on another computer: for one that is off Windows waits, and the window with it.
   def file_exists?(path : String) : Bool
+    # DRIVE_REMOTE
+    return false if path.starts_with?("\\\\") || LibIytty.GetDriveTypeW(wide("#{path[0, 2]}\\").to_unsafe) == 4
     kind = LibC.GetFileAttributesW(wide(path).to_unsafe)
     kind != -1 && kind & 0x10 == 0
   end
 
-  def command_available?(exe : String) : Bool
-    path = (Program.env("PATH") || "").split(";")
-    all = places(exe, path)
-    !all.nil? && all.any? { |p| file_exists?(p) }
+  # The folders in PATH.
+  def path : Array(String)
+    (Program.env("PATH") || "").split(";")
   end
 
   def git_bash_path : String?
-    path = (Program.env("PATH") || "").split(";")
     candidates = [] of String
     (places("git.exe", path) || [] of String).each do |p|
       root = git_root(p)
