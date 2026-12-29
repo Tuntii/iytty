@@ -85,6 +85,13 @@ pub def no_distro(line : String) : String?
   "there is no WSL distribution \"#{name}\""
 end
 
+# Whether that command line opens a shell in WSL 1.
+pub def wsl_1?(line : String) : Bool
+  return false unless wsl?(line) && wsl_runs?(line)
+  name = (wsl_distro(line) || default_distro || "").downcase
+  installed_distros.any? { |d| d.version == 1 && d.name.downcase == name }
+end
+
 def read_string(query : Proc(UInt64, UInt16*, Void*, UInt32*, Void*, UInt32*, Int32), key : UInt64, value : String) : String?
   kind = 0_u32
   bytes = 1024_u32

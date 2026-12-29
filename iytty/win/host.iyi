@@ -14,7 +14,7 @@ import iytty/command::{address_folder, called, folder?, program, prompt_folder, 
 import iytty/console::{Console, Reply, INPUT}
 import iytty/mood::{Mood, Face, Mark}
 import iytty/win/driver::*
-import iytty/win/wsl::{default_distro, no_distro}
+import iytty/win/wsl::{default_distro, no_distro, wsl_1?}
 import iytty/wsl::{linux_folder, wsl?, wsl_distro}
 
 lib ::LibHost
@@ -79,7 +79,9 @@ pub class Host
   pub def self.start(command : String, cols : Int32, rows : Int32, folder : String? = nil, clusters : Clusters = Clusters.new) : Host | ConsoleError
     missing = no_distro(command)
     return ConsoleError.new(missing) if missing
-    d = Driver.open
+    # WSL 1 tells consoles apart by the process that serves them: a second one of iytty's would get
+    # no text, and its keys and its shell would go to the first.
+    d = Driver.open(apart: wsl_1?(command))
     return d if d.is_a?(ConsoleError)
     p = d.spawn(command, folder)
     # The folder may be gone.
@@ -332,7 +334,8 @@ pub class Host
   # then their calls want answers.
   pub def begin_close : Nil
     signal_closing
-    @close_by = Time.monotonic.total_milliseconds + CLOSE_MS
+    # The kernel of WSL 1 tells its programs once wsl has ended, and iytty cannot tell wsl.
+    @close_by = Time.monotonic.total_milliseconds + (@driver.lent? ? 0 : CLOSE_MS)
   end
 
   # Ends the programs that have not ended by themselves in time.
