@@ -20,7 +20,8 @@ A line of your settings file cannot be used. The message says which one and what
 all other lines count. Correct it and save, and the message is gone. [Settings](settings.md) has
 every name and what it takes.
 
-To begin anew, close iytty and delete `%APPDATA%\iytty\settings.txt`. Ctrl+, makes a new one.
+To begin anew, close iytty and delete `%APPDATA%\iytty\settings.txt`. Ctrl+, pressed twice makes a
+new one.
 
 ## Another shell starts than the one I chose
 

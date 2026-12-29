@@ -136,7 +136,7 @@ module test/tabs_test
 
   # A program that does not want to end has five seconds; the others do not wait for it.
   code = "import ctypes as c,time; f=c.WINFUNCTYPE(c.c_int,c.c_uint)(lambda e: time.sleep(60) or 1); c.windll.kernel32.SetConsoleCtrlHandler(f,1); print('hazir',flush=True); time.sleep(60)"
-  h = Host.start("python.exe -c \"#{code}\"", 60, 20)
+  h = python? ? Host.start("python.exe -c \"#{code}\"", 60, 20) : nil
   if h.is_a?(Host)
     tabs.add(h)
     see(tabs, h, "hazir", "Python")
@@ -242,4 +242,9 @@ module test/tabs_test
   sleep 200
   puts "handles: #{before}, after 20 more consoles #{handles}"
   expect handles < before + 10, "consoles leave #{handles - before} handles behind"
+
+  # Nor does one whose program is not there leave any.
+  before = handles
+  20.times { expect Host.start("iytty-no-such-program.exe", 60, 20).is_a?(ConsoleError), "a program that is not there" }
+  expect handles < before + 10, "failed starts leave #{handles - before} handles behind"
 {% end %}

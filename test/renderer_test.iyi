@@ -466,4 +466,13 @@ module test/renderer_test
       expect d.nil?, "two panes, seed #{seed}, step #{step}: #{d}"
     end
   end
+
+  # A short pane shows the first lines of a note rather than clipping the top.
+  nr1 = Renderer.new(window, 96_u32, font)
+  nr2 = Renderer.new(window, 96_u32, font)
+  nr1.note = ["first line", "second line", "third line", "fourth line"]
+  nr2.note = ["first line", "second line"]
+  frame(nr1, "")
+  frame(nr2, "")
+  expect_eq difference(nr1, nr2), nil, "short pane keeps the first lines of a note"
 {% end %}
