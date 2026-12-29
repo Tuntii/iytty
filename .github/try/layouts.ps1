@@ -17,7 +17,7 @@ foreach ($k in 0..($Count - 1)) {
     & 'C:\Program Files\LLVM\bin\clang.exe' -c shaken.s -o nul 2>&1 | Select-String 'shaken.s:(\d+)' | Select-Object -First 12 | ForEach-Object { $n = [int]$_.Matches[0].Groups[1].Value; "BAD $_ => $((Get-Content shaken.s -TotalCount $n)[-1])" }
     throw 'clang'
   }
-  [IO.File]::WriteAllText("$PWD\link.cmd", "@$link`r`n")
+  [IO.File]::WriteAllText("$PWD\link.cmd", "@$($link.Replace('%', '%%'))`r`n")
   cmd /c link.cmd
   if ($LASTEXITCODE) { throw 'link' }
   Move-Item -Force $What "$here/$(if ($What -eq 'stream') { 'out' } else { "out-$What" })/$Name-$k.exe"
