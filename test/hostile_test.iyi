@@ -74,7 +74,29 @@ LETTERS = ['a', 'b', ' ', ' ', 'ş', '漢', '\t', '\u{1}', '🙂']
 end
 
 {% if flag?(:win32) %}
+  import std/dir::{Dir}
+  import std/file::{File}
+  import github.com/tuntii/kilim/kilim/win32::{wide}
+  import iytty/settings::{Settings}
   import iytty/win/host::{Host}
+  import iytty/win/store::{Store}
+
+  @[Link("kernel32")]
+  lib ::LibHostile
+    fun SetEnvironmentVariableW(name : UInt16*, value : UInt16*) : Int32
+  end
+
+  # ---- A theme by the name of a device ----
+
+  home = "#{Dir.tempdir}\\iytty-hostile-#{Time.monotonic.total_milliseconds.to_i64}"
+  LibHostile.SetEnvironmentVariableW(wide("APPDATA").to_unsafe, wide(home).to_unsafe)
+  Dir.mkdir_p("#{home}\\iytty\\themes")
+  # Reading from a serial port waits for as long as nothing comes; from nul it is only empty.
+  File.write("#{home}\\iytty\\settings.txt", "theme = nul\n")
+  s = Store.new.read
+  File.delete("#{home}\\iytty\\settings.txt")
+  ["#{home}\\iytty\\themes", "#{home}\\iytty", home].each { |f| Dir.delete(f) }
+  expect_eq (s || Settings.new).problems, ["settings.txt, line 1: there is no theme \"nul\""], "a device is no theme"
 
   # ---- Calls of more than 2 GB ----
 
