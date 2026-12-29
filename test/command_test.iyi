@@ -2,7 +2,7 @@
 
 module test/command_test
 
-import iytty/command::{address_folder, command, git_root, parts, places, program, called, prompt_folder, SHELL}
+import iytty/command::{address_folder, command, drive, git_root, parts, places, program, called, prompt_folder, SHELL}
 import test/helper::*
 
 [
@@ -67,6 +67,11 @@ home = "C:\\Users\\ada"
   {"", "/home/ada/poise", {"Ubuntu", "poise"}, "a POSIX folder"},
   {"", "/", {"Ubuntu", "/"}, "the POSIX root"},
 ].each { |c| expect_eq called(c[0], c[1] == "/home/ada/poise" || c[1] == "/" ? "Ubuntu" : "cmd", c[1], home), c[2], c[3] }
+{
+  "C:\\a" => "C:", "c:/a b" => "c:", "Z:" => "Z:", "\\\\?\\C:\\a" => "C:", "//?/D:/a" => "D:", "\\\\.\\C:\\" => "C:", "\\??\\C:\\a" => "C:",
+  "a\\b" => "", "\\a" => "", "" => "", "\\\\wsl.localhost\\Ubuntu\\home" => "", "\\\\WSL$\\Ubuntu" => "", "//wsl.localhost/Ubuntu" => "",
+  "\\\\pc\\share" => nil, "//pc/share" => nil, "/\\pc\\share" => nil, "\\\\?\\UNC\\pc\\share" => nil, "\\\\?\\GLOBALROOT\\Device" => nil, "\\??\\UNC\\pc\\share" => nil, "\\\\wsl.localhost.pc\\a" => nil,
+}.each { |path, want| expect_eq drive(path), want, "the drive of #{path}" }
 expect_eq [called("a\u{200F}b\u{FEFF}", "cmd", nil, home), called("", "cmd", "C:\\a\u{202E}b", home), called("👨\u{200D}👩", "cmd", nil, home)],
   [{"ab", ""}, {"cmd", "ab"}, {"👨\u{200D}👩", ""}], "only what shows"
 [

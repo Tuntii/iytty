@@ -11,7 +11,7 @@ import std/time::{Time}
 import github.com/tuntii/kilim/kilim/win32::*
 import iytty/bar::{Label, Part}
 import iytty/panes::{Node, Side}
-import iytty/command::{git_root, places, program, SHELL}
+import iytty/command::{drive, git_root, places, program, SHELL}
 import iytty/console::{Console}
 import iytty/find::{Find}
 import iytty/input::*
@@ -427,7 +427,7 @@ pub class Window
     line = @s.lines["start-folder"]?
     folder = start_folder
     # FILE_ATTRIBUTE_DIRECTORY; -1: there is nothing of that name.
-    if line && folder
+    if line && folder && near?(folder)
       kind = LibC.GetFileAttributesW(wide(folder).to_unsafe)
       wrong = wrong + ["#{FILE}, line #{line}: there is no folder \"#{folder}\""] if kind == -1 || kind & 0x10 == 0
     end
@@ -1418,10 +1418,17 @@ pub class Window
     all
   end
 
-  # Not on another computer: for one that is off Windows waits, and the window with it.
-  def file_exists?(path : String) : Bool
+  # Whether a path is on this computer: for another one that is off Windows waits, and the window
+  # with it.
+  def near?(path : String) : Bool
+    d = drive(path)
     # DRIVE_REMOTE
-    return false if path.starts_with?("\\\\") || LibIytty.GetDriveTypeW(wide("#{path[0, 2]}\\").to_unsafe) == 4
+    d ? d.empty? || LibIytty.GetDriveTypeW(wide("#{d}\\").to_unsafe) != 4 : false
+  end
+
+  def file_exists?(path : String) : Bool
+    # Not in WSL either, which would start for it.
+    return false if path.starts_with?("\\\\") || !near?(path)
     kind = LibC.GetFileAttributesW(wide(path).to_unsafe)
     kind != -1 && kind & 0x10 == 0
   end
