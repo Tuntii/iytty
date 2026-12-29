@@ -66,7 +66,7 @@ expect in_picker(long).any? { |t| t.id == focus_in_picker(long) }, "before it is
 expect_eq long.key(0x26), nil, "to the last row"
 long.lay(Settings.new, 1.0, 600, 300) { |s| s.size * 7 }
 all = in_picker(long)
-expect_eq told(all)[0], "0>13 List Profiles (No WSL installed)", "what is said below"
+expect_eq told(all)[0], "0>13 List Profiles (Click/Enter: tab   Shift: split\nNo WSL installed)", "what is said below"
 expect_eq all.count { |t| t.kind.item? }, 12, "all rows"
 expect_eq all.select { |t| t.kind.item? && t.at.w > 0 }.map { |t| t.name }, Array(String).new(long.shown) { |i| "Shell #{12 - long.shown + i}" }, "those that are seen"
 

@@ -28,8 +28,10 @@ end
       expect b.x >= 0 && b.y >= 0 && b.x + b.w <= w && b.y + b.h <= h, "#{size} at #{k}: #{b}"
       expect pk.button.x >= b.x && pk.button.x + pk.button.w <= b.x + b.w, "button in box"
       expect_eq pk.over((pk.button.x + 2).to_i, (pk.button.y + 2).to_i), -1, "button hit"
+      expect_eq pk.shown > 0, !list.empty?, "a row to choose in #{size} at #{k}"
       if pk.shown > 0
         expect pk.rows.all? { |r| r.x >= b.x && r.x + r.w <= b.x + b.w && r.y >= b.y && r.y + r.h <= b.y + b.h }, "rows in box"
+        expect pk.rows[-1].y + pk.rows[-1].h <= pk.button.y, "rows above the button in #{size} at #{k}"
         expect_eq pk.over((pk.rows[0].x + 4).to_i, (pk.rows[0].y + 4).to_i), 0, "first row hit"
       end
     end
@@ -62,6 +64,9 @@ expect said.includes?("Open WSL"), "title drawn"
 expect said.includes?("1  Ubuntu (default)"), "default distro drawn"
 expect said.includes?("Cancel"), "cancel drawn"
 expect_eq c.pixels[0], 0_u32, "nothing drawn outside"
+said.clear
+lay(pk, 280, 120).draw(c) { |s, x, y, w, colour| said << s }
+expect_eq({said.includes?("Open WSL"), said.includes?("3  Arch")}, {false, true}, "the chosen row, not the title, where there is room for one")
 
 # Anchored dropdown menu mode (Windows Terminal-style profile menu).
 choices = [
@@ -86,6 +91,13 @@ r0 = dd.rows[0]
 r2 = dd.rows[2]
 expect_eq dc.pixels[(r0.y + 4).to_i * 1112 + (r0.x + 12).to_i], 0xFF262626_u32, "non-selected row has no grey hover"
 expect_eq dc.pixels[(r2.y + 4).to_i * 1112 + (r2.x + 12).to_i], 0xFFF0323C_u32, "selected row is red"
+
+# A note comes below the hint, not in its place.
+noted = lay(Picker.new(choices, {280.0, 46.0}, false, "No WSL installed (run: wsl --install)"), 1112, 638)
+feet = [] of Tuple(String, Float64)
+noted.draw(dc) { |s, x, y, w, colour| feet << {s, y} }
+expect_eq feet[-2, 2].map { |f| f[0] }, ["Click/Enter: tab   Shift: split", "No WSL installed (run: wsl --install)"], "both are said"
+expect feet[-2][1] > noted.rows[-1].y + noted.rows[-1].h && feet[-1][1] >= feet[-2][1] + 20 && feet[-1][1] + 10 <= noted.box.y + noted.box.h, "one below the other, in the box: #{feet}"
 
 # Anchored above bottom bar when tabs are at bottom.
 dd_bot = Picker.new(choices, {280.0, 592.0}, true)
