@@ -2147,9 +2147,17 @@ pub class Window
     clip(text)
   end
 
+  def open_clipboard? : Bool
+    5.times do |i|
+      return true if LibWin.OpenClipboard(@hwnd) != 0
+      sleep 5 if i < 4
+    end
+    false
+  end
+
   def clip(text : String) : Nil
     w = wide(text.gsub("\r\n", "\n").gsub("\n", "\r\n"))
-    return if LibWin.OpenClipboard(@hwnd) == 0
+    return unless open_clipboard?
     LibWin.EmptyClipboard
     mem = LibWin.GlobalAlloc(GMEM_MOVEABLE, (w.size * 2).to_u64)
     p = LibWin.GlobalLock(mem).as(UInt16*)
@@ -2163,7 +2171,7 @@ pub class Window
   end
 
   def paste : Nil
-    return if LibWin.OpenClipboard(@hwnd) == 0
+    return unless open_clipboard?
     text = ""
     mem = LibWin.GetClipboardData(CF_UNICODETEXT)
     p = mem.address == 0 ? null : LibWin.GlobalLock(mem)
