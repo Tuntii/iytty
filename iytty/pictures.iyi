@@ -1,0 +1,214 @@
+# Pictures in the text. One is cut into tiles of two cells, and each has a number, as the
+# characters of clusters.iyi have: so it scrolls, goes to the history, is written over and is
+# cleared as an emoji is, and nothing else has to know of it.
+
+@[Unsafe("reads and writes pixels through pointers; what a program sends is checked before")]
+module iytty/pictures
+
+import std/gc::{GC}
+import std/math::{Math}
+import iytty/ink::{Ink}
+
+# The numbers of tiles begin here. The history has room for those below 0x140000.
+pub TILE = 0x120000_u32
+MOST = 131_072
+# What the pixels of all pictures may take, in bytes: the oldest go first.
+ROOM = 67_108_864_i64
+# Of one picture, in pixels.
+pub LARGEST = 16_777_216
+
+pub def tile?(cp : UInt32) : Bool
+  cp >= TILE && cp < TILE + MOST
+end
+
+class Picture
+  getter first : Int32
+  getter count : Int32
+  getter bytes : Int64
+  getter pixels : UInt32*
+
+  def initialize(@first : Int32, @count : Int32, @bytes : Int64, @pixels : UInt32*)
+  end
+end
+
+pub class Pictures
+  # In bytes, what the pixels take.
+  getter size : Int64 = 0_i64
+
+  def initialize
+    @tiles = [] of Ink
+    @all = [] of Picture
+    @none = Ink.new(0, 0, 0, 0, Pointer(UInt8).new(0_u64), true)
+  end
+
+  # Keeps a picture of w x h pixels for cells of that size. The number of its first tile, how many
+  # are in a row and how many rows there are; nil if there is no room.
+  # shortcut: numbers are never used again, 72 pictures as large as a window of 120x30 have them
+  # all; use those of pictures that are nowhere in the history any more.
+  pub def add(from : UInt32*, stride : Int32, w : Int32, h : Int32, cell_w : Int32, cell_h : Int32) : Tuple(UInt32, Int32, Int32)?
+    wide = 2 * cell_w
+    across = (w + wide - 1) // wide
+    down = (h + cell_h - 1) // cell_h
+    n = across.to_i64 * down
+    bytes = n * wide * cell_h * 4
+    return nil if n <= 0 || @tiles.size + n > MOST || bytes > ROOM
+    while @size + bytes > ROOM
+      drop
+    end
+    # All zeros is clear.
+    to = Pointer(UInt32).malloc((bytes // 4).to_u64)
+    each = wide * cell_h
+    h.times do |y|
+      row = to + (y // cell_h * across * each + y % cell_h * wide)
+      across.times { |k| (row + k * each).copy_from(from + (y * stride + k * wide), Math.min(wide, w - k * wide)) }
+    end
+    first = @tiles.size
+    n.to_i.times { |i| @tiles << Ink.new(0, 0, wide, cell_h, (to + i * each).as(UInt8*), true) }
+    @all << Picture.new(first, n.to_i, bytes, to)
+    @size += bytes
+    {TILE + first, across, down}
+  end
+
+  # The oldest one's pixels go; its cells stay empty.
+  def drop : Nil
+    p = @all.shift
+    p.count.times { |i| @tiles[p.first + i] = @none }
+    GC.free(p.pixels.as(Void*))
+    @size -= p.bytes
+  end
+
+  # A tile as ink for two cells of that size, which may be another one now.
+  pub def tile(cp : UInt32, cell_w : Int32, cell_h : Int32) : Ink
+    i = (cp - TILE).to_i
+    made = i < @tiles.size ? @tiles[i] : @none
+    w = 2 * cell_w
+    return made if made.h == 0 || (made.w == w && made.h == cell_h)
+    from = made.bytes.as(UInt32*)
+    to = Pointer(UInt32).malloc((w * cell_h).to_u64)
+    cell_h.times { |y| w.times { |x| to[y * w + x] = from[y * made.h // cell_h * made.w + x * made.w // w] } }
+    Ink.new(0, 0, w, cell_h, to.as(UInt8*), true)
+  end
+
+  @tiles : Array(Ink)
+  @all : Array(Picture)
+  @none : Ink
+end
+
+# Reads a picture in sixels, the way of DEC's VT340: columns of six pixels, one colour at a time.
+# Left out: colours by hue (HLS) and pixels that are not square.
+pub class Sixel
+  # As far as something was drawn or the picture says that it goes.
+  getter w : Int32 = 0
+  getter h : Int32 = 0
+  getter pixels : UInt32*
+  # How many pixels a row in `pixels` has; nothing is drawn beyond.
+  getter stride : Int32
+
+  def initialize(@stride : Int32)
+    @most = LARGEST // @stride
+    @pixels = Pointer(UInt32).new(0_u64)
+    @colours = StaticArray(UInt32, 256).new(0xFF000000_u32)
+    @args = StaticArray(Int32, 5).new(0)
+  end
+
+  # Takes what is a picture's from i on; answers where it ends or something else comes.
+  pub def read(p : UInt8*, i : Int32, n : Int32) : Int32
+    while i < n
+      b = p[i]
+      return i if b == 0x1B || b == 0x18 || b == 0x1A
+      i &+= 1
+      if b >= 0x30 && b <= 0x3B && @op != 0
+        if b == 0x3B
+          @count = Math.min(@count + 1, 4)
+          @args[@count] = 0
+        elsif b < 0x3A
+          @args[@count] = Math.min(@args[@count], 99_999) * 10 + (b - 0x30)
+        end
+        next
+      end
+      done if @op != 0
+      case b
+      when 0x3F..0x7E then draw(b.to_i - 0x3F)
+      when 0x24       then @x = 0
+      when 0x2D
+        @x = 0
+        @y = Math.min(@y + 6, @most)
+      when 0x21, 0x22, 0x23
+        @op = b
+        @count = 0
+        @args[0] = 0
+      end
+    end
+    i
+  end
+
+  # The numbers of ! (how often what comes next is there), " (the picture's size) or # (a colour).
+  def done : Nil
+    case @op
+    when 0x21 then @times = Math.max(@args[0], 1)
+    when 0x22
+      if @count >= 3
+        @w = Math.max(@w, Math.min(@args[2], @stride))
+        @h = Math.max(@h, Math.min(@args[3], @most))
+        room(@h)
+      end
+    when 0x23
+      @colour = @args[0] & 255
+      if @count == 4 && @args[1] == 2
+        r, g, b = {@args[2], @args[3], @args[4]}.map { |c| (Math.min(c, 100) * 255 // 100).to_u32 }
+        @colours[@colour] = 0xFF000000_u32 | r << 16 | g << 8 | b
+      end
+    end
+    @op = 0_u8
+  end
+
+  def draw(bits : Int32) : Nil
+    to = Math.min(@x.to_i64 + @times, @stride.to_i64).to_i
+    @times = 1
+    if bits != 0 && @x < to && @y + 6 <= @most
+      room(@y + 6)
+      c = @colours[@colour]
+      6.times do |k|
+        next if bits >> k & 1 == 0
+        row = @pixels + (@y + k) * @stride
+        x = @x
+        while x < to
+          row[x] = c
+          x &+= 1
+        end
+        @h = Math.max(@h, @y + k + 1)
+      end
+      @w = Math.max(@w, to)
+    end
+    @x = to
+  end
+
+  # At least so many rows.
+  def room(rows : Int32) : Nil
+    return if rows <= @rows
+    rows = Math.min(Math.max(rows, 2 * @rows), @most)
+    more = Pointer(UInt32).malloc(rows.to_u64 * @stride)
+    more.copy_from(@pixels, @rows * @stride) if @rows > 0
+    free
+    @pixels = more
+    @rows = rows
+  end
+
+  pub def free : Nil
+    GC.free(@pixels.as(Void*)) if @rows > 0
+    @rows = 0
+  end
+
+  # How many rows there may be, and there are.
+  @most : Int32
+  @rows : Int32 = 0
+  @x : Int32 = 0
+  @y : Int32 = 0
+  @times : Int32 = 1
+  @colour : Int32 = 0
+  @colours : StaticArray(UInt32, 256)
+  # The command whose numbers come: ! " # or 0.
+  @op : UInt8 = 0_u8
+  @args : StaticArray(Int32, 5)
+  @count : Int32 = 0
+end

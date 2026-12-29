@@ -12,6 +12,7 @@ import github.com/tuntii/kilim/kilim/win32::{com, slot, release, null, guid, poi
 import iytty/cell::*
 import iytty/clusters::{Clusters, cluster?}
 import iytty/ink::{Cover, Ink, Shades}
+import iytty/pictures::{tile?}
 import iytty/palette::{TEXT}
 import iytty/settings::{Settings, FONTS, MIN_POINTS, MAX_POINTS}
 
@@ -419,6 +420,7 @@ pub class Font
     end
     return @pieces[(cp - PIECES).to_i] if cp >= PIECES
     key = cp | (attr & (BOLD | ITALIC | WIDE)) << 21
+    return clusters.pictures.tile(cp, @cell_w, @cell_h) if tile?(cp)
     known = @others[key]?
     return known if known
     forget if @kept > OTHERS_MAX

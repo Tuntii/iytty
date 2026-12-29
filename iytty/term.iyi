@@ -12,6 +12,7 @@ import iytty/cell::*
 import iytty/clusters::{Clusters, MAX_MARKS, MAX_PARTS, cluster?}
 import iytty/links::{Links, LONGEST, ON, address, find}
 import iytty/palette::{COLOURS, TEXT, BACK, light?, POINTER, POINTER_TEXT}
+import iytty/pictures::{Sixel}
 import iytty/screen::{Screen, Saved, ASCII}
 import iytty/scrollback::{Scrollback, put_char}
 import iytty/utf8::{character, copy, length}
@@ -786,6 +787,8 @@ pub class Term
         @text << p[to]
         to &+= 1
       end
+    elsif @state.dcs? && (s = @sixel)
+      to = s.read(p, i, n)
     end
     return to if to > i
     byte(p[i])
@@ -809,6 +812,8 @@ pub class Term
         @state = State::Ground
       elsif @text.size < MAX_TEXT
         @text << b
+        # Only numbers before the q: what comes is a picture.
+        @sixel = Sixel.new((cols - @s.x) * cell_size[0]) if b == 'q'.ord && @state.dcs? && @text.all? { |c| c == b || (c >= 0x30 && c <= 0x3B) }
       end
     when State::Skip
       if b == 0x1B
@@ -1348,6 +1353,7 @@ pub class Term
     when 'P'.ord
       @state = State::Dcs
       @text.clear
+      @sixel = nil
     when 'X'.ord, '^'.ord, '_'.ord
       @state = State::Skip
     when '('.ord, ')'.ord, '*'.ord, '+'.ord, '#'.ord, '%'.ord, ' '.ord
@@ -1624,9 +1630,34 @@ pub class Term
     @copied = String.build { |io| raw.each_char { |c| io << c } } if good && !raw.empty?
   end
 
+  # What a picture's pixels are measured by, if there is no window too.
+  def cell_size : Tuple(Int32, Int32)
+    @cell[0] > 0 ? @cell : {10, 20}
+  end
+
+  # Puts a picture at the cursor, which ends in its last row and its first column. Rows that do
+  # not fit below scroll. Answers how many columns it takes.
+  def show(from : UInt32*, stride : Int32, w : Int32, h : Int32) : Int32
+    placed = @clusters.pictures.add(from, stride, w, h, cell_size[0], cell_size[1])
+    return 0 unless placed
+    first, across, down = placed
+    x = @s.x
+    down.times do |r|
+      index if r > 0
+      across.times { |k| @s.put(x + 2 * k, first + r * across + k, true, 0_u32, 0_u32, 0_u32) if x + 2 * k + 2 <= cols }
+    end
+    @s.wrap_next = false
+    2 * across
+  end
+
   # DECRQSS: how characters are written, the region that scrolls and the cursor's shape,
   # each as the sequence that sets it.
   def dcs : Nil
+    if s = @sixel
+      @sixel = nil
+      show(s.pixels, s.stride, s.w, s.h) if s.w > 0 && s.h > 0
+      return s.free
+    end
     return known if @text.size >= 2 && @text[0] == '+'.ord && @text[1] == 'q'.ord
     return unless @text.size >= 2 && @text[0] == '$'.ord && @text[1] == 'q'.ord
     asked = String.build { |io| (2...@text.size).each { |i| io << @text[i].to_i.chr } }
@@ -1805,8 +1836,8 @@ pub class Term
     when 'X'.ord then @s.wrap_next = false; @s.erase(@s.y, @s.x, @s.x + n, blank)
     when 'Z'.ord then tab(-n)
     when 'b'.ord then repeat(n)
-    # 21 is for the margins: tmux uses them only then. 22 is for colours.
-    when 'c'.ord then answer("\e[?62;21;22c") if arg(0) == 0
+    # 21 is for the margins: tmux uses them only then. 4 is for sixels, 22 for colours.
+    when 'c'.ord then answer("\e[?62;4;21;22c") if arg(0) == 0
     when 'd'.ord then place(@s.x - (@origin ? @s.left : 0), n - 1)
     when 'g'.ord
       @tabs[@s.x] = false if arg(0) == 0
@@ -2149,6 +2180,8 @@ pub class Term
   @string_state : State = State::Ground
   @designate : UInt8 = 0_u8
   @text : Array(UInt8) = [] of UInt8
+  # A picture under way.
+  @sixel : Sixel? = nil
   # A UTF-8 character under way: bytes to come, bits so far, its least valid value.
   @need : Int32 = 0
   @cp : Int32 = 0

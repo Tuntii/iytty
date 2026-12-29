@@ -6,6 +6,7 @@ module iytty/clusters
 
 import std/text
 import std/unicode::{Unicode}
+import iytty/pictures::{Pictures, tile?}
 
 FIRST = 0x110000_u32
 # Marks on one character; more are dropped.
@@ -21,6 +22,9 @@ pub def cluster?(cp : UInt32) : Bool
 end
 
 pub class Clusters
+  # What the numbers past those of characters stand for.
+  getter pictures : Pictures = Pictures.new
+
   def initialize
     @texts = [] of String
     @numbers = {} of String => UInt32
@@ -31,16 +35,19 @@ pub class Clusters
 
   # What a cell's number stands for.
   pub def text(cp : UInt32) : String
+    return " " if tile?(cp)
     cluster?(cp) ? @texts[(cp - FIRST).to_i] : cp.to_i.chr.to_s
   end
 
   # The same without its marks.
   pub def letter(cp : UInt32) : UInt32
+    return 32_u32 if tile?(cp)
     cluster?(cp) ? @letters[(cp - FIRST).to_i] : cp
   end
 
   # Its last mark, or itself.
   pub def last(cp : UInt32) : Int32
+    return 32 if tile?(cp)
     (cluster?(cp) ? @lasts[(cp - FIRST).to_i] : cp).to_i
   end
 
