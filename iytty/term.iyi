@@ -1053,6 +1053,7 @@ pub class Term
     end
     to = @s.write(p, i, n, @attr, @fg, @bg)
     return i if to == i
+    @open = -1
     @last = last(p, to)
     if @s.x == @s.limit
       @s.x -= 1
@@ -1135,6 +1136,8 @@ pub class Term
     w = cp < 0x300 ? 1 : width(cp)
     return combine(cp) if w == 0
     @last = cp
+    # The cursor may come back to that place, but not the character before it.
+    @open = -1
     lay(cp.to_u32, w, w, @attr, @fg, @bg)
     @open = here if flag?(cp)
   end
