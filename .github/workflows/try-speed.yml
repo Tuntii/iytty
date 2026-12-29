@@ -1,4 +1,4 @@
-# Next to Ghostty's: a change of this file, pushed, runs it. Ghostty's two programs are cached.
+# Next to Ghostty: a change of this file, pushed, runs it. Its two programs are cached. Try 4.
 name: try-speed
 on:
   push:
