@@ -73,7 +73,7 @@ module test/store_test
     # FILE_ATTRIBUTE_REPARSE_POINT
     expect_eq({File.read(real), LibC.GetFileAttributesW(wide(path).to_unsafe) & 0x400}, {"font-size = 14\n", 0x400}, "what it leads to is changed")
   else
-    puts "no links here"
+    leave_out("no links here")
   end
 
   # The user's own themes.

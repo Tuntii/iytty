@@ -2,6 +2,7 @@
 
 module test/helper
 
+import std/process::{Process, ProcessResult}
 import std/slice::{Bytes}
 import iytty/term::{Term, Place}
 import iytty/cell::*
@@ -16,6 +17,22 @@ pub def expect_eq(got : T, want : U, what : String) : Nil forall T, U
   return if got == want
   puts "FAIL: #{what}\n  got  #{got.inspect}\n  want #{want.inspect}"
   exit 1
+end
+
+# Says what this machine does not have for a part of a test. GitHub's have all of it, and there
+# nobody would see this: `iyi test` shows nothing of a test that passes.
+pub def leave_out(what : String) : Nil
+  expect Program.env("GITHUB_ACTIONS").nil?, what
+  puts what
+end
+
+# Whether there is a Python. Windows has a python.exe that only names its Store. Not asked on
+# iytty's console: a mistake there must not look like no Python.
+pub def python? : Bool
+  r = Process.run("python.exe", ["-c", "print('iytty-ok')"])
+  there = r.is_a?(ProcessResult) && r.stdout.strip == "iytty-ok"
+  leave_out("no Python here") unless there
+  there
 end
 
 # A terminal of that size that was sent text.
