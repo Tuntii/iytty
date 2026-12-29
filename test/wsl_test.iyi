@@ -43,6 +43,7 @@ expect_eq wsl_in_folder("wsl.exe --distribution Ubuntu -- ls ~", "/home/me"), "w
 expect_eq wsl_in_folder("wsl.exe --distribution-id {1} --exec ls", "/a b"), "wsl.exe --distribution-id {1} --cd \"/a b\" --exec ls", "keeps an option and its value together"
 expect_eq wsl_in_folder("wsl.exe --cd /tmp", "/home/me"), "wsl.exe --cd /tmp", "keeps existing --cd"
 expect_eq wsl_in_folder("wsl.exe ~ -d Debian", "/home/me"), "wsl.exe ~ -d Debian", "keeps ~"
+["--list", "-l -v", "--status", "--shutdown", "-t Debian", "--install -d Debian"].each { |o| expect_eq wsl_in_folder("wsl.exe #{o}", "~"), "wsl.exe #{o}", "#{o} opens no shell" }
 
 # CLI --wsl flag.
 [
@@ -54,6 +55,8 @@ expect_eq wsl_in_folder("wsl.exe ~ -d Debian", "/home/me"), "wsl.exe ~ -d Debian
   {"--wsl -d Debian --cd /tmp", "", "wsl.exe -d Debian --cd /tmp"},
   {"--wsl --cd /tmp", "Ubuntu", "wsl.exe -d Ubuntu --cd /tmp"},
   {"--wsl -d Debian", "Ubuntu", "wsl.exe -d Debian"},
+  {"--wsl --list -v", "Ubuntu", "wsl.exe --list -v"},
+  {"--wsl -u root ls --list", "Ubuntu", "wsl.exe -d Ubuntu -u root ls --list"},
   {"powershell.exe", "", nil},
   {"--version", "", nil},
 ].each { |args, fallback, want| expect_eq wsl_cli(args, fallback), want, "#{args} (#{fallback})" }
