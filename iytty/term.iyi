@@ -1228,7 +1228,8 @@ pub class Term
       @s.x = margin if @newline
       index
     when 0x0D
-      move(margin, @s.y)
+      @s.x = margin
+      @s.wrap_next = false
     when 0x0E then use_sets(@sets, true)
     when 0x0F then use_sets(@sets, false)
     when 0x1B
@@ -1772,7 +1773,8 @@ pub class Term
     when 'X'.ord then @s.wrap_next = false; @s.erase(@s.y, @s.x, @s.x + n, blank)
     when 'Z'.ord then tab(-n)
     when 'b'.ord then repeat(n)
-    when 'c'.ord then answer("\e[?62;22c") if arg(0) == 0
+    # 21 is for the margins: tmux uses them only then. 22 is for colours.
+    when 'c'.ord then answer("\e[?62;21;22c") if arg(0) == 0
     when 'd'.ord then place(@s.x - (@origin ? @s.left : 0), n - 1)
     when 'g'.ord
       @tabs[@s.x] = false if arg(0) == 0
