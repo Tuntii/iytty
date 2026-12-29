@@ -160,6 +160,7 @@ function Saved([string]$key) { (Get-Content $file -Encoding utf8 | Where-Object 
 [Reader]::Press(0x11, 0xBC); Start-Sleep 1
 Check 'the settings' (Focused) 'Colours, ListItem'
 Check 'their pages' (@((Named 'Settings').FindAll('Children', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' ') 'Colours Text Cursor Window Title bar Heart Panes Shell Keys'
+[void][Reader]::Take(); [Reader]::Press(0x11, 0x10, 0x4C); Start-Sleep -Milliseconds 700; $heard = [Reader]::Take(); Hears 'a note is seen there and told' ($null -ne (Named $none) -and $heard.Contains("said $none")) $heard
 (Chosen (Named 'Text')).Select(); Start-Sleep -Milliseconds 700; Check 'another page' "$((Chosen (Named 'Text')).Current.IsSelected), $(Focused)" 'True, Text, ListItem'
 $v = (Named 'Size').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern); [void][Reader]::Take()
 $v.SetValue('14'); Start-Sleep -Milliseconds 700; Check 'a number' "$($v.Current.Value), $(Focused), $(Saved 'font-size')" '14, Size, Spinner, font-size = 14'

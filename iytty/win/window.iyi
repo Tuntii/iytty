@@ -829,6 +829,13 @@ pub class Window
   end
 
   def draw : Nil
+    page = front_page
+    note = @renderer.said
+    # It would be seen only after the settings. What is wrong with them they tell themselves.
+    if page && !note.empty? && note != @told
+      page.wrong = note.join(" ")
+      @renderer.note = [] of String
+    end
     # One that moves is seen.
     if look != @seen || !blinks?
       @blink_from = now
