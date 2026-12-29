@@ -5,7 +5,7 @@ src,seed,out=sys.argv[1],int(sys.argv[2]),sys.argv[3]
 r=random.Random(seed); n=0; o=[]
 # `.7E.proc` is read as a number.
 number=re.compile(r'(?<![\w.$@?"])\.(?=[0-9][0-9A-F][\w.$@?])')
-data=re.compile(r'\s*\.(ascii|asciz|string|file|ident|cv_\w+)\b')
+data=re.compile(r'\s*\.(ascii|asciz|string|file|ident)\b')
 for l in open(src,encoding='utf-8',errors='surrogateescape'):
     if not data.match(l): l=number.sub('q.',l)
     if re.match(r'\s*\.def\s',l):
