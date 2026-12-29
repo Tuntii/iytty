@@ -14,7 +14,7 @@ import iytty/command::{address_folder, called, folder?, program, prompt_folder, 
 import iytty/console::{Console, Reply, INPUT}
 import iytty/mood::{Mood, Face, Mark}
 import iytty/win/driver::*
-import iytty/win/wsl::{default_distro}
+import iytty/win/wsl::{default_distro, no_distro}
 import iytty/wsl::{linux_folder, wsl?, wsl_distro}
 
 lib ::LibHost
@@ -77,6 +77,8 @@ pub class Host
   property chosen : Bool = false
 
   pub def self.start(command : String, cols : Int32, rows : Int32, folder : String? = nil, clusters : Clusters = Clusters.new) : Host | ConsoleError
+    missing = no_distro(command)
+    return ConsoleError.new(missing) if missing
     d = Driver.open
     return d if d.is_a?(ConsoleError)
     p = d.spawn(command, folder)

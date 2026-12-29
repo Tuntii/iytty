@@ -6,7 +6,7 @@ module iytty/win/wsl
 import std/slice::{Slice}
 import github.com/tuntii/kilim/kilim/win32::{com, from_wide, null, wide}
 import iytty/win/store::{SYSTEM}
-import iytty/wsl::{Distro, internal_distro?}
+import iytty/wsl::{Distro, internal_distro?, wsl?, wsl_distro, wsl_runs?}
 
 @[Link("kernel32")]
 lib ::LibWslReg
@@ -71,6 +71,18 @@ pub def default_distro : String?
   list = installed_distros
   d = list[0]?
   d ? d.name : nil
+end
+
+# Why that command line cannot open a shell in WSL, or nil. wsl.exe would say so too, but it ends
+# with that, and its window before anybody has read it.
+pub def no_distro(line : String) : String?
+  return nil unless wsl?(line) && wsl_runs?(line)
+  name = wsl_distro(line)
+  return nil if name && internal_distro?(name)
+  all = installed_distros
+  return "No WSL distribution installed. Run: wsl --install" if all.empty?
+  return nil if name.nil? || all.any? { |d| d.name.downcase == name.downcase }
+  "there is no WSL distribution \"#{name}\""
 end
 
 def read_string(query : Proc(UInt64, UInt16*, Void*, UInt32*, Void*, UInt32*, Int32), key : UInt64, value : String) : String?
