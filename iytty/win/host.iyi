@@ -134,9 +134,9 @@ pub class Host
     @waited = false if asks && !@asked
     @asked = true if asks
     # Cygwin's shells wait for keys in a way of their own that no call tells of.
-    # wsl always waits for keys itself, but a shell in it may mark its commands with OSC 133;C.
-    # One that has ended leaves its last mark behind.
-    waits = if @console.term.commands && wsl?
+    # wsl itself always waits for keys, or with WSL 1 never does: only the marks of a shell in it
+    # (OSC 133;C) tell. One that has ended leaves its last mark behind.
+    waits = if wsl?
               !@console.term.command_active || @console.term.alternate?
             else
               asks || @console.term.alternate? || (!@asked && @console.clients.all? { |c| c.app == app })
@@ -162,7 +162,8 @@ pub class Host
   pub def running : Array(String)
     own = @chosen ? shell : nil
     names = @console.clients.map { |c| c.app == own ? "" : program("\"#{c.app}\"") }
-    others = names.select { |n| !n.empty? && !shell?(n) }
+    # The kernel of WSL 1 comes to the console under this name, besides wsl.
+    others = names.select { |n| !n.empty? && n != "system" && !shell?(n) }
     return others unless others.empty?
     if wsl? && (@console.term.command_active || @console.term.alternate?)
       return [@wsl_name.empty? ? "wsl" : @wsl_name]
