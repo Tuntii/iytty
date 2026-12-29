@@ -973,6 +973,8 @@ pub class Console
 
   def attempt(w : Waiting) : Reply?
     return records(w) if w.number == 4
+    # Nothing is read yet: a program may leave there how much its last read got.
+    set32(w.body, 16, 0_u32)
     if @interrupted.includes?(w.id)
       drop(w)
       return Reply.new(ALERTED)
