@@ -90,8 +90,9 @@ The themes that come with iytty:
 
 Put a file into the folder `themes` next to the settings, say
 `%APPDATA%\iytty\themes\mine.txt`, and write `theme = mine`. It has the settings of the table
-above, without `theme`, and those of [the bar](#title-bar-and-tabs). What it leaves out is as in the theme `iytty`. A theme of yours goes
-before one of iytty's with the same name. It is read again when you save it, too.
+above, without `theme`, and those of [the bar](#title-bar-and-tabs). What it leaves out is as in the
+theme `iytty`. A theme of yours goes before one of iytty's with the same name. It is read again when
+you save it, too.
 
 ## Transparency
 
@@ -110,8 +111,9 @@ With an opacity below 1, letters are smoothed in grey: ClearType, which smooths 
 needs to know what is behind a letter. Drawing takes as long as before.
 
 The blur is Windows' own and not the same everywhere. Windows 10 blurs what is behind. Windows
-11 (22H2 and later) uses its "acrylic", which is stronger and becomes a plain grey when the window is not in front, when a laptop saves power, or where
-transparency effects are off in Windows' settings.
+11 (22H2 and later) uses its "acrylic", which is stronger and becomes a plain grey when the window
+is not in front, when a laptop saves power, or where transparency effects are off in Windows'
+settings.
 
 ## Text
 
@@ -231,7 +233,8 @@ changes, more or fewer characters fit.
 | `confirm-close` | `on` | Before a pane, a tab or the window closes, iytty asks if a program would be cut off by that: one that a shell started, a command of the shell's own that takes long, or what iytty was told to run if that is no shell. A shell at its prompt closes at once. `off`: everything does. |
 | `confirm-paste` | `on` | Before several lines are pasted, iytty shows them and asks: the program takes the end of each for Enter, so a shell runs them. It does not ask where a program told it that it can tell a paste from typing (bracketed paste), as vim and bash do. `off`: it never asks. |
 
-`shell` and `start-folder` are for the next tab or pane; the rest is for open ones too.
+`shell`, `start-folder`, `wsl-distro` and `wsl-start-folder` are for the next tab or pane; the rest
+is for open ones too.
 
 ## Keys
 

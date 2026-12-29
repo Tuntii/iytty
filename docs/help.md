@@ -30,7 +30,10 @@ path, in quotes if there are blanks in it:
 
     shell = "C:\Program Files\Git\bin\bash.exe" -i -l
 
-For Linux on Windows you can click the **⌄** button next to **+**, press **Ctrl+Shift+L** for a WSL tab, **Ctrl+Shift+P** (or right-click **+**) to choose a distribution, run `iytty --wsl`, or set `shell = wsl.exe` (or `shell = wsl.exe -d Debian`).
+For Linux on Windows (WSL) in each new tab, set `shell = wsl.exe`, or `shell = wsl.exe -d Debian`
+for one distribution. For a single tab, click the arrow next to the **+**, or press
+**Ctrl+Shift+L**; **Ctrl+Shift+P** lets you choose a distribution. `iytty --wsl` opens a window
+with it.
 
 ## WSL tabs do not show the Linux folder or the heart
 
