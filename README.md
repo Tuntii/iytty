@@ -82,7 +82,8 @@ PowerShell.
 | | |
 |---|---|
 | New tab | Ctrl+Shift+T, or the +: your shell, or the same distribution beside a WSL tab, in the folder of the tab in front |
-| New WSL tab | Click the ⌄ button next to +, Ctrl+Shift+L, or middle-click +; Ctrl+Shift+P or right-click + to choose a distribution |
+| New tab with another shell | the arrow next to the +: PowerShell, Command Prompt, Git Bash and each Linux distribution (WSL), those that are installed. Click one, or press its number, or Enter on it; with Shift it opens in a pane |
+| New WSL tab | Ctrl+Shift+L, or the middle button on the +; Ctrl+Shift+P or right click on the + to choose a distribution |
 | Split with WSL | Alt+Shift+L, or Shift+Enter in the WSL chooser |
 | Close a tab | its ×, or the middle button, or Ctrl+Shift+W in its only pane; the last one closes the window. If a program runs there, iytty asks first: Enter closes, Esc does not |
 | Another tab | Ctrl+Tab, Ctrl+Shift+Tab; the left Ctrl and Alt with 1 to 8, and 9 for the last |
@@ -118,8 +119,8 @@ reads keys, as PowerShell does, or that asks for whole keys: with
 of it, inside of `wsl` and `ssh` too, or with mode 9001.
 
 A program that asks for the mouse gets its clicks, drags and wheel; with Shift held they
-stay iytty's, as in the table: a link opens with Ctrl, Shift and click there. On the alternate screen of a program that does not ask, the
-wheel sends arrow keys, three a notch.
+stay iytty's, as in the table: a link opens with Ctrl, Shift and click there. On the alternate
+screen of a program that does not ask, the wheel sends arrow keys, three a notch.
 
 At `cmd`'s prompt, F7 lists the lines typed before: the arrow keys choose one, Enter runs it,
 Left or Right takes it to change it, Esc closes the list. `doskey` macros work.
@@ -185,22 +186,39 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
 
 ## Parts
 
-- `iytty/`: the core, which knows no operating system. `console.iyi` answers the programs'
-  calls, `line.iyi` edits the line being typed, `input.iyi` queues keys and the mouse,
-  `codepage.iyi` turns text to and from UTF-8. `term.iyi` reads the escape sequences,
-  `screen.iyi` is the grid, `clusters.iyi` has the characters too long for one cell,
-  `scrollback.iyi` is the packed history, `reflow.iyi` wraps rows to another width,
-  `width.iyi` has the width of each character, `keys.iyi` what keys send, `palette.iyi` the
-  colours, `links.iyi` finds addresses, `themes.iyi` those of the themes, `ink.iyi` puts letters on them, `settings.iyi`
-  reads the settings file, `edit.iyi` changes a line of it, `options.iyi` lists the settings by pages, `page.iyi` is the screen for them, `field.iyi` a line one types there, `shortcuts.iyi` its keys, `command.iyi` finds what to run and what to call it, `wsl.iyi` parses WSL commands and POSIX folders, `picker.iyi` is the WSL chooser. `bar.iyi` is
-  the title bar, `panes.iyi` how a tab is divided, `question.iyi` the box in which iytty asks, `scroll.iyi` knows how far down a scroll bar is, `find.iyi` looks for text and is the box for that, `reader.iyi` goes through the text as a screen reader does, `things.iyi` lists what else is in the window for one, `shapes.iyi` draws round things, the heart too, `mood.iyi` knows its face and `motion.iyi` how it moves.
-- `iytty/win/`: `driver.iyi` exchanges messages with the console driver, `host.iyi` starts the
-  shell and hands its calls to the core, `wsl.iyi` reads installed WSL distributions from the registry, `font.iyi` gets the letters from DirectWrite and
-  emoji from Direct2D, `names.iyi` writes the names in the bar, `renderer.iyi` puts frames
-  together in memory, `shadow.iyi` is the window's shadow, `store.iyi` finds the settings file,
-  writes it and notices when it changes, `version.iyi` says the version, `crash.iyi` what went wrong if iytty itself did, `tabs.iyi` answers the shells of all panes by turns, `view.iyi` is what the frame has of one, `access.iyi` answers screen readers,
-  `window.iyi` is the window and its one thread. `iytty.res` is `assets/iytty.ico` as the
-  linker takes it, made by `rc iytty.rc`.
+- `iytty/`: the core, which knows no operating system.
+  - Programs: `console.iyi` answers their calls, `line.iyi` edits the line being typed, `macros.iyi`
+    has the macros of `doskey`, `input.iyi` queues keys and the mouse, `keys.iyi` has what keys
+    send, and `kitty.iyi` what they send by kitty's protocol. `codepage.iyi` turns text to and from
+    UTF-8, and `utf8.iyi` reads that.
+  - Text: `term.iyi` reads the escape sequences, `screen.iyi` is the grid and `cell.iyi` one cell of
+    it, `clusters.iyi` has the characters too long for one, `width.iyi` the width of each.
+    `scrollback.iyi` is the packed history, `reflow.iyi` wraps rows to another width, `links.iyi`
+    finds addresses, `find.iyi` looks for text and is the box for that, `reader.iyi` goes through
+    the text as a screen reader does.
+  - Looks: `palette.iyi` has the colours, `themes.iyi` those of the themes, `ink.iyi` puts letters
+    on them. `shapes.iyi` draws round things, the heart too, `mood.iyi` knows its face and
+    `motion.iyi` how it moves.
+  - The window's parts: `bar.iyi` is the title bar, `panes.iyi` how a tab is divided, `scroll.iyi`
+    knows how far down a scroll bar is, `question.iyi` is the box in which iytty asks, `picker.iyi`
+    the menu of shells and the WSL chooser, `field.iyi` a line one types in. `things.iyi` lists for
+    a screen reader what is there besides the text.
+  - Settings: `settings.iyi` reads the file, `edit.iyi` changes a line of it, `shortcuts.iyi` has
+    iytty's own keys, `options.iyi` lists the settings by pages, `page.iyi` is the screen for them.
+  - What to run: `command.iyi` finds it and what to call it, `wsl.iyi` reads and makes the command
+    lines of WSL and knows Linux folders.
+- `iytty/win/`: Windows.
+  - The console: `driver.iyi` exchanges messages with the console driver, `host.iyi` starts the
+    shell and hands its calls to the core, `tabs.iyi` answers the shells of all panes by turns.
+  - The window: `window.iyi` is the window and its one thread, `renderer.iyi` puts frames together
+    in memory, `view.iyi` is what the frame has of one pane, `shadow.iyi` the window's shadow.
+    `font.iyi` gets the letters from DirectWrite and emoji from Direct2D, `names.iyi` writes the
+    names in the bar.
+  - The rest of Windows: `store.iyi` finds the settings file, writes it and notices when it changes,
+    `wsl.iyi` reads the installed distributions from the registry, `access.iyi` answers screen
+    readers, `notice.iyi` shows notifications, `taskbar.iyi` fills the button in the taskbar,
+    `version.iyi` says the version, and `crash.iyi` what went wrong if iytty itself did.
+  - `iytty.res` is `assets/iytty.ico` as the linker takes it, made by `rc iytty.rc`.
 
 ## Measured
 
@@ -325,9 +343,13 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
 
 - There are 30 panes at most, in all tabs. Panes cannot be moved to another tab.
 - A program in a window with panes cannot size it.
-- Before it closes a pane, a tab or the window, iytty asks if a program runs there. For `wsl`,
-  it sees full-screen programs on the alternate screen and commands marked with OSC 133; for `ssh`,
-  `ssh` itself counts as a program.
+- Before it closes a pane, a tab or the window, iytty asks if a program runs there. Of `ssh` it
+  sees only `ssh` itself, and that counts as one.
+- What runs inside of WSL iytty cannot see. A shell there may tell of its folder and its commands
+  (OSC 7 and 133), and [a few
+  lines](docs/help.md#wsl-tabs-do-not-show-the-linux-folder-or-the-heart) in `~/.bashrc` make `bash`
+  do so. Without them the tab does not show the Linux folder, the heart stays as at the prompt, and
+  iytty asks before it closes only while a program fills the screen.
 - PowerShell does not tell Windows which folder it is in; iytty reads it off its usual prompt,
   `PS C:\Users>`. With another prompt its tab shows no folder, and a new tab opens where the
   shell was started, unless the prompt tells of it (OSC 9;9 or 7).

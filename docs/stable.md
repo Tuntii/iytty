@@ -5,7 +5,7 @@ says what that is.
 
 ## The settings file
 
-- **Every name in [settings.md](settings.md)** stays, and so do the values it takes and what they
+- **Every name in [the settings](settings.md)** stays, and so do the values it takes and what they
   mean. New settings and new values may come.
 - **The keys without the file** stay, all those in [the table](settings.md#keys). An action that
   is new may take keys that went to programs before: `none` gives them back.
@@ -30,6 +30,10 @@ iytty keeps nothing anywhere else, nor in the registry.
 ## The command line
 
 - `iytty` opens your shell, `iytty` and a command runs that.
+- `iytty --wsl` opens Linux on Windows (WSL): the distribution in `wsl-distro`, or Windows' default
+  one. `iytty --wsl Debian` or `iytty --wsl=Debian` opens that one. After `--wsl` or `--wsl Debian`
+  there may be more for `wsl.exe`: its options, as in `iytty --wsl --cd /tmp`, or after a name a
+  command, as in `iytty --wsl Debian htop`.
 - `iytty --version` writes `iytty` and the version, as `iytty 1.2.3`.
 - An option that is new begins with `--`.
 
@@ -45,8 +49,8 @@ iytty keeps nothing anywhere else, nor in the registry.
 New ones follow the same rules.
 
 - The first word says what it is of: `window-`, `title-`, `tab-`, `pane-`, `heart-`, `cursor-`,
-  `selection-`, `font-`, `background-`, `scroll-`, `find-`, `key-`, `confirm-`, `wsl-`. What is of all has a name of one or
-  two words: `theme`, `shell`, `history`.
+  `selection-`, `font-`, `background-`, `scroll-`, `find-`, `key-`, `confirm-`, `wsl-`. What is of
+  all has a name of one or two words: `theme`, `shell`, `history`.
 - A colour ends with `-color`, `-background` or `-foreground`; `color0` to `color15`,
   `background` and `foreground` are the others.
 - What is there or not is `on` or `off`. `none` is no colour, or no keys. Several values have
