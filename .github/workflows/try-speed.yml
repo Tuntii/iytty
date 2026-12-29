@@ -52,10 +52,9 @@ jobs:
           mkdir out > $null
           iyi build --release bench/write.iyi -o write.exe
           iyi build --release bench/more.iyi -o more.exe
-          try { .github/try/layouts.ps1 v0.15.0 a15 4 } catch { "v0.15.0: $_"; Set-Location $env:GITHUB_WORKSPACE }
-          .github/try/layouts.ps1 v0.21.0 b21 6
-          .github/try/layouts.ps1 origin/maint/v26 c26 6
-          .github/try/layouts.ps1 origin/maint/endurance d26fix 6
+          .github/try/layouts.ps1 79c8bc0 a-readme 6
+          .github/try/layouts.ps1 v0.25.0 b-v0.25.0 6
+          .github/try/layouts.ps1 458028ea0ed3c0c3a776700cf6a8021d756954e2 c-next 6
       - uses: actions/upload-artifact@v7
         with: { name: iytty, path: "out/*\nwrite.exe\nmore.exe" }
   measure:
