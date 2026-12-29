@@ -47,8 +47,8 @@ Windows. There are no plugins or ligatures.
   select text instead.
 - **Fast.** `cat` prints 4 MB in 0.07 s, where Windows' own console takes 1.2 s. In `cmd` a
   letter is in the window 0.1 ms after its key.
-- **Colours and Unicode.** 16, 256 and 24-bit colours; bold, dim, italic, strike and
-  inverse; lines under the text of five kinds and any colour, and over it; two-cell
+- **Colours and Unicode.** 16, 256 and 24-bit colours; bold, dim, italic, strike,
+  inverse and blinking; lines under the text of five kinds and any colour, and over it; two-cell
   characters and colour emoji.
 - **Yours.** Colours, 13 themes and your own, a clear or blurred background, the font, the
   cursor, the keys: on a settings screen or in one text file, and iytty changes at once.

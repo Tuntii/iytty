@@ -25,8 +25,9 @@ pub DOTTED  = 0x1800_u32
 pub DASHED  = 0x2000_u32
 # The first cell of a line that a shell read a command from.
 pub PROMPT = 0x4000_u32
+pub BLINK  = 0x8000_u32
 # Everything there is but what a cell is half of, and links.
-pub STYLES = 0x78FF_u32
+pub STYLES = 0xF8FF_u32
 # From this bit on the number that Links has for where the text leads and the colour of the
 # line under it, or 0; 15 bits of it.
 pub LINK_AT = 16
@@ -53,6 +54,6 @@ pub struct Cell
 
   # But for the lines.
   pub def same_look?(o : Cell) : Bool
-    @fg == o.fg && @bg == o.bg && (@attr ^ o.attr) & 0xFF == 0
+    @fg == o.fg && @bg == o.bg && (@attr ^ o.attr) & (0xFF | BLINK) == 0
   end
 end

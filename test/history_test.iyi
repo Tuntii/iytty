@@ -21,7 +21,7 @@ row[1] = Cell.new(0x6F22_u32, BOLD | WIDE, PALETTE | 3, RGB | 0xFFEEDD)
 row[2] = Cell.new(0_u32, BOLD | TAIL, PALETTE | 3, RGB | 0xFFEEDD)
 row[3] = Cell.new(0x1F600_u32, WIDE, 0_u32, 0_u32)
 row[4] = Cell.new(0_u32, TAIL, 0_u32, 0_u32)
-row[6] = Cell.new(65_u32, UNDERLINE | DASHED | OVERLINE | PROMPT | 0x7ABC_u32 << LINK_AT, RGB | 0xFEDCBA, RGB | 0xFFFFFF)
+row[6] = Cell.new(65_u32, UNDERLINE | DASHED | OVERLINE | PROMPT | BLINK | 0x7ABC_u32 << LINK_AT, RGB | 0xFEDCBA, RGB | 0xFFFFFF)
 s.push(row, true)
 back = Slice(Cell).new(8, Cell.new)
 expect s.read(0_i64, back), "wrapped is kept"
