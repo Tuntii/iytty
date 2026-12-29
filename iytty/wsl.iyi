@@ -57,6 +57,9 @@ pub def wsl_tokens(line : String) : Array(String)
   all
 end
 
+# The options of wsl.exe that the next word belongs to.
+VALUED = ["-d", "--distribution", "--distribution-id", "-u", "--user", "--cd", "--shell-type"]
+
 # The distribution named with -d or --distribution in a wsl command line, or nil for the
 # default one.
 pub def wsl_distro(line : String) : String?
@@ -65,7 +68,8 @@ pub def wsl_distro(line : String) : String?
   i = 1
   while i < tokens.size
     t = tokens[i]
-    break if t == "--" || t == "-e" || t == "--exec"
+    # From there on it is the Linux command, which may have a -d of its own.
+    break if t == "--" || t == "-e" || t == "--exec" || (!t.starts_with?("-") && t != "~")
     if t == "-d" || t == "--distribution"
       name = tokens[i + 1]?
       return name && !name.empty? ? name : nil
@@ -76,7 +80,7 @@ pub def wsl_distro(line : String) : String?
       name = t[3, t.bytesize - 3]
       return name.empty? ? nil : name
     end
-    i += 1
+    i += VALUED.includes?(t) ? 2 : 1
   end
   nil
 end
@@ -122,7 +126,7 @@ pub def wsl_in_folder(cmd : String, folder : String?) : String
       insert = from
       break
     end
-    if tok == "-d" || tok == "--distribution" || tok == "-u" || tok == "--user" || tok == "--shell-type"
+    if VALUED.includes?(tok)
       while i < n && (cmd.byte_at(i) == 0x20 || cmd.byte_at(i) == 0x09)
         i += 1
       end
@@ -164,7 +168,10 @@ pub def wsl_cli(args : String, default_distro : String = "") : String?
   return nil unless s.starts_with?("--wsl ") || s.starts_with?("--wsl\t")
   rest = s[5, s.bytesize - 5].strip
   return wsl_command(fallback) if rest.empty?
-  return "wsl.exe #{rest}" if rest.starts_with?("-")
+  if rest.starts_with?("-")
+    line = "wsl.exe #{rest}"
+    return wsl_distro(line) ? line : "#{wsl_command(fallback)} #{rest}"
+  end
   name, tail = parts(rest)
   tail = tail.strip
   base = wsl_command(name.empty? ? fallback : name)

@@ -19,6 +19,9 @@ expect !wsl?("powershell.exe -NoLogo"), "not powershell"
   {"wsl.exe --cd /home/me -d Arch", "Arch"},
   {"wsl.exe -- -d not-a-distro", nil},
   {"wsl.exe -e bash -d not-a-distro", nil},
+  {"wsl.exe htop -d 10", nil},
+  {"wsl.exe -u root -d Debian ls -d x", "Debian"},
+  {"wsl.exe ~ -d Debian", "Debian"},
   {"powershell.exe -d Debian", nil},
 ].each { |line, want| expect_eq wsl_distro(line), want, line }
 
@@ -36,6 +39,8 @@ expect_eq wsl_in_folder("wsl.exe -d Ubuntu", "/home/me"), "wsl.exe -d Ubuntu --c
 expect_eq wsl_in_folder("wsl.exe -d Ubuntu htop", "/home/me"), "wsl.exe -d Ubuntu --cd /home/me htop", "places --cd before command"
 expect_eq wsl_in_folder("wsl.exe -u root -d \"Ubuntu 24.04\" htop --sort", "/home/me"), "wsl.exe -u root -d \"Ubuntu 24.04\" --cd /home/me htop --sort", "skips wsl options before command"
 expect_eq wsl_in_folder("wsl.exe -d Ubuntu -e bash -c hi", "/home/me"), "wsl.exe -d Ubuntu --cd /home/me -e bash -c hi", "places --cd before -e"
+expect_eq wsl_in_folder("wsl.exe --distribution Ubuntu -- ls ~", "/home/me"), "wsl.exe --distribution Ubuntu --cd /home/me -- ls ~", "places --cd before --"
+expect_eq wsl_in_folder("wsl.exe --distribution-id {1} --exec ls", "/a b"), "wsl.exe --distribution-id {1} --cd \"/a b\" --exec ls", "keeps an option and its value together"
 expect_eq wsl_in_folder("wsl.exe --cd /tmp", "/home/me"), "wsl.exe --cd /tmp", "keeps existing --cd"
 expect_eq wsl_in_folder("wsl.exe ~ -d Debian", "/home/me"), "wsl.exe ~ -d Debian", "keeps ~"
 
@@ -47,6 +52,8 @@ expect_eq wsl_in_folder("wsl.exe ~ -d Debian", "/home/me"), "wsl.exe ~ -d Debian
   {"--wsl=Arch", "Ubuntu", "wsl.exe -d Arch"},
   {"--wsl \"Ubuntu 24.04\" --cd ~", "", "wsl.exe -d \"Ubuntu 24.04\" --cd ~"},
   {"--wsl -d Debian --cd /tmp", "", "wsl.exe -d Debian --cd /tmp"},
+  {"--wsl --cd /tmp", "Ubuntu", "wsl.exe -d Ubuntu --cd /tmp"},
+  {"--wsl -d Debian", "Ubuntu", "wsl.exe -d Debian"},
   {"powershell.exe", "", nil},
   {"--version", "", nil},
 ].each { |args, fallback, want| expect_eq wsl_cli(args, fallback), want, "#{args} (#{fallback})" }
