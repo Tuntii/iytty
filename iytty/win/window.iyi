@@ -1188,7 +1188,7 @@ pub class Window
       return HTLEFT - 1 + 3 * above + side if side > 0 || above > 0
     end
     q = @renderer.question
-    if q && q.box.has?(p.x, p.y)
+    if q
       @over_bar = true
       return HTCLIENT
     end
