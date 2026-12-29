@@ -251,7 +251,11 @@ pub class Driver
     console = LibDriver::PseudoConsole.new
     console.reference = @reference
     # PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE; the value is the console itself.
-    return failed("UpdateProcThreadAttribute") if LibDriver.UpdateProcThreadAttribute(list, 0, 0x20016_u64, pointerof(console).as(Void*), 8_u64, null, null) == 0
+    if LibDriver.UpdateProcThreadAttribute(list, 0, 0x20016_u64, pointerof(console).as(Void*), 8_u64, null, null) == 0
+      err = failed("UpdateProcThreadAttribute")
+      LibDriver.DeleteProcThreadAttributeList(list)
+      return err
+    end
     startup = LibDriver::StartupInfoEx.new
     startup.size = sizeof(LibDriver::StartupInfoEx).to_u32
     # STARTF_USESTDHANDLES with no handles: the program must not get iytty's own.
@@ -271,6 +275,7 @@ pub class Driver
     LibDriver.CloseHandle(info.thread)
     # The programs hold it from here: the driver tells when the last is gone.
     LibDriver.CloseHandle(@reference)
+    @reference = null
     info.process
   end
 
@@ -434,6 +439,8 @@ pub class Driver
       LibDriver.WaitForSingleObject(@event, 1000)
     end
     @ended = true
+    LibDriver.CloseHandle(@reference) unless @reference.address == 0
+    @reference = null
     LibDriver.CloseHandle(@server)
     LibDriver.CloseHandle(@input)
     LibDriver.CloseHandle(@event)
