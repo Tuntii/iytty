@@ -50,9 +50,18 @@ pub class Screen
   # The scroll region, both ends included.
   property top : Int32 = 0
   property bottom : Int32
+  # Its columns, both ends included.
+  getter left : Int32 = 0
+  getter right : Int32
+  # Whether those are not all of them.
+  getter narrow : Bool = false
+  # Where the last `write` had to end: at the last column, but for a margin.
+  getter limit : Int32
 
   def initialize(@cols : Int32, @rows : Int32)
     @bottom = @rows - 1
+    @right = @cols - 1
+    @limit = @cols
     @cells = Slice(Cell).new(@cols * @rows, Cell.new)
     @index = Slice(Int32).new(@rows) { |i| i }
     @spare = Slice(Int32).new(@rows, 0)
@@ -69,6 +78,30 @@ pub class Screen
     @cells = Slice(Cell).new(0, Cell.new)
     @rows = 0
     @near = NONE
+  end
+
+  pub def sides(left : Int32, right : Int32) : Nil
+    @left = left
+    @right = right
+    @narrow = left > 0 || right < @cols - 1
+    @limit = @cols
+  end
+
+  # The whole screen scrolls.
+  pub def widen : Nil
+    @top = 0
+    @bottom = @rows - 1
+    sides(0, @cols - 1)
+  end
+
+  # Whether the cursor is in the columns that scroll.
+  pub def inside? : Bool
+    @x >= @left && @x <= @right
+  end
+
+  # Where the row ends for the cursor: behind the right margin, unless it is past that.
+  pub def edge : Int32
+    @x > @right ? @cols : @right + 1
   end
 
   # Where row r is in @cells, in rows; what is left there of a row that scrolled off goes.
@@ -161,10 +194,11 @@ pub class Screen
     @dirty.fill(false)
   end
 
-  # Writes the characters of p from i on at the cursor, as far as the row and n go; the
-  # cursor ends behind them, which may be past the last column. Stops at what is not a
+  # Writes the characters of p from i on at the cursor, as far as `limit` and n go; the
+  # cursor ends behind them, which may be at that. Stops at what is not a
   # whole character with cells of its own, or does not fit. Answers where in p that is.
   pub def write(p : UInt8*, i : Int32, n : Int32, attr : UInt32, fg : UInt32, bg : UInt32) : Int32
+    @limit = edge if @narrow
     r = place(@y)
     used = @used[r]
     at(@y) if @x > used
@@ -175,10 +209,10 @@ pub class Screen
     words = line.as(UInt64*)
     high = attr.to_u64 << 32
     look = fg.to_u64 | bg.to_u64 << 32
-    while i < n && x < @cols
+    while i < n && x < @limit
       b = p[i]
       if b < 0x80
-        most = Math.min(n &- i, @cols &- x)
+        most = Math.min(n &- i, @limit &- x)
         k = 0
         while k &+ 8 <= most && plain(word(p + (i &+ k))) == 8
           eight(words + (x &+ k) &* 2, p + (i &+ k), high, look)
@@ -197,7 +231,7 @@ pub class Screen
       cp = character(p, i, n)
       break if cp < 0
       w = cp < 0x300 ? 1 : width(cp)
-      break if w == 0 || x &+ w > @cols || joins?(cp)
+      break if w == 0 || x &+ w > @limit || joins?(cp)
       words[x &* 2] = high | cp.to_u64 | (w == 2 ? WIDE.to_u64 << 32 : 0_u64)
       words[x &* 2 &+ 1] = look
       if w == 2
@@ -286,13 +320,37 @@ pub class Screen
     end
   end
 
-  # Moves rows top..bottom up by n; the rows that come in are blank.
+  # Moves rows top..bottom up by n, between the margins; the rows that come in are blank.
   pub def scroll_up(top : Int32, bottom : Int32, n : Int32, blank : Cell) : Nil
-    turn(top, bottom, Math.min(n, bottom - top + 1), blank, true)
+    n = Math.min(n, bottom - top + 1)
+    @narrow ? slide(top, bottom, n, blank, true) : turn(top, bottom, n, blank, true)
   end
 
   pub def scroll_down(top : Int32, bottom : Int32, n : Int32, blank : Cell) : Nil
-    turn(top, bottom, Math.min(n, bottom - top + 1), blank, false)
+    n = Math.min(n, bottom - top + 1)
+    @narrow ? slide(top, bottom, n, blank, false) : turn(top, bottom, n, blank, false)
+  end
+
+  # Only some of the columns: cell by cell.
+  def slide(top : Int32, bottom : Int32, n : Int32, blank : Cell, up : Bool) : Nil
+    return if n <= 0
+    high = bottom - top + 1
+    high.times do |i|
+      # Rows are written in the order in which nothing is lost.
+      r = up ? top + i : bottom - i
+      line = edit(r)
+      split(line.to_unsafe, @left)
+      split(line.to_unsafe, @right + 1)
+      if i < high - n
+        from = edit(up ? r + n : r - n)
+        split(from.to_unsafe, @left)
+        split(from.to_unsafe, @right + 1)
+        (@left..@right).each { |x| line[x] = from[x] }
+      else
+        line.fill(blank, @left, @right - @left + 1)
+      end
+      wrap(r, false)
+    end
   end
 
   def turn(top : Int32, bottom : Int32, n : Int32, blank : Cell, up : Bool) : Nil
@@ -337,16 +395,19 @@ pub class Screen
     end
   end
 
-  # Opens (n > 0) or closes (n < 0) |n| cells at the cursor.
+  # Opens (n > 0) or closes (n < 0) |n| cells at the cursor. Those behind the right margin stay.
   pub def shift(n : Int32, blank : Cell) : Nil
-    k = Math.min(n.abs, @cols - @x)
+    return unless inside?
+    to = @right + 1
+    k = Math.min(n.abs, to - @x)
     return if k == 0
     line = edit(@y)
     line[@cols - 1] = Cell.new if line[@cols - 1].attr & PAD != 0
     split(line.to_unsafe, @x)
+    split(line.to_unsafe, to)
     if n > 0
-      split(line.to_unsafe, @cols - k)
-      i = @cols - 1
+      split(line.to_unsafe, to - k)
+      i = to - 1
       while i >= @x + k
         line[i] = line[i - k]
         i -= 1
@@ -355,11 +416,11 @@ pub class Screen
     else
       split(line.to_unsafe, @x + k)
       i = @x
-      while i < @cols - k
+      while i < to - k
         line[i] = line[i + k]
         i += 1
       end
-      line.fill(blank, @cols - k, k)
+      line.fill(blank, to - k, k)
     end
     wrap(@y, false)
   end

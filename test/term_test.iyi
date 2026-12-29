@@ -155,7 +155,7 @@ expect_eq text(t), "one|two!", "the main screen and its cursor come back"
 
 # Answers.
 expect_eq term(5, 5, "\e[2;3H\e[6n\e[5n").take_reply, "\e[2;3R\e[0n", "DSR"
-expect term(5, 5, "\e[c").take_reply.starts_with?("\e[?62"), "DA"
+expect_eq term(5, 5, "\e[c").take_reply, "\e[?62;21;22c", "DA"
 expect_eq term(5, 5, "\e[=c\e[?1;2c").take_reply, "", "other marks get no answer"
 expect_eq term(5, 5, "\e[>q\e[>0q\e[>1q").take_reply, "\eP>|iytty\e\\" * 2, "the terminal's name"
 expect_eq term(5, 5, "\e[?996n\e[?995n").take_reply, "\e[?997;1n", "dark colours"
@@ -401,3 +401,53 @@ expect_eq t.take_reply, "", "nothing new"
 t.defaults(dark, CursorShape::Bar)
 expect_eq t.take_reply, "\e[?997;1n", "dark ones"
 expect_eq term(9, 1, "\eP+q544e;524742;5858\e\\").take_reply, "\eP1+r544e=787465726D2D323536636F6C6F72\e\\\eP1+r524742=38\e\\\eP0+r\e\\", "what it can do"
+
+# Left and right margins (DECSLRM): only the columns between them scroll.
+def between(sent : String) : Term
+  term(10, 4, "0123456789\r\nabcdefghij\r\nABCDEFGHIJ\r\nklmnopqrst\e[?69h\e[3;6s" + sent)
+end
+full = "0123456789|abcdefghij|ABCDEFGHIJ|klmnopqrst"
+[
+  {"", full, "none yet"},
+  {"\e[4;3H\n", "01cdef6789|abCDEFghij|ABmnopGHIJ|kl    qrst", "a new line at the bottom"},
+  {"\e[4;8H\n", full, "not next to them"},
+  {"\e[1;4H\eM", "01    6789|ab2345ghij|ABcdefGHIJ|klCDEFqrst", "back at the top"},
+  {"\e[1;1H\eM", full, "nor that next to them"},
+  {"\e[2S", "01CDEF6789|abmnopghij|AB    GHIJ|kl    qrst", "SU"},
+  {"\e[9T", "01    6789|ab    ghij|AB    GHIJ|kl    qrst", "SD, more than there are"},
+  {"\e[2;4H\e[L", "0123456789|ab    ghij|ABcdefGHIJ|klCDEFqrst", "IL"},
+  {"\e[2;4H\e[M", "0123456789|abCDEFghij|ABmnopGHIJ|kl    qrst", "DL"},
+  {"\e[2;8H\e[L\e[M", full, "neither next to them"},
+  {"\e[2;3r\e[3;3H\n", "0123456789|abCDEFghij|AB    GHIJ|klmnopqrst", "rows and columns"},
+  {"\e[1;4H\e[2@", "012  36789|abcdefghij|ABCDEFGHIJ|klmnopqrst", "ICH"},
+  {"\e[1;4H\e[2P", "0125  6789|abcdefghij|ABCDEFGHIJ|klmnopqrst", "DCH"},
+  {"\e[1;8H\e[2P\e[2@", full, "neither next to them, again"},
+  {"\e[1;4H\e[4hx\e[4l", "012x346789|abcdefghij|ABCDEFGHIJ|klmnopqrst", "inserted"},
+  {"\e[1;3Hvwxyz", "01vwxy6789|abzdefghij|ABCDEFGHIJ|klmnopqrst", "text wraps at the right one"},
+  {"\e[1;9Hvwx", "01234567vw|abxdefghij|ABCDEFGHIJ|klmnopqrst", "past it at the last column"},
+  {"\e[1;3Habc世", "01abc 6789|ab世efghij|ABCDEFGHIJ|klmnopqrst", "two cells do not fit"},
+  {"\e[1;5H世\e[4;3H\n", "01cdef6789|abCDEFghij|ABmnopGHIJ|kl    qrst", "nor stay"},
+  {"\e[2;6H世\e[1;3H", "0123456789|abcde ghij|AB世EFGHIJ|klmnopqrst", "they go to the next row"},
+  {"\e[2;2H\e[?69l世\e[?69h\e[3;6s\e[4;3H\n", "01 def6789|a CDEFghij|ABmnopGHIJ|kl    qrst", "one on the edge is cut"},
+  {"\e[1;4H\e[9X\e[2K", "|abcdefghij|ABCDEFGHIJ|klmnopqrst", "erasing heeds none"},
+].each { |sent, want, what| expect_eq text(between(sent)), want, "margins: #{what}" }
+[
+  {"\e[1;5H\r", {2, 0}, "CR"}, {"\e[1;2H\r", {0, 0}, "CR before it"}, {"\e[1;5H\e[9D", {2, 0}, "CUB"}, {"\e[1;2H\e[9D", {0, 0}, "CUB before it"},
+  {"\e[1;4H\e[9C", {5, 0}, "CUF"}, {"\e[1;8H\e[9C", {9, 0}, "CUF past it"}, {"\e[1;4H\t", {5, 0}, "a tab"}, {"\e[1;3H\b", {2, 0}, "BS"},
+  {"\e[2;5H\e[E", {2, 2}, "CNL"}, {"\e[2;3r\e[?6h", {2, 1}, "home with origin mode"}, {"\e[2;3r\e[?6h\e[9;9H", {5, 2}, "no further"},
+  {"\e[?6h\e[2G", {3, 0}, "CHA"}, {"\e[?6h\e[2G\e[3d", {3, 2}, "VPA"}, {"\e[9;9H\e[4;5s", {0, 0}, "new ones go home"}, {"\e[2;2H\e[6;3s", {1, 1}, "wrong ones do nothing"},
+].each do |sent, want, what|
+  t = between(sent)
+  expect_eq({t.cursor_col, t.cursor_row}, want, "margins, the cursor: #{what}")
+end
+asks = "\eP$qs\e\\"
+expect_eq between("\e[?69$p#{asks}\e[?6h\e[6n").take_reply, "\e[?69;1$y\eP1$r3;6s\e\\\e[1;1R", "margins told"
+[{"\e[s", "off by CSI s"}, {"\e[?69l", "off with their mode"}, {"\e[?1049h\e[?69l\e[?1049l", "off from the other screen"}, {"\e[!p", "off by a reset"}, {"\e#8", "off by DECALN"}].each do |sent, what|
+  expect_eq between(sent + asks).take_reply, "\eP1$r1;10s\e\\", "margins #{what}"
+end
+t = between("\e[4;3H\n\n\n")
+expect_eq t.top_line, 0_i64, "nothing goes to the scrollback from between them"
+t.resize(8, 4)
+expect_eq feed(t, asks).take_reply, "\eP1$r1;8s\e\\", "a new size ends them"
+t = term(10, 2, "\e[1;5H\e[s\e[H\e[u")
+expect_eq t.cursor_col, 4, "without their mode CSI s keeps the cursor"
