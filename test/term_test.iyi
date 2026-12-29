@@ -2,6 +2,7 @@
 
 module test/term_test
 
+import std/math::{Math}
 import std/time::{Time}
 import iytty/palette::{COLOURS, TEXT, BACK, POINTER, colours_of}
 import iytty/term::{Term, Progress, CursorShape, MouseAct, MAX_TITLE}
@@ -75,6 +76,37 @@ seven = "#{five}\r\n6\r\n7"
 expect_eq text(term(3, 5, "#{seven}\e[2;4r\e[2S")), "3|6|||7", "a region up, after lines went off the top"
 expect_eq text(term(3, 5, "#{seven}\e[2;4r\e[2T")), "3|||4|7", "a region down, after lines went off the top"
 expect_eq text(term(3, 5, "#{seven}\e[2;4r\e[S\e[r\e[5H\n8")), "5|6||7|8", "all rows again after a region"
+# One region after another, up and down, next to rows that are really moved.
+t = term(4, 7, "1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7")
+want = ["1", "2", "3", "4", "5", "6", "7"]
+dice = 7_u32
+400.times do |i|
+  dice = dice &* 1103515245_u32 &+ 12345_u32
+  top = (dice >> 8 & 0xFF_u32).to_i % 6
+  bottom = top + 1 + (dice >> 16 & 0xFF_u32).to_i % (6 - top)
+  up = dice >> 24 & 1_u32 == 0
+  n = 1 + (dice >> 25 & 3_u32).to_i
+  drawn = Math.min(n, bottom - top + 1)
+  t.clean
+  # The same one often scrolls more than once.
+  (1 + i % 3).times do
+    feed(t, "\e[#{top + 1};#{bottom + 1}r\e[#{n}#{up ? "S" : "T"}\e[#{top + 1}H#{i}")
+    drawn.times do
+      want.delete_at(up ? top : bottom)
+      want.insert(up ? bottom : top, "")
+    end
+    old = want[top]
+    want[top] = i.to_s.bytesize >= old.bytesize ? i.to_s : i.to_s + old[i.to_s.bytesize, old.bytesize - i.to_s.bytesize]
+  end
+  expect_eq text(t), want.join("|"), "region #{top}..#{bottom}, #{n} #{up ? "up" : "down"}, turn #{i}"
+  7.times { |r| expect_eq t.dirty?(r), r >= top && r <= bottom, "row #{r} is drawn after #{top}..#{bottom}" }
+end
+
+# Nothing of a row that scrolled off comes back in the one that takes its place.
+[{"\r\nx", "x"}, {"\n\e[5Gx", "    x"}, {"\n\e[3G\e[Kx", "  x"}, {"\r\n漢\e[4Gy", "漢 y"}, {"\r\nx\e[2@", "x"}, {"\r\nx\e[3C\e[P", "x"}, {"\r\nab\e[1K", ""}].each do |what, want|
+  t = term(8, 4, "\e[1;3r#{"漢字漢字\r\n" * 7}漢字漢字#{what}")
+  expect_eq line(t, t.top_line + 2), want, "all that is in the row"
+end
 
 # Looks.
 t = term(20, 1, "\e[1;3;4;7;9;31;42ma\e[22;23;24;27;29;39;49mb")
