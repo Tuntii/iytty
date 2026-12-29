@@ -114,6 +114,9 @@ $heard = [Reader]::Take(); Hears 'the line that was found' ($heard -match 'said 
 $v.SetValue('nowhere'); Start-Sleep -Milliseconds 700; $heard = [Reader]::Take(); Hears 'or that there is none' ($heard -match 'said not found') $heard
 Does 'Close the search'
 Check 'and gives it back' $text.Current.HasKeyboardFocus $true
+# A note over the text, each time it comes: there is no Linux on GitHub's machines.
+$none = 'No WSL distribution installed. Run: wsl --install'
+foreach ($i in 1, 2) { [void][Reader]::Take(); [Reader]::Press(0x11, 0x10, 0x4C); Start-Sleep -Milliseconds 700; $heard = [Reader]::Take(); Hears "a note, time $i" $heard.Contains("said $none") $heard }
 # A second pane is a second text, and the first is still there.
 [Reader]::Press(0x12, 0x10, 0xBB); Start-Sleep 1
 $n = 0; $k = $walk.GetFirstChild($w); while ($k) { if ($k.Current.ClassName -eq 'TermControl') { $n++; if ($k.Current.HasKeyboardFocus) { $front = $n } }; $k = $walk.GetNextSibling($k) }
