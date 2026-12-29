@@ -60,6 +60,21 @@ dd = Picker.new([Choice.new("PowerShell", "Shell", "pwsh.exe")], {280.0, 46.0}, 
 dd.lay(Settings.new, 1.0, 1112, 638) { |s| s.size * 7 }
 expect_eq told(in_picker(dd)), ["0>13 List Profiles", "13>128 Item PowerShell (Shell) 1/1 on"], "profile dropdown"
 
+# A menu longer than the window, before it is drawn and after: the row the keys are at is always there.
+long = Picker.new(Array(Choice).new(12) { |i| Choice.new("Shell #{i}", "Shell") }, {280.0, 46.0}, false, "No WSL installed")
+expect in_picker(long).any? { |t| t.id == focus_in_picker(long) }, "before it is drawn"
+expect_eq long.key(0x26), nil, "to the last row"
+long.lay(Settings.new, 1.0, 600, 300) { |s| s.size * 7 }
+all = in_picker(long)
+expect_eq told(all)[0], "0>13 List Profiles (No WSL installed)", "what is said below"
+expect_eq all.count { |t| t.kind.item? }, 12, "all rows"
+expect_eq all.select { |t| t.kind.item? && t.at.w > 0 }.map { |t| t.name }, Array(String).new(long.shown) { |i| "Shell #{12 - long.shown + i}" }, "those that are seen"
+
+none = Picker.new([] of Distro)
+none.lay(Settings.new, 1.0, 1112, 638) { |s| s.size * 7 }
+expect_eq told(in_picker(none)), ["0>13 List No WSL distribution found", "13>15 Words Run wsl --install in a terminal to add one.", "13>14 Button Close"], "no distribution"
+expect in_picker(none).any? { |t| t.id == focus_in_picker(none) && t.keyed? }, "its button takes the keys"
+
 # The settings' screen. own: what the user has changed.
 def page(own : Hash(String, String)) : Page
   text = String.build { |io| own.each { |k, v| io << k << " = " << v << '\n' } }

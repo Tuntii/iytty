@@ -26,7 +26,7 @@ import iytty/links::{address}
 import iytty/motion::{Life, Move}
 import iytty/shortcuts::{Action, NAMED, SIGNS, WITH_CTRL, WITH_ALT, WITH_SHIFT}
 import iytty/term::{Term, Progress, Place, Weblink, MouseAct, MouseShape, CursorShape}
-import iytty/things::{PLUS, MENU, PICKER_CANCEL, PICKER_ITEM, MINIMIZE, MAXIMIZE, EXIT, PAGE, FIND, SEEK, ANSWER, OPEN, UNDO, CLEAR, on_page}
+import iytty/things::{PLUS, MENU, PICKER_ITEM, MINIMIZE, MAXIMIZE, EXIT, PAGE, FIND, SEEK, ANSWER, OPEN, UNDO, CLEAR, on_page}
 import iytty/win/access::{Access}
 import iytty/win/driver::{ConsoleError}
 import iytty/win/host::{Host}
@@ -663,9 +663,9 @@ pub class Window
       return
     end
     if pk = @renderer.picker
-      return close_picker if id == PICKER_CANCEL
-      choose_picker((id - PICKER_ITEM).to_i, false) if id >= PICKER_ITEM && id < PICKER_ITEM + pk.choices.size.to_u64
-      return
+      return choose_picker((id - PICKER_ITEM).to_i, false) if id >= PICKER_ITEM && id < PICKER_ITEM + pk.choices.size.to_u64
+      # As a press next to it: the menu has no button of its own for that.
+      return close_picker
     end
     s = on_page(id)
     p = front_page

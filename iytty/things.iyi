@@ -53,7 +53,7 @@ pub class Thing
 
   # Whether keys can go to it.
   pub def keyed? : Bool
-    @kind.text? || @kind.field? || @kind.item? || @kind.switch? || @kind.number? || @kind.choice? || @up == BOX
+    @kind.text? || @kind.field? || @kind.item? || @kind.switch? || @kind.number? || @kind.choice? || @up == BOX || @id == PICKER_CANCEL
   end
 end
 
@@ -144,17 +144,17 @@ end
 pub def in_picker(pk : Picker) : Array(Thing)
   title = pk.dropdown? ? "Profiles" : (pk.choices.empty? ? "No WSL distribution found" : "Open WSL")
   all = [Thing.new(PICKER, WINDOW, Kind::List, title, pk.box)]
+  all[0].about = pk.note
   if !pk.dropdown? && pk.choices.empty?
     all << Thing.new(PICKER_NOTE, PICKER, Kind::Words, "Run wsl --install in a terminal to add one.", pk.box)
   end
-  pk.rows.each_with_index do |r, i|
-    idx = pk.offset + i
-    ch = pk.choice_at(idx)
-    next unless ch
-    item = Thing.new(PICKER_ITEM + idx.to_u64, PICKER, Kind::Item, ch.default ? "#{ch.name} (default)" : ch.name, r)
-    item.about = ch.tag unless ch.tag.empty?
-    item.on = idx == pk.at
-    item.place = {idx + 1, pk.choices.size}
+  # All of them, also those that are scrolled away or were not drawn yet: the keys may be there.
+  pk.choices.each_with_index do |ch, i|
+    r = i < pk.offset ? nil : pk.rows[i - pk.offset]?
+    item = Thing.new(PICKER_ITEM + i.to_u64, PICKER, Kind::Item, ch.default ? "#{ch.name} (default)" : ch.name, r || NOWHERE)
+    item.about = ch.tag
+    item.on = i == pk.at
+    item.place = {i + 1, pk.choices.size}
     all << item
   end
   unless pk.dropdown?

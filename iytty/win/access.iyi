@@ -889,7 +889,7 @@ pub class Access
     f = @renderer.find
     found(f) if f && focus == FIND
     o = @renderer.page
-    changed(o) if o && @renderer.question.nil?
+    changed(o) if o && @renderer.question.nil? && @renderer.picker.nil?
     return unless h
     # A reader keeps what is typed to itself until there is another text. So as long as a password
     # is read there is none.
