@@ -397,7 +397,7 @@ module test/host_test
     close(h, "PowerShell")
   end
 
-  if "python".includes?(only)
+  if "python".includes?(only) && python?
     h = Host.start("python.exe -c \"print('ad: ' + input('? '))\"", 60, 20)
     if h.is_a?(Host)
       see(h, "?|", "Python's prompt")
