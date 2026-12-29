@@ -5,6 +5,7 @@
 @[Unsafe("talks to the console driver through ntdll and kernel32, in raw buffers whose sizes are checked here")]
 module iytty/win/driver
 
+import std/math::{Math}
 import std/slice::{Slice, Bytes}
 import std/text
 import std/time::{Time}
@@ -171,6 +172,10 @@ impl Error for ConsoleError
     @message
   end
 end
+
+# Of one call, in bytes: larger sizes, which a driver's message can have, are no Int32. Programs are
+# told how much of what they wrote was taken.
+LARGEST = 0x40000000_u32
 
 pub class Driver
   # Signalled when a message has arrived.
@@ -395,11 +400,11 @@ pub class Driver
   end
 
   pub def input_size : Int32
-    head32(28).to_i
+    Math.min(head32(28), LARGEST).to_i
   end
 
   pub def output_size : Int32
-    head32(32).to_i
+    Math.min(head32(32), LARGEST).to_i
   end
 
   def u64(at : Int32) : UInt64
