@@ -101,3 +101,7 @@ long_dd.scroll(-2)
 expect_eq long_dd.offset, 2, "scrolls down"
 long_dd.scroll(1)
 expect_eq long_dd.offset, 1, "scrolls up"
+expect_eq long_dd.at, 2, "the chosen row stays in sight"
+long_dd.scroll(-2)
+lay(long_dd, 800, 600)
+expect_eq({long_dd.offset, long_dd.at}, {3, 3}, "the next frame does not scroll back")

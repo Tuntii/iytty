@@ -379,6 +379,7 @@ pub class Renderer
     p.draw(Canvas.new(@sheet.pixels + @bar.top * @sheet.w, @sheet.w, @sheet.w, high), ->(c : Canvas, s : String, x : Float64, y : Float64, w : Float64, colour : UInt32, m : Bool) { (m ? mono : names).draw(c, s, x, y, w, colour) })
     paint_bar
     paint_question
+    paint_picker
     show
     @all = false
   end

@@ -92,9 +92,11 @@ pub class Picker
   end
 
   # Scrolls the visible window by `notches` (positive scrolls up toward earlier entries).
+  # The chosen one stays in sight, or the next frame would scroll back to it.
   pub def scroll(notches : Int32) : Nil
     return if @shown <= 0 || @choices.size <= @shown || notches == 0
     @offset = (@offset - notches).clamp(0, @choices.size - @shown)
+    @at = @at.clamp(@offset, @offset + @shown - 1)
   end
 
   def scroll_into_view : Nil
