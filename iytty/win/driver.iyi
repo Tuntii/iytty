@@ -186,9 +186,15 @@ pub class Driver
     reference = null
     # GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, FILE_SYNCHRONOUS_IO_NONALERT
     status = open_file(pointerof(reference), "\\Reference", 0xC0100000_u32, server, 0x20_u32)
-    return ConsoleError.new(unknown("The driver gives no console: status 0x#{status.unsafe_to_u32.to_s(16)}")) if status < 0
+    if status < 0
+      LibDriver.CloseHandle(server)
+      return ConsoleError.new(unknown("The driver gives no console: status 0x#{status.unsafe_to_u32.to_s(16)}"))
+    end
     d = Driver.new(server, reference)
-    d.ended ? ConsoleError.new(unknown("The driver does not take a command: error #{LibDriver.GetLastError}")) : d
+    return d unless d.ended
+    err = ConsoleError.new(unknown("The driver does not take a command: error #{LibDriver.GetLastError}"))
+    d.close
+    err
   end
 
   def self.open_file(handle : Void**, name : String, access : UInt32, root : Void*, options : UInt32) : Int32

@@ -6,7 +6,7 @@ module test/tabs_test
 {% if flag?(:win32) %}
   import std/time::{Time}
   import iytty/input::{Record, Input, LEFT_CTRL}
-  import iytty/win/driver::{ConsoleError}
+  import iytty/win/driver::{Driver, ConsoleError}
   import iytty/win/host::{Host}
   import iytty/win/tabs::{Tabs}
   import test/helper::*
@@ -247,4 +247,12 @@ module test/tabs_test
   before = handles
   20.times { expect Host.start("iytty-no-such-program.exe", 60, 20).is_a?(ConsoleError), "a program that is not there" }
   expect handles < before + 10, "failed starts leave #{handles - before} handles behind"
+
+  # Nor does what is not the console driver: a folder gives no console, the null device takes no
+  # command.
+  ["\\??\\#{Program.env("TEMP")}", "\\Device\\Null"].each do |name|
+    before = handles
+    20.times { expect Driver.open(name).is_a?(ConsoleError), "#{name} is no driver" }
+    expect handles < before + 10, "opening #{name} leaves #{handles - before} handles behind"
+  end
 {% end %}
