@@ -843,6 +843,9 @@ pub class Window
     front = 0
     panes.each_with_index { |p, i| front = i if p.number == @tabs.tab.tree.front }
     @renderer.scrolled = slid
+    pk = @renderer.picker
+    # The button moves with the window's size and with what the tabs say.
+    pk.anchor = menu_at if pk && pk.dropdown?
     @renderer.draw(panes.map { |p| {p.view, p.host.console.term} }, front, @focused && @find.nil?, @blink)
     @changed = false
     a = @access
@@ -1377,13 +1380,17 @@ pub class Window
     @renderer.question = nil
     distros = installed_distros
     choices = dropdown_choices(distros)
-    spot = @renderer.bar.spots.find { |s| s.part.menu? }
-    bottom = @renderer.bar.low > 0
-    ax = spot ? spot.x + spot.w : @renderer.sheet.w.to_f64 - 8 * @renderer.k
-    ay = spot ? (bottom ? spot.y : spot.y + spot.h) : @renderer.bar.top.to_f64
     note = distros.empty? ? "No WSL installed (run: wsl --install)" : ""
-    @renderer.picker = Picker.new(choices, {ax, ay}, bottom, note)
+    @renderer.picker = Picker.new(choices, menu_at, @renderer.bar.low > 0, note)
     @changed = true
+  end
+
+  # The corner of its button that the menu hangs on.
+  def menu_at : Tuple(Float64, Float64)
+    b = @renderer.bar
+    spot = b.spots.find { |s| s.part.menu? }
+    return {@renderer.sheet.w.to_f64 - 8 * @renderer.k, b.top.to_f64} unless spot
+    {spot.x + spot.w, b.low > 0 ? spot.y : spot.y + spot.h}
   end
 
   def dropdown_choices(distros : Array(Distro)) : Array(Choice)

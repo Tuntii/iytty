@@ -46,7 +46,7 @@ end
 pub class Picker
   getter distros : Array(Distro)
   getter choices : Array(Choice)
-  getter anchor : Tuple(Float64, Float64)? = nil
+  property anchor : Tuple(Float64, Float64)? = nil
   getter bottom : Bool = false
   getter note : String = ""
   getter box : Area = Area.new(0.0, 0.0, 0.0, 0.0)
@@ -177,7 +177,8 @@ pub class Picker
     fixed = 2 * MENU_PAD * k + foot_h
     room_h = @bottom ? anchor[1] - 2 * EDGE * k : h - anchor[1] - 2 * EDGE * k
     fit = ((room_h - fixed) / ((ROW_H + ROW_GAP) * k)).floor.to_i
-    @shown = fit.clamp(0, Math.min(@choices.size, MAX_SHOWN))
+    # Over the bar rather than without a row.
+    @shown = fit.clamp(Math.min(@choices.size, 1), Math.min(@choices.size, MAX_SHOWN))
     scroll_into_view
     high = Math.min(fixed + @shown * (ROW_H + ROW_GAP) * k, Math.max(h - 2 * EDGE * k, 40.0))
 

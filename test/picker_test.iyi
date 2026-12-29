@@ -92,6 +92,19 @@ dd_bot = Picker.new(choices, {280.0, 592.0}, true)
 lay(dd_bot, 1112, 638)
 expect dd_bot.box.y + dd_bot.box.h <= 592, "dropdown anchored above bottom bar"
 
+# In the smallest window there is a row to see, though it lies over the bar; the button may move.
+{1.0, 1.5, 2.0}.each do |k|
+  {false, true}.each do |bottom|
+    tiny = Picker.new(choices, {1000.0, 600.0}, bottom)
+    tiny.key(0x26)
+    tiny.anchor = {200 * k, (bottom ? 74 : 46) * k}
+    lay(tiny, (280 * k).to_i, (120 * k).to_i, k)
+    b = tiny.box
+    expect_eq({tiny.shown, tiny.offset}, {1, 2}, "the chosen row at #{k}")
+    expect b.x >= 0 && b.y >= 0 && b.x + b.w <= 280 * k && b.y + b.h <= 120 * k && tiny.rows[0].y + tiny.rows[0].h <= b.y + b.h, "in the window: #{b}"
+  end
+end
+
 # Scrolling a long list.
 many = (1..12).map { |i| Choice.new("Distro #{i}", "WSL 2", "", true, "d#{i}") }.to_a
 long_dd = Picker.new(many, {300.0, 46.0}, false)
