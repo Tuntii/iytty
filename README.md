@@ -31,7 +31,7 @@
   <img src="assets/demo.gif" width="860" alt="iytty printing colours, scripts and emoji; its lines wrapping anew as the window narrows and widens; vim scrolled by the wheel and clicked; a file of 50,000 lines printed in under half a second and scrolled back">
 </p>
 
-Tabs, panes, and nothing that must be set up: a single file of 1 MB that needs nothing but
+Tabs, panes, and nothing that must be set up: a single file of 1.5 MB that needs nothing but
 Windows. There are no plugins or ligatures.
 
 - **Resizing keeps your text.** Lines wrap anew, those in the scrollback too, the cursor
