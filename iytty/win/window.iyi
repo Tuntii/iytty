@@ -550,6 +550,8 @@ pub class Window
         @shade_at = Float64::INFINITY
         @shadow = Shadow.new(@hwnd)
         shade
+        # Where another program reads the window as it opens, Windows can lose the first frame.
+        @renderer.show
       end
       rested if now >= @slid_until
       pump
