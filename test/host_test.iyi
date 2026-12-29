@@ -397,7 +397,15 @@ module test/host_test
     close(h, "PowerShell")
   end
 
-  if "python".includes?(only)
+  def python? : Bool
+    h = Host.start("python.exe -c \"print('iytty-ok')\"", 60, 20)
+    return false unless h.is_a?(Host)
+    ok = shows?(h, "iytty-ok")
+    h.close
+    ok
+  end
+
+  if "python".includes?(only) && python?
     h = Host.start("python.exe -c \"print('ad: ' + input('? '))\"", 60, 20)
     if h.is_a?(Host)
       see(h, "?|", "Python's prompt")
