@@ -2053,8 +2053,11 @@ pub class Window
       @by = twice ? By::Word : thrice ? By::Line : By::Cell
       @by.cell? ? term.deselect : take(a, a)
     else
-      (term.selection ? copy : paste) if button == 2
-      return
+      return if button != 2
+      # As a key does.
+      @renderer.note = [] of String
+      @changed = true
+      return term.selection ? copy : paste
     end
     @changed = true
     LibWin.SetCapture(@hwnd)
@@ -2404,37 +2407,46 @@ pub class Window
 
   def copy : Nil
     text = term.selected_text
-    return if text.empty?
+    # Still selected if it was not copied: to try again.
+    return if text.empty? || !clip(text)
     term.deselect
     @changed = true
-    clip(text)
   end
 
-  def open_clipboard? : Bool
-    5.times do |i|
+  # Another program may have it open, mostly for some ms. The window stands still meanwhile, so
+  # it waits for 150 ms at most.
+  def open_clipboard?(done : String) : Bool
+    30.times do
       return true if LibWin.OpenClipboard(@hwnd) != 0
-      sleep 5 if i < 4
+      sleep 5
     end
+    @renderer.note = ["Nothing #{done}: another program is using the clipboard"]
+    @changed = true
     false
   end
 
-  def clip(text : String) : Nil
+  # False if it was not copied.
+  def clip(text : String) : Bool
     w = wide(text.gsub("\r\n", "\n").gsub("\n", "\r\n"))
-    return unless open_clipboard?
-    LibWin.EmptyClipboard
+    # First, as it may fail: what was copied before is gone with EmptyClipboard.
     mem = LibWin.GlobalAlloc(GMEM_MOVEABLE, (w.size * 2).to_u64)
     p = LibWin.GlobalLock(mem).as(UInt16*)
-    if p.address != 0
-      w.each_with_index { |u, i| p[i] = u }
-      LibWin.GlobalUnlock(mem)
-      # The clipboard owns the memory once it has it.
-      LibWin.GlobalFree(mem) if LibWin.SetClipboardData(CF_UNICODETEXT, mem).address == 0
+    return false if p.address == 0
+    w.each_with_index { |u, i| p[i] = u }
+    LibWin.GlobalUnlock(mem)
+    ok = open_clipboard?("copied")
+    if ok
+      LibWin.EmptyClipboard
+      ok = LibWin.SetClipboardData(CF_UNICODETEXT, mem).address != 0
+      LibWin.CloseClipboard
     end
-    LibWin.CloseClipboard
+    # The clipboard owns the memory once it has it.
+    LibWin.GlobalFree(mem) unless ok
+    ok
   end
 
   def paste : Nil
-    return unless open_clipboard?
+    return unless open_clipboard?("pasted")
     text = ""
     mem = LibWin.GetClipboardData(CF_UNICODETEXT)
     p = mem.address == 0 ? null : LibWin.GlobalLock(mem)
