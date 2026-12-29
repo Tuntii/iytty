@@ -4,7 +4,7 @@ module test/term_test
 
 import std/math::{Math}
 import std/time::{Time}
-import iytty/palette::{COLOURS, TEXT, BACK, POINTER, colours_of}
+import iytty/palette::{COLOURS, TEXT, BACK, POINTER, POINTER_TEXT, colours_of}
 import iytty/term::{Term, Progress, CursorShape, MouseAct, MouseShape, MAX_TITLE}
 import iytty/cell::*
 import test/helper::*
@@ -209,6 +209,22 @@ expect_eq events("\e[?1002h\e[?1006h"), [down, nil, drag, up, nil, wheel], "1002
 expect_eq events("\e[?1003h\e[?1006h"), [down, nil, drag, up, over, wheel], "1003"
 expect_eq events("\e[?1003h\e[?1006h\e[?1003l"), none, "off again"
 expect_eq events("\e[?1003h\e[?1006h\ec"), none, "reset"
+# In pixels, where each one counts.
+t = term(9, 5, "\e[?1003;1006;1016h\e[?1016$p")
+expect_eq({t.take_reply, t.mouse(MouseAct::Press, 0, 1, 2, false, false, {12, 40}), t.mouse(MouseAct::Move, 0, 1, 2, false, false, {13, 40}), t.mouse(MouseAct::Move, 0, 1, 2, false, false, {13, 40})},
+  {"\e[?1016;1$y", "\e[<0;13;41M", "\e[<32;14;41M", nil}, "1016")
+feed(t, "\e[?1016l")
+expect_eq t.mouse(MouseAct::Release, 0, 1, 2, false, false, {13, 40}), "\e[<0;2;3m", "cells again"
+
+# DECSCNM: text and background change places on the screen, not in what programs ask for.
+t = term(5, 5, "\e[?5h\e]11;?\a\e[?5$p")
+expect_eq({t.seen_palette[TEXT], t.seen_palette[BACK], t.seen_palette[POINTER], t.seen_palette[POINTER_TEXT], t.palette}, {COLOURS[BACK], COLOURS[TEXT], COLOURS[BACK], COLOURS[TEXT], COLOURS}, "the screen reversed")
+expect_eq t.take_reply, term(5, 5, "\e]11;?\a").take_reply + "\e[?5;1$y", "the background is told as before"
+feed(t, "\e[?5l")
+expect_eq t.seen_palette, COLOURS, "and back"
+feed(t, "\e[?5h\ec")
+expect_eq t.seen_palette, COLOURS, "a reset"
+
 t = term(9, 2, "1\r\n2\r\n3\e[?1000;1006h")
 t.scroll_view(1)
 expect t.mouse(MouseAct::Press, 0, 0, 0, false, false).nil?, "the scrollback is not the program's"

@@ -11,7 +11,7 @@ import std/text
 import iytty/cell::*
 import iytty/clusters::{Clusters, MAX_MARKS, MAX_PARTS, cluster?}
 import iytty/links::{Links, LONGEST, ON, address, find}
-import iytty/palette::{COLOURS, TEXT, BACK, light?}
+import iytty/palette::{COLOURS, TEXT, BACK, light?, POINTER, POINTER_TEXT}
 import iytty/screen::{Screen, Saved, ASCII}
 import iytty/scrollback::{Scrollback, put_char}
 import iytty/utf8::{character, copy, length}
@@ -665,15 +665,17 @@ pub class Term
 
   # What it gets for the mouse at a cell of the view; nil if it wants no such event.
   # Buttons: 0 left, 1 middle, 2 right, 3 none (moves only), 64 and 65 the wheel, up and down.
-  pub def mouse(act : MouseAct, button : Int32, col : Int32, row : Int32, alt : Bool, ctrl : Bool) : String?
+  # pixel: where that is in the view, for programs that want it so.
+  pub def mouse(act : MouseAct, button : Int32, col : Int32, row : Int32, alt : Bool, ctrl : Bool, pixel : Tuple(Int32, Int32) = {0, 0}) : String?
     return nil unless mouse?
+    at = @pixel_mouse ? pixel : {col, row}
     if act.move?
-      return nil if @tracking < (button == 3 ? 1003 : 1002) || @mouse_at == {col, row}
+      return nil if @tracking < (button == 3 ? 1003 : 1002) || @mouse_at == at
       button += 32
     end
-    @mouse_at = {col, row}
+    @mouse_at = at
     button += (alt ? 8 : 0) + (ctrl ? 16 : 0)
-    return "\e[<#{button};#{col + 1};#{row + 1}#{act.release? ? "m" : "M"}" if @sgr_mouse
+    return "\e[<#{button};#{at[0] + 1};#{at[1] + 1}#{act.release? ? "m" : "M"}" if @sgr_mouse || @pixel_mouse
     # The older forms: a character each, and a release does not tell of which button.
     return nil if Math.max(col, row) > (@utf8_mouse ? 2014 : 94)
     button |= 3 if act.release?
@@ -1384,6 +1386,18 @@ pub class Term
     touch_all
   end
 
+  # The palette to draw with.
+  pub def seen_palette : Array(UInt32)
+    return @palette unless @reversed
+    all = @palette.dup
+    all[TEXT] = @palette[BACK]
+    all[BACK] = @palette[TEXT]
+    # The cursor's own colour may be too near to that.
+    all[POINTER] = @palette[BACK]
+    all[POINTER_TEXT] = @palette[TEXT]
+    all
+  end
+
   def reset : Nil
     soft_reset
     @s = @main
@@ -1409,6 +1423,8 @@ pub class Term
     use_sets(ASCII, false)
     @s.saved = Saved.new
     @insert = @origin = @app_cursor = @bracketed_paste = false
+    touch_all if @reversed
+    @reversed = @pixel_mouse = false
     @sgr_mouse = @utf8_mouse = @focus_events = @key_records = @synchronized = false
     @tracking = 0
     no_progress
@@ -1888,6 +1904,9 @@ pub class Term
   def mode(n : Int32, on : Bool) : Nil
     case n
     when 1 then @app_cursor = on
+    when 5
+      @reversed = on
+      touch_all
     when 6
       @origin = on
       place(0, 0)
@@ -1900,6 +1919,7 @@ pub class Term
     when 1005 then @utf8_mouse = on
     when 1006 then @sgr_mouse = on
     when 1007 then @wheel_keys = on
+    when 1016 then @pixel_mouse = on
     when 1048 then on ? save : restore
     when 1049
       save if on
@@ -1924,6 +1944,7 @@ pub class Term
          when -4             then @insert
          when -20            then @newline
          when 1              then @app_cursor
+         when 5              then @reversed
          when 6              then @origin
          when 7              then @autowrap
          when 25             then @cursor_visible
@@ -1934,6 +1955,7 @@ pub class Term
          when 1005           then @utf8_mouse
          when 1006           then @sgr_mouse
          when 1007           then @wheel_keys
+         when 1016           then @pixel_mouse
          when 2004           then @bracketed_paste
          when 2026           then @synchronized
          when 2031           then @tells_light
@@ -2063,6 +2085,10 @@ pub class Term
   @tracking : Int32 = 0
   @sgr_mouse : Bool = false
   @utf8_mouse : Bool = false
+  # As SGR, but in pixels.
+  @pixel_mouse : Bool = false
+  # Text and background have changed places.
+  @reversed : Bool = false
   @sets : Tuple(UInt8, UInt8) = ASCII
   @shifted : Bool = false
   # The one in use, where it is not plain ASCII: 0 (lines) or A (British).
@@ -2079,7 +2105,7 @@ pub class Term
   @prompts : Bool = false
   @code : Int32? = nil
   @wanted : Tuple(Int32, Int32)? = nil
-  # The cell of the last mouse event: a move within it is none.
+  # The cell, or the pixel, of the last mouse event: a move within it is none.
   @mouse_at : Tuple(Int32, Int32) = {-1, -1}
 
   # How characters are written now.
