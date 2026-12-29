@@ -315,7 +315,6 @@ pub class Window
     @store = Store.new
     @s = @store.read || Settings.new
     cli_wsl = wsl_cli(command, @s.wsl_distro)
-    @wsl_mode = !cli_wsl.nil? || wsl?(command)
     @wsl_cli_distro = cli_wsl ? wsl_distro(cli_wsl) : wsl_distro(command)
     start_cmd = cli_wsl ? wsl_in_folder(cli_wsl, @s.wsl_start_folder) : command
     # First, so that the program starts while the window is made.
@@ -1285,7 +1284,7 @@ pub class Window
 
   # Another tab, in the folder of the one in front.
   def another : Nil
-    return open_wsl(host.wsl_distro_name || @wsl_cli_distro, false) if @wsl_mode
+    return open_wsl(host.wsl_distro_name || @wsl_cli_distro, false) if host.wsl?
     h = one_more
     return unless h
     @tabs.add(h)
@@ -2452,7 +2451,6 @@ pub class Window
   @over_bar : Bool = false
   @pressed : Tuple(Part, Int32)? = nil
   @pressed_button : Int32 = 0
-  @wsl_mode : Bool = false
   @wsl_cli_distro : String? = nil
   # Where the mouse took hold of the tab in front, and how far in the tab that is.
   @carried : Tuple(Int32, Float64)? = nil
