@@ -3,7 +3,7 @@ param([string]$Ref, [string]$Name, [int]$Count, [string]$What = 'stream')
 $ErrorActionPreference = 'Stop'
 $here = "$PWD"
 if (!(Test-Path "$here/src-$Name")) { git worktree add -q --detach "$here/src-$Name" $Ref }
-Copy-Item bench/stream.iyi, bench/texts.iyi, bench/line.iyi "$here/src-$Name/bench/"
+Copy-Item bench/stream.iyi, bench/texts.iyi, bench/typing.iyi "$here/src-$Name/bench/"
 Push-Location "$here/src-$Name"
 # Its cache is made by a plain build only.
 iyi build --release bench/$What.iyi -o plain.exe

@@ -1,5 +1,5 @@
 # Typing at a prompt that iytty edits itself: the best of so many, microseconds a character.
-module bench/line
+module bench/typing
 
 import std/float
 import std/time::{Time}
