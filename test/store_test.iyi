@@ -14,7 +14,7 @@ module test/store_test
   @[Link("kernel32")]
   lib ::LibHome
     fun SetEnvironmentVariableW(name : UInt16*, value : UInt16*) : Int32
-    fun GetCurrentProcessId : UInt32
+    fun GetCurrentProcessId : Int32
     fun CreateSymbolicLinkW(link : UInt16*, to : UInt16*, how : UInt32) : UInt8
   end
 
