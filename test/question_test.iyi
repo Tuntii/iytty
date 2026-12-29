@@ -68,4 +68,6 @@ expect_eq [["ping"], ["ping", "vim"], ["a", "b", "c", "d"], ["a", "b", "c", "d",
 said = "Each ends with Enter, which may run it."
 expect_eq first_lines("cd ş\t\r\n\e[31mdir\r\n", 2), [said, "cd ş", "[31mdir", ""], "two of them"
 expect_eq first_lines("a\n\nb\nc\nd", 5), [said, "a", "", "b", "and 2 more"], "more of them"
-expect_eq first_lines("ğ" * 5000 + "\nb", 2), [said, "ğ" * 120, "b"], "a long one"
+expect_eq first_lines("ğ" * 5000 + "\nb", 2), [said, "ğ" * 120 + "…", "b"], "a long one"
+expect_eq first_lines("ğ" * 120 + "\nb", 2), [said, "ğ" * 120, "b"], "one that is all there"
+expect_eq first_lines("a\u{202E}b\u{200B}c\u{FEFF}\u{7F}\u{9B}\n👨\u{200D}👩", 2), [said, "a\u{FFFD}b\u{FFFD}c\u{FFFD}", "👨\u{200D}👩"], "what does not show"

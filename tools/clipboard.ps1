@@ -1,5 +1,5 @@
 # Copies and pastes while another program has the clipboard open: for less time than iytty waits
-# for it, and for more, which it has to say.
+# for it, and for more, which it has to say. Then several lines, into programs of each kind.
 # It takes the keyboard and the clipboard: for GitHub's machines (ci.yml).
 param([string]$Exe = "$PWD\iytty.exe")
 $ErrorActionPreference = 'Stop'
@@ -78,4 +78,33 @@ try {
     Check 'never for long' (($most | Measure-Object -Maximum).Maximum -lt 1000) $true
   }
 } finally { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
+# Two lines are asked about where each would run. Where a program can tell a paste from typing they
+# come as one, and in vim without the indents of typed ones.
+$bash = '"C:\Program Files\Git\bin\bash.exe" -l'
+foreach ($o in @{ is = 'cmd'; line = 'cmd.exe /k "prompt $g$s"' }, @{ is = 'Windows PowerShell'; line = 'powershell.exe -NoLogo' }, @{ is = 'PowerShell 7'; line = 'pwsh.exe -NoLogo' }, @{ is = 'Git Bash'; line = "$bash -i" }, @{ is = 'vim'; line = "$bash -c `"vim --clean -n -c 'set ai' -c startinsert`"" }) {
+  $asks = $o.is -match 'cmd|Shell'; $in = $o.is
+  $p = Start-Process $Exe -ArgumentList $o.line -WorkingDirectory $at -PassThru; $held = $p.Handle
+  try {
+    foreach ($i in 1..100) { Start-Sleep -Milliseconds 100; $p.Refresh(); if ($p.MainWindowHandle -ne [IntPtr]::Zero) { break } }
+    $h = $p.MainWindowHandle; [void][Clip]::SetForegroundWindow($h); Start-Sleep 9
+    $w = [Windows.Automation.AutomationElement]::FromHandle($h)
+    $t = $w.FindFirst('Children', $one).GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
+    function Rows { @($t.DocumentRange.GetText(-1) -split "`n" | ForEach-Object { $_.TrimEnd() } | Where-Object { $_ }) }
+    # The question if there is one, and which of the lines have run.
+    function State { Start-Sleep 2; $n = $w.FindFirst('Descendants', (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'Paste 2 lines?')); "$(if ($n) { 'asks' }), $((Rows | Where-Object { $_ -cin 'a1', 'b2', 'c3' }) -join ' ')" }
+    if ($in -eq 'vim') {
+      Has "  a1`r`n  b2"; [void][Clip]::Press($h, 0, $paste); Check "${in}: two lines" (State) ', '
+      Check "${in}: as they are" ((Rows)[0..1] -join '|') '  a1|  b2'
+      continue
+    }
+    Has "echo a1`r`necho b2`r`n"; [void][Clip]::Press($h, 0, $paste); Check "${in}: two lines" (State) $(if ($asks) { 'asks, ' } else { ', ' })
+    if ($asks) {
+      [void][Clip]::Press($h, 0, 0x1B); Check "${in}: Esc" (State) ', '
+      [void][Clip]::Press($h, 0, $paste); [void][Clip]::Press($h, 0, $enter); Check "${in}: Enter" (State) ', a1 b2'
+    } else { [void][Clip]::Press($h, 0, $enter); Check "${in}: Enter runs them" (State) ', a1 b2' }
+  } finally {
+    # As a user does it: Git Bash's programs outlive an iytty that is only stopped.
+    if (-not $p.HasExited) { [void]$p.CloseMainWindow(); if (-not $p.WaitForExit(10000)) { Stop-Process -Id $p.Id -Force; $bad++; "FAIL ${in}: it does not close" } }
+  }
+}
 if ($bad) { throw "$bad failed" }

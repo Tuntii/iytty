@@ -224,6 +224,10 @@ pub class Term
     @key_flags = [[0], [0]]
   end
 
+  pub def plain_paste : Nil
+    @bracketed_paste = false
+  end
+
   # CSI = sets it, > keeps what was and sets it, < goes back.
   def keep_keys : Nil
     all = @key_flags[@on_alt ? 1 : 0]
@@ -688,9 +692,9 @@ pub class Term
 
   # Text from the clipboard as the shell should get it: line ends as Enter, and no
   # control characters, so a paste cannot end its own bracket or send keys.
-  pub def paste(text : String) : String
+  pub def paste(text : String, marked : Bool = @bracketed_paste) : String
     String.build do |io|
-      io << "\e[200~" if @bracketed_paste
+      io << "\e[200~" if marked
       cr = false
       text.each_char do |c|
         io << '\r' if c == '\r' || (c == '\n' && !cr)
@@ -698,7 +702,7 @@ pub class Term
         o = c.ord
         io << c if c == '\t' || (o >= 0x20 && o != 0x7F && !(o >= 0x80 && o < 0xA0))
       end
-      io << "\e[201~" if @bracketed_paste
+      io << "\e[201~" if marked
     end
   end
 

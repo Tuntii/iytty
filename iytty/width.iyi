@@ -136,6 +136,15 @@ pub def width(cp : Int32) : Int32
   cp >= 0xE0000 && cp < 0xE0FFF ? 0 : 1
 end
 
+# Whether it shows nothing or turns the text after it around: a name or a line with it is not what
+# it looks like. Not the joiners, which emoji and Persian are written with.
+pub def unseen?(cp : Int32) : Bool
+  case cp
+  when 0xAD, 0x61C, 0x180E, 0x200B, 0x200E, 0x200F, 0x2028..0x202E, 0x2060..0x206F, 0xFEFF then true
+  else                                                                                          false
+  end
+end
+
 # What emoji are made of: joiners put these together.
 pub def picture?(cp : Int32) : Bool
   cp < SIZE && TABLE[cp] & PICTURE != 0
