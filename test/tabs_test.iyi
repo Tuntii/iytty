@@ -242,4 +242,9 @@ module test/tabs_test
   sleep 200
   puts "handles: #{before}, after 20 more consoles #{handles}"
   expect handles < before + 10, "consoles leave #{handles - before} handles behind"
+
+  # Nor does one whose program is not there leave any.
+  before = handles
+  20.times { expect Host.start("iytty-no-such-program.exe", 60, 20).is_a?(ConsoleError), "a program that is not there" }
+  expect handles < before + 10, "failed starts leave #{handles - before} handles behind"
 {% end %}
