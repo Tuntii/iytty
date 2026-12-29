@@ -39,6 +39,15 @@ pub def places(line : String, folders : Array(String)) : Array(String)?
   all
 end
 
+# The folder Git is installed in, by the path of its git.exe, or nil.
+pub def git_root(path : String) : String?
+  low = path.downcase
+  ["\\mingw64\\bin\\git.exe", "\\cmd\\git.exe", "\\bin\\git.exe"].each do |tail|
+    return path[0, path.bytesize - tail.bytesize] if low.ends_with?(tail)
+  end
+  nil
+end
+
 # The line without the name of the program that starts it, the rest as it was typed: each
 # program splits its own arguments, and cmd does not do it the way the others do.
 pub def command(line : String) : String

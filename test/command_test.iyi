@@ -2,7 +2,7 @@
 
 module test/command_test
 
-import iytty/command::{address_folder, command, parts, places, program, called, prompt_folder, SHELL}
+import iytty/command::{address_folder, command, git_root, parts, places, program, called, prompt_folder, SHELL}
 import test/helper::*
 
 [
@@ -17,6 +17,13 @@ import test/helper::*
   {"iytty cmd /c \"\"C:\\a b\\x.cmd\" 1\"", "cmd /c \"\"C:\\a b\\x.cmd\" 1\""},
   {"iytty echo ığü  漢", "echo ığü  漢"},
 ].each { |c| expect_eq command(c[0]), c[1], c[0] }
+
+[
+  {"D:\\Çay\\Git\\cmd\\git.exe", "D:\\Çay\\Git"},
+  {"D:\\Git\\bin\\GIT.EXE", "D:\\Git"},
+  {"D:\\Git\\mingw64\\bin\\git.exe", "D:\\Git"},
+  {"D:\\shims\\git.exe", nil},
+].each { |c| expect_eq git_root(c[0]), c[1], "Git's folder by #{c[0]}" }
 
 # A line with its program's full path in the place of its name is otherwise as it was.
 [

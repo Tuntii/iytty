@@ -11,7 +11,7 @@ import std/time::{Time}
 import github.com/tuntii/kilim/kilim/win32::*
 import iytty/bar::{Label, Part}
 import iytty/panes::{Node, Side}
-import iytty/command::{places, program, shell?, SHELL}
+import iytty/command::{git_root, places, program, SHELL}
 import iytty/console::{Console}
 import iytty/find::{Find}
 import iytty/input::*
@@ -30,7 +30,7 @@ import iytty/things::{PLUS, MINIMIZE, MAXIMIZE, EXIT, PAGE, FIND, SEEK, ANSWER, 
 import iytty/win/access::{Access}
 import iytty/win/driver::{ConsoleError}
 import iytty/win/host::{Host}
-import iytty/win/wsl::{installed_distros}
+import iytty/win/wsl::{default_distro, installed_distros}
 import iytty/wsl::{Distro, quote_arg, wsl?, wsl_cli, wsl_command, wsl_distro, wsl_in_folder}
 import iytty/win/font::{fail, Font}
 import iytty/win/renderer::{Renderer}
@@ -315,7 +315,6 @@ pub class Window
     @store = Store.new
     @s = @store.read || Settings.new
     cli_wsl = wsl_cli(command, @s.wsl_distro)
-    @wsl_cli_distro = cli_wsl ? wsl_distro(cli_wsl) : wsl_distro(command)
     start_cmd = cli_wsl ? wsl_in_folder(cli_wsl, @s.wsl_start_folder) : command
     # First, so that the program starts while the window is made.
     h = start_cmd.empty? ? shell(@s.cols, @s.rows, start_folder, Clusters.new) : Host.start(start_cmd, @s.cols, @s.rows, cli_wsl ? start_folder : nil)
@@ -1013,7 +1012,10 @@ pub class Window
       return 0_i64
     when WM_MOUSEWHEEL
       if pk = @renderer.picker
-        pk.scroll(hi16(wp.unsafe_to_i64) // NOTCH)
+        # Touchpads send parts of a notch.
+        @wheel += hi16(wp.unsafe_to_i64)
+        pk.scroll(@wheel // NOTCH)
+        @wheel = @wheel % NOTCH
         @changed = true
       elsif !@renderer.question
         wheel(wp, lp)
@@ -1282,10 +1284,18 @@ pub class Window
     name_tabs if different
   end
 
+  # What a new tab or pane gets: beside a console that was opened with WSL another of its
+  # distribution, else the user's shell.
+  def next_one : Host?
+    name = host.wsl_distro_name
+    # The shell in the settings may say more than the distribution: a user, or a command.
+    name = nil if wsl?(@s.shell) && (wsl_distro(@s.shell) || default_distro) == name
+    name ? one_more(true, name) : one_more
+  end
+
   # Another tab, in the folder of the one in front.
   def another : Nil
-    return open_wsl(host.wsl_distro_name || @wsl_cli_distro, false) if host.wsl?
-    h = one_more
+    h = next_one
     return unless h
     @tabs.add(h)
     leave_page
@@ -1300,7 +1310,7 @@ pub class Window
     return unless r
     level = r.w > r.h if level.nil?
     return unless tree.room?(level, (LEAST_PANE * @renderer.k).to_i)
-    h = host.wsl? ? one_more(true, host.wsl_distro_name || @wsl_cli_distro) : one_more
+    h = next_one
     return unless h
     @tabs.split(h, level)
     shown
@@ -1398,9 +1408,8 @@ pub class Window
     path = (Program.env("PATH") || "").split(";")
     candidates = [] of String
     (places("git.exe", path) || [] of String).each do |p|
-      next unless file_exists?(p)
-      low = p.downcase
-      candidates << "#{p[0, p.bytesize - 12]}\\bin\\bash.exe" if low.ends_with?("\\cmd\\git.exe") || low.ends_with?("\\bin\\git.exe")
+      root = git_root(p)
+      candidates << "#{root}\\bin\\bash.exe" if root && file_exists?(p)
     end
     {"ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"}.each do |var|
       root = Program.env(var)
@@ -1428,7 +1437,7 @@ pub class Window
       @changed = true
       return
     end
-    h.chosen = true if shell?(program(command))
+    h.chosen = true
     console.focus(false)
     h.stand_in
     ready(h)
@@ -2472,7 +2481,6 @@ pub class Window
   @over_bar : Bool = false
   @pressed : Tuple(Part, Int32)? = nil
   @pressed_button : Int32 = 0
-  @wsl_cli_distro : String? = nil
   # Where the mouse took hold of the tab in front, and how far in the tab that is.
   @carried : Tuple(Int32, Float64)? = nil
   @find : Find? = nil

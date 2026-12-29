@@ -81,7 +81,7 @@ PowerShell.
 
 | | |
 |---|---|
-| New tab | Ctrl+Shift+T, or the +: your shell, in the folder of the tab in front |
+| New tab | Ctrl+Shift+T, or the +: your shell, or the same distribution beside a WSL tab, in the folder of the tab in front |
 | New WSL tab | Click the ⌄ button next to +, Ctrl+Shift+L, or middle-click +; Ctrl+Shift+P or right-click + to choose a distribution |
 | Split with WSL | Alt+Shift+L, or Shift+Enter in the WSL chooser |
 | Close a tab | its ×, or the middle button, or Ctrl+Shift+W in its only pane; the last one closes the window. If a program runs there, iytty asks first: Enter closes, Esc does not |
