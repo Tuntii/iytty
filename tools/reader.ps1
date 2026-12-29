@@ -132,11 +132,18 @@ Check 'the first one is at its place' ([Windows.Automation.AutomationElement]::F
 Check 'the first in front' (@(Tabs | ForEach-Object { (Chosen $_).Current.IsSelected }) -join ' ') 'True False'
 $last = $walk.GetFirstChild($tabs[1]); Check 'its button' $last.Current.ControlType.ProgrammaticName 'ControlType.Button'
 $last.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 1; Check 'closes it' (Tabs).Count 0
+# The menu of shells: the keys go to its rows, whatever others are installed.
+Does 'Open profile menu'; $rows = @((Named 'Profiles').FindAll('Children', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name })
+Check 'the menu' "$(Focused), $(@($rows | Where-Object { $_ -in 'Windows PowerShell', 'Command Prompt' }) -join ', ')" 'Windows PowerShell, ListItem, Windows PowerShell, Command Prompt'
+[Reader]::Press(0x28); Start-Sleep -Milliseconds 700; Check 'its next row' (Focused) "$($rows[1]), ListItem"
+Does 'Open profile menu'; Check 'a second press closes it' "$($null -eq (Named 'Profiles'))$((Focused) -replace '^.*(?=, pane)')" 'True, pane 2 of 2, Document'
+Does 'Open profile menu'; (Chosen (Named 'Command Prompt')).Select(); Start-Sleep 2; Check 'a row opens a tab' "$((Tabs).Count), $($null -eq (Named 'Profiles'))" '2, True'
+$walk.GetFirstChild((Tabs)[1]).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 1; Check 'and that is closed' (Tabs).Count 0
 # A question: it has the keyboard, and is answered.
 [Reader]::Type($h, "ping -n 60 127.0.0.1`r"); Start-Sleep 2
 $b = @($w.FindAll('Children', (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::Button))))
-Check 'the buttons of the window' (@($b | ForEach-Object { $_.Current.Name }) -join ', ') 'New tab, Minimize, Maximize, Close'
-$b[3].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 1
+Check 'the buttons of the window' (@($b | ForEach-Object { $_.Current.Name }) -join ', ') 'New tab, Open profile menu, Minimize, Maximize, Close'
+Does 'Close'; Start-Sleep -Milliseconds 300
 Check 'it asks' (Focused) 'Close, Button'
 $q = Named 'Close the window?'; $said = @(); $k = $walk.GetFirstChild($q); while ($k) { $said += $k.Current.Name; $k = $walk.GetNextSibling($k) }
 Check 'all of the question' ($said -join ' | ') 'ping is still running. | Close | Cancel'
