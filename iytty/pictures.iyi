@@ -5,8 +5,10 @@
 @[Unsafe("reads and writes pixels through pointers; what a program sends is checked before")]
 module iytty/pictures
 
+import std/base64::{Base64, Base64Error}
 import std/gc::{GC}
 import std/math::{Math}
+import std/png::{Png, PngError}
 import iytty/ink::{Ink}
 
 # The numbers of tiles begin here. The history has room for those below 0x140000.
@@ -211,4 +213,49 @@ pub class Sixel
   @op : UInt8 = 0_u8
   @args : StaticArray(Int32, 5)
   @count : Int32 = 0
+end
+
+# What a program sent the way of kitty: what it says of the picture, by letters, and the picture in
+# base 64. Its pixels and their size, if they are what it says, made as large as it wants them in
+# cells; or what is wrong.
+pub def pixels(keys : Hash(String, String), code : String, cell_w : Int32, cell_h : Int32) : Tuple(UInt32*, Int32, Int32) | String
+  raw = Base64.decode?(code)
+  return "EINVAL: not base 64" if raw.is_a?(Base64Error)
+  format = number(keys, "f", 32)
+  w = number(keys, "s", 0)
+  h = number(keys, "v", 0)
+  if format == 100
+    file = Png.decode(raw, LARGEST.to_i64)
+    return "EBADPNG: #{file.message}" if file.is_a?(PngError)
+    w = file.image.width
+    h = file.image.height
+    raw = file.image.to_rgba8
+    format = 32
+  end
+  return "EINVAL: f=#{format}" unless format == 24 || format == 32
+  each = format // 8
+  return "EINVAL: size" if w == 0 || h == 0 || w.to_i64 * h > LARGEST || raw.bytesize.to_i64 != w.to_i64 * h * each
+  cols = number(keys, "c", 0)
+  rows = number(keys, "r", 0)
+  wide = cols > 0 ? cols * cell_w : rows > 0 ? Math.max((rows.to_i64 * cell_h * w // h).to_i, 1) : w
+  high = rows > 0 ? rows * cell_h : cols > 0 ? Math.max((cols.to_i64 * cell_w * h // w).to_i, 1) : h
+  return "EINVAL: too large" if wide.to_i64 * high > LARGEST
+  from = raw.to_unsafe
+  to = Pointer(UInt32).malloc((wide * high).to_u64)
+  # shortcut: the nearest pixel, which looks rough; mix them if this is to stay.
+  high.times do |y|
+    row = from + (y.to_i64 * h // high) * w * each
+    wide.times do |x|
+      p = row + (x.to_i64 * w // wide) * each
+      a = each == 4 ? p[3].to_u32 : 255_u32
+      r, g, b = {p[0], p[1], p[2]}.map { |c| (c.to_u32 * a + 127) // 255 }
+      to[y * wide + x] = a << 24 | r << 16 | g << 8 | b
+    end
+  end
+  {to, wide, high}
+end
+
+pub def number(keys : Hash(String, String), key : String, usual : Int32) : Int32
+  s = keys[key]?
+  ((s ? s.to_i? : nil) || usual).clamp(0, 10_000)
 end

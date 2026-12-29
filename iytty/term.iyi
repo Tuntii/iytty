@@ -12,7 +12,7 @@ import iytty/cell::*
 import iytty/clusters::{Clusters, MAX_MARKS, MAX_PARTS, cluster?}
 import iytty/links::{Links, LONGEST, ON, address, find}
 import iytty/palette::{COLOURS, TEXT, BACK, light?, POINTER, POINTER_TEXT}
-import iytty/pictures::{Sixel}
+import iytty/pictures::{Sixel, pixels}
 import iytty/screen::{Screen, Saved, ASCII}
 import iytty/scrollback::{Scrollback, put_char}
 import iytty/utf8::{character, copy, length}
@@ -56,7 +56,8 @@ enum State
   Csi
   Osc
   Dcs
-  # SOS, PM, APC: skipped.
+  Apc
+  # SOS, PM: skipped.
   Skip
   # ESC inside one of the last three.
   End
@@ -782,7 +783,7 @@ pub class Term
       elsif b == 0x1B
         to = sequence(p, i, n)
       end
-    elsif @state.osc?
+    elsif @state.osc? || @state.apc?
       while to < n && p[to] >= 0x20 && @text.size < MAX_TEXT
         @text << p[to]
         to &+= 1
@@ -801,7 +802,7 @@ pub class Term
       return utf8(b) if b >= 0x80 || @need > 0
       return control(b) if b < 0x20 || b == 0x7F
       char(@set == 0x30 && b >= 0x60 ? GRAPHICS[b.to_i - 0x60].ord : @set == 0x41 && b == 0x23 ? '£'.ord : b.to_i)
-    when State::Osc, State::Dcs
+    when State::Osc, State::Dcs, State::Apc
       if b == 0x07 && @state.osc?
         osc
         @state = State::Ground
@@ -825,6 +826,7 @@ pub class Term
     when State::End
       osc if b == 0x5C && @string_state.osc?
       dcs if b == 0x5C && @string_state.dcs?
+      apc if b == 0x5C && @string_state.apc?
       @state = State::Ground
       # Not ESC \: the string was cut off by a new sequence.
       unless b == 0x5C
@@ -1354,7 +1356,10 @@ pub class Term
       @state = State::Dcs
       @text.clear
       @sixel = nil
-    when 'X'.ord, '^'.ord, '_'.ord
+    when '_'.ord
+      @state = State::Apc
+      @text.clear
+    when 'X'.ord, '^'.ord
       @state = State::Skip
     when '('.ord, ')'.ord, '*'.ord, '+'.ord, '#'.ord, '%'.ord, ' '.ord
       @state = State::Designate
@@ -1628,6 +1633,43 @@ pub class Term
     end
     # each_char reads invalid UTF-8 as U+FFFD, so this is valid whatever came.
     @copied = String.build { |io| raw.each_char { |c| io << c } } if good && !raw.empty?
+  end
+
+  # A picture the way of kitty: G, what there is to say of it, a semicolon and a piece of it.
+  # Left out: all but showing one at once (a=T) and asking whether that works (a=q).
+  def apc : Nil
+    return if @text.empty? || @text[0] != 'G'.ord || @text.size == MAX_TEXT
+    at = 1
+    while at < @text.size && @text[at] != 0x3B
+      at += 1
+    end
+    said = {} of String => String
+    String.build { |io| (1...at).each { |i| io << @text[i].to_i.chr } }.split(",").each do |s|
+      key, _, value = s.partition("=")
+      said[key] = value
+    end
+    # The first piece says it all; the others say only whether more come.
+    @said = said unless @more
+    @more = said["m"]? == "1"
+    # As much as a picture of `LARGEST` pixels takes in base 64, and a bit.
+    return @sent.clear if @sent.sum { |s| s.bytesize } > 90_000_000
+    @sent << String.new(@text, at + 1) if at + 1 < @text.size
+    return if @more
+    code = @sent.join
+    @sent.clear
+    what = @said["a"]? || "t"
+    return unless what == "T" || what == "q"
+    made = (@said["t"]? || "d") == "d" ? pixels(@said, code, *cell_size) : "EINVAL: t"
+    if what == "T" && made.is_a?(Tuple)
+      x = @s.x
+      y = @s.y
+      wide = show(made[0], made[1], Math.min(made[1], (cols - x) * cell_size[0]), made[2])
+      @said["C"]? == "1" ? move(x, y) : move(Math.min(x + wide, cols - 1), @s.y)
+    end
+    id = @said["i"]?
+    quiet = @said["q"]? || "0"
+    return if id.nil? || id.to_i64?.nil? || quiet == "2" || (quiet == "1" && !made.is_a?(String))
+    answer("\e_Gi=#{id};#{made.is_a?(String) ? made : "OK"}\e\\")
   end
 
   # What a picture's pixels are measured by, if there is no window too.
@@ -2182,6 +2224,9 @@ pub class Term
   @text : Array(UInt8) = [] of UInt8
   # A picture under way.
   @sixel : Sixel? = nil
+  @said : Hash(String, String) = {} of String => String
+  @sent : Array(String) = [] of String
+  @more : Bool = false
   # A UTF-8 character under way: bytes to come, bits so far, its least valid value.
   @need : Int32 = 0
   @cp : Int32 = 0
