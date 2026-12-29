@@ -1,0 +1,79 @@
+name: try-speed
+on:
+  push:
+    branches: [maint/speed]
+    paths: [.github/workflows/try-speed.yml]
+permissions:
+  contents: read
+jobs:
+  ghostty:
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: [v1.4.0, vt-1.1.0]
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v5
+        id: c
+        with: { path: 'g/zig-out/bin', key: 'ghostty-${{ matrix.tag }}-1' }
+      - uses: actions/checkout@v7
+        if: steps.c.outputs.cache-hit != 'true'
+        with: { repository: ghostty-org/ghostty, ref: '${{ matrix.tag }}', path: g }
+      - if: matrix.tag == 'v1.4.0' && steps.c.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: irm "https://raw.githubusercontent.com/ghostty-org/ghostty/vt-1.1.0/src/benchmark/TerminalStream.zig" -OutFile g/src/benchmark/TerminalStream.zig
+      - if: steps.c.outputs.cache-hit != 'true'
+        run: python .github/try/ghostty.py g
+      - if: steps.c.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          irm https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip -OutFile z.zip -MaximumRetryCount 5 -RetryIntervalSec 10
+          Expand-Archive z.zip z
+          cd g
+          & (Get-Item ../z/*/zig.exe) build -Demit-lib-vt -Demit-bench -Doptimize=ReleaseFast -Dcpu=baseline
+          Get-ChildItem zig-out -Recurse -File | ForEach-Object FullName
+      - uses: actions/upload-artifact@v7
+        with: { name: 'ghostty-${{ matrix.tag }}', path: 'g/zig-out/bin/*' }
+  iytty:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - shell: pwsh
+        run: |
+          irm -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/iyilang/iyi/v0.22.0/install.ps1 | iex
+          "$env:LOCALAPPDATA\Programs\iyi\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - shell: pwsh
+        run: |
+          mkdir out > $null
+          iyi build --release bench/write.iyi -o write.exe
+          try { .github/try/layouts.ps1 v0.15.0 a15 4 } catch { "v0.15.0: $_"; Set-Location $env:GITHUB_WORKSPACE }
+          .github/try/layouts.ps1 v0.21.0 b21 6
+          .github/try/layouts.ps1 origin/maint/v26 c26 6
+          .github/try/layouts.ps1 origin/maint/endurance d26fix 6
+      - uses: actions/upload-artifact@v7
+        with: { name: iytty, path: "out/*\nwrite.exe" }
+  measure:
+    needs: [ghostty, iytty]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        n: [1, 2]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { path: got }
+      - shell: pwsh
+        run: |
+          mkdir out > $null
+          Copy-Item got/iytty/out/*.exe out/
+          Copy-Item got/ghostty-v1.4.0/ghostty-bench.exe out/ghostty140-0.exe
+          Copy-Item got/ghostty-vt-1.1.0/ghostty-bench.exe out/ghosttyvt-0.exe
+          got/iytty/write.exe 50
+          .github/try/measure.ps1
