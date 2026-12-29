@@ -50,19 +50,20 @@ jobs:
         run: |
           mkdir out > $null
           iyi build --release bench/write.iyi -o write.exe
+          iyi build --release bench/more.iyi -o more.exe
           try { .github/try/layouts.ps1 v0.15.0 a15 4 } catch { "v0.15.0: $_"; Set-Location $env:GITHUB_WORKSPACE }
           .github/try/layouts.ps1 v0.21.0 b21 6
           .github/try/layouts.ps1 origin/maint/v26 c26 6
           .github/try/layouts.ps1 origin/maint/endurance d26fix 6
       - uses: actions/upload-artifact@v7
-        with: { name: iytty, path: "out/*\nwrite.exe" }
+        with: { name: iytty, path: "out/*\nwrite.exe\nmore.exe" }
   measure:
     needs: [ghostty, iytty]
     strategy:
       fail-fast: false
       matrix:
         os: [windows-2022, windows-2025]
-        n: [1, 2]
+        n: [1, 2, 3]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -75,6 +76,6 @@ jobs:
           Copy-Item got/iytty/out/*.exe out/
           Copy-Item got/ghostty-v1.4.0/ghostty-bench.exe out/ghostty140-0.exe
           Copy-Item got/ghostty-vt-1.1.0/ghostty-bench.exe out/ghosttyvt-0.exe
-          got/iytty/write.exe 50
+          if ('${{ matrix.n }}' -eq '3') { got/iytty/more.exe } else { got/iytty/write.exe 50 }
           .github/try/measure.ps1
 # 2

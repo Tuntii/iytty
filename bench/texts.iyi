@@ -2,7 +2,7 @@
 
 module bench/texts
 
-def text(lines : Int32, & : String::Builder, Int32 -> Nil) : String
+pub def text(lines : Int32, & : String::Builder, Int32 -> Nil) : String
   String.build { |io| lines.times { |i| yield io, i; io << "\r\n" } }
 end
 

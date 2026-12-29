@@ -1,0 +1,29 @@
+# More texts, for try only.
+module bench/more
+
+import std/file::{File}
+import std/io
+import bench/texts::{text}
+
+def page(head : String, lines : Int32, & : String::Builder, Int32 -> Nil) : String
+  String.build { |io| io << "\e[?1049h" << head; lines.times { |i| yield io, i }; io << "\e[r\e[?69l\e[?1049l" }
+end
+
+log = ->(i : Int32) { "03:14:15 INFO worker #{i % 16} finished job #{i} in #{i % 97} ms" }
+all = [
+  # Two panes side by side: only the left one's columns scroll.
+  {"x-margins", page("\e[?69h\e[1;60s\e[1;79r\e[79;1H", 10_000) { |io, i| io << "\r\n" << log.call(i) }},
+  # Back through a text, as less does.
+  {"x-back", page("", 10_000) { |io, i| io << "\e[H\eM" << log.call(i) }},
+  {"x-insline", page("", 10_000) { |io, i| io << "\e[5;1H\e[L" << log.call(i) }},
+  {"x-insert", page("", 10_000) { |io, i| io << "\e[" << i % 80 + 1 << ";5H\e[4hab\e[4l\e[2P\e[3@" }},
+  {"x-marks", text(10_000) { |io, i| io << "Tie\u{302}\u{301}ng Vie\u{323}\u{302}t co\u{301} da\u{302}\u{301}u " << i << " हिन्दी में लिखा" }},
+  {"x-pane", page("\e[1;79r\e[79;1H", 8_000) { |io, i| io << "\r\n\e[38;5;" << i % 200 << "m" << log.call(i) << "\e[0m \e[1mok\e[0m\e[K" }},
+  {"x-titles", text(8_000) { |io, i| io << "\e]0;job " << i << "\a\e]133;A\e\\\e[32muser\e[0m:~$ \e]133;B\e\\ls " << i << "\e]133;C\e\\" }},
+  {"x-short", text(60_000) { |io, i| io << i }},
+  {"x-tabs", text(20_000) { |io, i| io << "-rw-r--r--\t" << i << "\tuser\tDec 22 03:14\tfile" << i << ".txt" }},
+  {"x-bg", text(8_000) { |io, i| io << "\e[44mblue " << i << "\e[K\e[0m" }},
+]
+all.each do |name, text|
+  File.open("#{name}.txt", "wb") { |f| (20_000_000 // text.bytesize + 1).times { f << text } }
+end
