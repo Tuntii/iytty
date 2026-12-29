@@ -164,7 +164,7 @@ pub class Picker
   end
 
   def lay_dropdown(anchor : Tuple(Float64, Float64), k : Float64, w : Int32, h : Int32, & : String -> Int32) : Nil
-    footer = dropdown_footer
+    footer = hint
     text_w = footer.empty? ? 0.0 : (yield footer).to_f64 + 16 * k
     @choices.each_with_index do |c, i|
       left = row_label(c, i)
@@ -199,7 +199,9 @@ pub class Picker
     @button = Area.new(0.0, 0.0, 0.0, 0.0)
   end
 
-  def dropdown_footer : String
+  # What is said below the rows.
+  pub def hint : String
+    return "Enter: tab   Shift+Enter: split" unless dropdown?
     @note.empty? ? "Click/Enter: tab   Shift: split" : @note
   end
 
@@ -219,7 +221,7 @@ pub class Picker
 
     if dropdown?
       draw_rows(c, p, k) { |s, x, y, w, colour| yield s, x, y, w, colour }
-      foot = dropdown_footer
+      foot = hint
       if !foot.empty?
         fx = b.x + (MENU_PAD + 8) * k
         fy = b.y + b.h - MENU_PAD * k - LINE * k / 2
@@ -245,7 +247,7 @@ pub class Picker
       draw_rows(c, p, k) { |s, rx, ry, rw, colour| yield s, rx, ry, rw, colour }
       hint_y = @button.y + @button.h / 2
       hint_w = Math.max(@button.x - 8 * k - x, 1.0)
-      yield "Enter: tab   Shift+Enter: split", x, hint_y, hint_w, p.text
+      yield hint, x, hint_y, hint_w, p.text
     end
 
     # Cancel button.

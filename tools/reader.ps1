@@ -137,6 +137,9 @@ Does 'Open profile menu'; $rows = @((Named 'Profiles').FindAll('Children', [Wind
 Check 'the menu' "$(Focused), $(@($rows | Where-Object { $_ -in 'Windows PowerShell', 'Command Prompt' }) -join ', ')" 'Windows PowerShell, ListItem, Windows PowerShell, Command Prompt'
 [Reader]::Press(0x28); Start-Sleep -Milliseconds 700; Check 'its next row' (Focused) "$($rows[1]), ListItem"
 Does 'Open profile menu'; Check 'a second press closes it' "$($null -eq (Named 'Profiles'))$((Focused) -replace '^.*(?=, pane)')" 'True, pane 2 of 2, Document'
+# With Shift a row's number opens a pane, which ends with its shell.
+Does 'Open profile menu'; [Reader]::Press(0x10, (0x31 + [array]::IndexOf($rows, 'Command Prompt'))); Start-Sleep 2; Check 'with Shift a row opens a pane' ((Focused) -replace '^.*(?=, pane)') ', pane 3 of 3, Document'
+[Reader]::Type($h, "exit`r"); Start-Sleep 2; Check 'and that is closed' ((Focused) -replace '^.*(?=, pane)') ', pane 2 of 2, Document'
 Does 'Open profile menu'; (Chosen (Named 'Command Prompt')).Select(); Start-Sleep 2; Check 'a row opens a tab' "$((Tabs).Count), $($null -eq (Named 'Profiles'))" '2, True'
 $walk.GetFirstChild((Tabs)[1]).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 1; Check 'and that is closed' (Tabs).Count 0
 # A question: it has the keyboard, and is answered.
