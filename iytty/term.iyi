@@ -856,7 +856,7 @@ pub class Term
   # Whether a row that begins here can be.
   def flows? : Bool
     y = @s.rows - 1
-    @s.y == y && @s.top == 0 && @s.bottom == y && @s.empty?(y) && !@on_alt && !@scrollback.none? &&
+    @s.y == y && @s.top == 0 && @s.bottom == y && !@s.narrow && @s.empty?(y) && !@on_alt && !@scrollback.none? &&
       @state.ground? && @need == 0 && @autowrap && !@insert && @set == 0
   end
 
@@ -1048,7 +1048,7 @@ pub class Term
     to = @s.write(p, i, n, @attr, @fg, @bg)
     return i if to == i
     @last = last(p, to)
-    if @s.x == @s.cols
+    if @s.x == @s.limit
       @s.x -= 1
       @s.wrap_next = true
       next_row if @eager
@@ -1136,21 +1136,23 @@ pub class Term
   # Writes a character of w cells at the cursor, of which so many are new in the row.
   def lay(cp : UInt32, w : Int32, more : Int32, attr : UInt32, fg : UInt32, bg : UInt32) : Nil
     next_row if @s.wrap_next
-    if @s.x + w > @s.cols
+    edge = @s.edge
+    if @s.x + w > edge
       # A two-cell character does not fit in the last column.
       if @autowrap
-        @s.pad
+        edge == @s.cols ? @s.pad : @s.erase(@s.y, @s.x, edge, Cell.new)
         next_row
+        edge = @s.edge
       else
-        @s.x = @s.cols - w
+        @s.x = edge - w
       end
     end
     @s.shift(more, blank) if @insert
     @s.put(@s.x, cp, w == 2, attr, fg, bg)
-    if @s.x + w < @s.cols
+    if @s.x + w < edge
       @s.x += w
     else
-      @s.x = @s.cols - 1
+      @s.x = edge - 1
       @s.wrap_next = @autowrap
       next_row if @eager && @autowrap
     end
@@ -1207,8 +1209,9 @@ pub class Term
   end
 
   def next_row : Nil
-    @s.wrap(@s.y, true)
-    @s.x = 0
+    # Between margins a row is not the rest of the one above it.
+    @s.wrap(@s.y, true) unless @s.narrow
+    @s.x = @s.left
     index
   end
 
@@ -1218,14 +1221,14 @@ pub class Term
     case b
     when 0x07 then @bell = true
     when 0x08
-      move(@s.x - 1, @s.y)
+      left(1)
     when 0x09
       tab(1)
     when 0x0A, 0x0B, 0x0C
-      @s.x = 0 if @newline
+      @s.x = margin if @newline
       index
     when 0x0D
-      move(0, @s.y)
+      move(margin, @s.y)
     when 0x0E then use_sets(@sets, true)
     when 0x0F then use_sets(@sets, false)
     when 0x1B
@@ -1250,7 +1253,21 @@ pub class Term
   # CUP and its kin count from the scroll region with origin mode on.
   def place(x : Int32, y : Int32) : Nil
     return move(x, y) unless @origin
-    move(x, (y + @s.top).clamp(@s.top, @s.bottom))
+    move((x + @s.left).clamp(@s.left, @s.right), (y + @s.top).clamp(@s.top, @s.bottom))
+  end
+
+  # Where a row begins for the cursor.
+  def margin : Int32
+    @origin || @s.x >= @s.left ? @s.left : 0
+  end
+
+  # Left and right stop at a margin, unless they start past it.
+  def left(n : Int32) : Nil
+    move(Math.max(@s.x - n, @s.x >= @s.left ? @s.left : 0), @s.y)
+  end
+
+  def right(n : Int32) : Nil
+    move(Math.min(@s.x + n, @s.edge - 1), @s.y)
   end
 
   # Up and down stop at the scroll region's edge when they start inside it.
@@ -1271,14 +1288,14 @@ pub class Term
         x += step
       end
     end
-    move(x, @s.y)
+    move(x.clamp(@origin ? @s.left : 0, @s.edge - 1), @s.y)
   end
 
   # Down one row, scrolling at the bottom of the region.
   def index : Nil
     @s.wrap_next = false
     if @s.y == @s.bottom
-      scroll(1)
+      scroll(1) if @s.inside?
     elsif @s.y < @s.rows - 1
       @s.y += 1
     end
@@ -1287,7 +1304,7 @@ pub class Term
   def reverse_index : Nil
     @s.wrap_next = false
     if @s.y == @s.top
-      @s.scroll_down(@s.top, @s.bottom, 1, blank)
+      @s.scroll_down(@s.top, @s.bottom, 1, blank) if @s.inside?
     elsif @s.y > 0
       @s.y -= 1
     end
@@ -1301,7 +1318,7 @@ pub class Term
     end
     surface if @deep
     n = Math.min(n, @s.bottom - @s.top + 1)
-    n.times { |r| keep(r) } if @s.top == 0 && !alternate?
+    n.times { |r| keep(r) } if @s.top == 0 && !@s.narrow && !alternate?
     @s.scroll_up(@s.top, @s.bottom, n, blank)
   end
 
@@ -1333,7 +1350,7 @@ pub class Term
     when '8'.ord then restore
     when 'D'.ord then index
     when 'E'.ord
-      @s.x = 0
+      @s.x = margin
       index
     when 'H'.ord then @tabs[@s.x] = true
     when 'M'.ord then reverse_index
@@ -1369,6 +1386,7 @@ pub class Term
   def reset : Nil
     soft_reset
     @s = @main
+    @s.widen
     @on_alt = false
     @view = 0
     @selection = nil
@@ -1395,8 +1413,8 @@ pub class Term
     no_progress
     @autowrap = @cursor_visible = @clustered = true
     @cursor_shape = @shape
-    @s.top = 0
-    @s.bottom = rows - 1
+    @s.widen
+    margins(false)
     @wheel_keys = true
     @tells_light = @tells_size = false
   end
@@ -1408,6 +1426,7 @@ pub class Term
       @s.edit(r).fill(Cell.new(0x45_u32))
       @s.wrap(r, false)
     end
+    @s.widen
     move(0, 0)
     touch_all
   end
@@ -1581,6 +1600,7 @@ pub class Term
     set = case asked
           when "m"  then look
           when "r"  then "#{@s.top + 1};#{@s.bottom + 1}"
+          when "s"  then "#{@s.left + 1};#{@s.right + 1}"
           when " q" then @cursor_shape.underline? ? "4" : @cursor_shape.bar? ? "6" : "2"
           end
     answer(set ? "\eP1$r#{set}#{asked}\e\\" : "\eP0$r\e\\")
@@ -1735,11 +1755,11 @@ pub class Term
     when '@'.ord then @s.wrap_next = false; @s.shift(n, blank)
     when 'A'.ord then up(n)
     when 'B'.ord, 'e'.ord then down(n)
-    when 'C'.ord, 'a'.ord then move(@s.x + n, @s.y)
-    when 'D'.ord then move(@s.x - n, @s.y)
-    when 'E'.ord then down(n); @s.x = 0
-    when 'F'.ord then up(n); @s.x = 0
-    when 'G'.ord, '`'.ord then move(n - 1, @s.y)
+    when 'C'.ord, 'a'.ord then right(n)
+    when 'D'.ord then left(n)
+    when 'E'.ord then down(n); @s.x = margin
+    when 'F'.ord then up(n); @s.x = margin
+    when 'G'.ord, '`'.ord then move(@origin ? Math.min(@s.left + n - 1, @s.right) : n - 1, @s.y)
     when 'H'.ord, 'f'.ord then place(arg(1, 1) - 1, n - 1)
     when 'I'.ord then tab(n)
     when 'J'.ord then erase_display(arg(0))
@@ -1753,7 +1773,7 @@ pub class Term
     when 'Z'.ord then tab(-n)
     when 'b'.ord then repeat(n)
     when 'c'.ord then answer("\e[?62;22c") if arg(0) == 0
-    when 'd'.ord then place(@s.x, n - 1)
+    when 'd'.ord then place(@s.x - (@origin ? @s.left : 0), n - 1)
     when 'g'.ord
       @tabs[@s.x] = false if arg(0) == 0
       @tabs.fill(false) if arg(0) == 3
@@ -1762,9 +1782,9 @@ pub class Term
     when 'm'.ord then sgr
     when 'n'.ord
       answer("\e[0n") if arg(0) == 5
-      answer("\e[#{@s.y + 1 - (@origin ? @s.top : 0)};#{@s.x + 1}R") if arg(0) == 6
+      answer("\e[#{@s.y + 1 - (@origin ? @s.top : 0)};#{@s.x + 1 - (@origin ? @s.left : 0)}R") if arg(0) == 6
     when 'r'.ord then region(n - 1, arg(1) == 0 ? rows - 1 : arg(1) - 1)
-    when 's'.ord then save
+    when 's'.ord then @sides ? sides(n - 1, arg(1) == 0 ? cols - 1 : arg(1) - 1) : save
     when 't'.ord then window
     when 'u'.ord then restore
     end
@@ -1790,6 +1810,21 @@ pub class Term
     place(0, 0)
   end
 
+  # DECLRMM: whether there may be margins. There are none at first, on either screen.
+  def margins(on : Bool) : Nil
+    @sides = on
+    @main.sides(0, cols - 1)
+    @alt.sides(0, cols - 1)
+  end
+
+  # DECSLRM: the columns that scroll.
+  def sides(left : Int32, right : Int32) : Nil
+    right = Math.min(right, cols - 1)
+    return if left >= right
+    @s.sides(left, right)
+    place(0, 0)
+  end
+
   def shape(n : Int32) : Nil
     @cursor_shape = n == 0 ? @shape : n == 3 || n == 4 ? CursorShape::Underline : n == 5 || n == 6 ? CursorShape::Bar : CursorShape::Block
   end
@@ -1801,8 +1836,8 @@ pub class Term
   end
 
   def insert_lines(n : Int32, insert : Bool) : Nil
-    return if @s.y < @s.top || @s.y > @s.bottom
-    @s.x = 0
+    return if @s.y < @s.top || @s.y > @s.bottom || !@s.inside?
+    @s.x = @s.left
     @s.wrap_next = false
     if insert
       @s.scroll_down(@s.y, @s.bottom, n, blank)
@@ -1857,6 +1892,7 @@ pub class Term
     when 7 then @autowrap = on
     when 25 then @cursor_visible = on
     when 47, 1047 then alternate(on)
+    when 69 then margins(on)
     when 1000, 1002, 1003 then @tracking = on ? n : 0
     when 1004 then @focus_events = on
     when 1005 then @utf8_mouse = on
@@ -1890,6 +1926,7 @@ pub class Term
          when 7              then @autowrap
          when 25             then @cursor_visible
          when 47, 1047, 1049 then alternate?
+         when 69             then @sides
          when 1000, 1002, 1003 then @tracking == n
          when 1004           then @focus_events
          when 1005           then @utf8_mouse
@@ -2049,6 +2086,8 @@ pub class Term
   @bg : UInt32 = 0_u32
   @insert : Bool = false
   @origin : Bool = false
+  # CSI s sets margins and keeps no cursor.
+  @sides : Bool = false
   # The rows above the cursor's are the last lines of the scrollback (see `flow`).
   @deep : Bool = false
   # Bytes read since something looked at the screen. More than a screenful, @lot, makes
