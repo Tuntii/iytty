@@ -53,12 +53,12 @@ expect_eq told(in_question(q)), ["0>16 Box Close the window? (ping is still runn
 
 pk = Picker.new([Distro.new("Ubuntu", true, 2), Distro.new("Debian", false, 2)])
 pk.lay(Settings.new, 1.0, 1112, 638) { |s| s.size * 7 }
-expect_eq told(in_picker(pk)), ["0>13 List Open WSL", "13>128 Item Ubuntu (default) (WSL 2) 1/2 on", "13>129 Item Debian (WSL 2) 2/2", "13>14 Button Cancel"], "wsl picker"
+expect_eq told(in_picker(pk)), ["0>13 List Open WSL (Enter: tab   Shift+Enter: split)", "13>128 Item Ubuntu (default) (WSL 2) 1/2 on", "13>129 Item Debian (WSL 2) 2/2", "13>14 Button Cancel"], "wsl picker"
 expect_eq focus_in_picker(pk), PICKER_ITEM, "picker focus"
 
 dd = Picker.new([Choice.new("PowerShell", "Shell", "pwsh.exe")], {280.0, 46.0}, false)
 dd.lay(Settings.new, 1.0, 1112, 638) { |s| s.size * 7 }
-expect_eq told(in_picker(dd)), ["0>13 List Profiles", "13>128 Item PowerShell (Shell) 1/1 on"], "profile dropdown"
+expect_eq told(in_picker(dd)), ["0>13 List Profiles (Click/Enter: tab   Shift: split)", "13>128 Item PowerShell (Shell) 1/1 on"], "profile dropdown"
 
 # A menu longer than the window, before it is drawn and after: the row the keys are at is always there.
 long = Picker.new(Array(Choice).new(12) { |i| Choice.new("Shell #{i}", "Shell") }, {280.0, 46.0}, false, "No WSL installed")

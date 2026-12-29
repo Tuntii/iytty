@@ -884,6 +884,13 @@ pub class Access
       @state = o && t ? state(o, t) : ""
       @note = ""
     end
+    # A note over the text. The same one again is told again.
+    n = @renderer.said
+    if @front && @renderer.page.nil? && n.object_id != @noted.object_id
+      @noted = n
+      w = wide(n.join(" "))
+      say(focus, Slice(UInt16).new(w.to_unsafe, w.size - 1), true) unless n.empty?
+    end
     return unless @front && @drawn && now >= @next
     @drawn = false
     f = @renderer.find
@@ -979,6 +986,7 @@ pub class Access
   # What was known last of the setting the keys go to, and of what is said below.
   @state : String = ""
   @note : String = ""
+  @noted : Array(String) = [] of String
   @sum : UInt64? = nil
   @chosen : Span? = nil
   # Where the cursor was then; nil: in a program that has the whole screen.
