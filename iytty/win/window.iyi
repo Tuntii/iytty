@@ -1178,6 +1178,9 @@ pub class Window
       hover(wp == HTMAXBUTTON ? {Part::Maximize, 0} : nil, 0x12_u32)
       wp == HTMAXBUTTON ? 0_i64 : nil
     when WM_NCLBUTTONDOWN, WM_NCLBUTTONDBLCLK
+      # The first press of the two was for something else that is gone, such as the menu.
+      return 0_i64 if wp == HTCAPTION && msg == WM_NCLBUTTONDBLCLK && !@framed
+      @framed = true
       if wp == HTCAPTION && msg == WM_NCLBUTTONDOWN
         p = LibWin::Point.new
         p.x = lo16(lp)
@@ -1993,6 +1996,7 @@ pub class Window
   end
 
   def press(button : Int32, wp : UInt64, lp : Int64, twice : Bool) : Nil
+    @framed = false
     q = @renderer.question
     if q
       press_question(q, lo16(lp), hi16(lp), twice) if button == 0
@@ -2498,6 +2502,8 @@ pub class Window
   @over_bar : Bool = false
   @pressed : Tuple(Part, Int32)? = nil
   @pressed_button : Int32 = 0
+  # The last press was for Windows' part of the bar or an edge.
+  @framed : Bool = false
   # Where the mouse took hold of the tab in front, and how far in the tab that is.
   @carried : Tuple(Int32, Float64)? = nil
   @find : Find? = nil
