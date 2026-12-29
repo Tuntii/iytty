@@ -10,7 +10,7 @@ import std/static_array
 import std/text
 import iytty/cell::*
 import iytty/clusters::{Clusters, MAX_MARKS, MAX_PARTS, cluster?}
-import iytty/links::{Links, LONGEST, ON, address, find}
+import iytty/links::{Links, LONGEST, ON, address, authority, find}
 import iytty/palette::{COLOURS, TEXT, BACK, light?, POINTER, POINTER_TEXT}
 import iytty/screen::{Screen, Saved, ASCII}
 import iytty/scrollback::{Scrollback, put_char}
@@ -568,7 +568,8 @@ pub class Term
     a = Place.new(from + found[0] // cols, found[0] % cols)
     b = Place.new(from + (found[1] - 1) // cols, (found[1] - 1) % cols)
     to = address(text(a, b))
-    to ? Weblink.new(a, b, to, false) : nil
+    # Letters of another script may look like others: how the browser gets them does not.
+    to ? Weblink.new(a, b, to, authority(to).includes?("%")) : nil
   end
 
   # ---- For the console's calls ----

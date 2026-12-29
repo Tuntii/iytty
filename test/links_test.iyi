@@ -102,6 +102,8 @@ expect_eq at(term(30, 5, link("file:///c:/a.exe", "here")), 0, 0), nil, "a file"
 expect_eq at(term(30, 5, link("https://x.y@bad.example/", "here")), 0, 0), nil, "who it is for looks like where it leads"
 expect_eq leads(at(term(30, 5, "\e]8;id=1;https://x.y/a;b\ahere"), 0, 0)), {"https://x.y/a;b", true}, "parameters, and a ; of its own"
 expect_eq leads(at(term(30, 5, link("https://x.y/z", "here") + "\r\n\e[0;1mhttp://a.b"), 1, 3)), {"http://a.b", false}, "after its end"
+expect_eq leads(at(term(40, 1, "https://ağ.example/ş"), 0, 9)), {"https://a%C4%9F.example/%C5%9F", true}, "a host in letters beyond ASCII"
+expect_eq leads(at(term(40, 1, "https://a.example/ağ"), 0, 9)), {"https://a.example/a%C4%9F", false}, "a path in them"
 
 # Over the ends of rows, a wide character at one of them, and out of the scrollback.
 long = "see https://a.b/01234567890漢字0123456789 there"
