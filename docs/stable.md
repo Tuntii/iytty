@@ -21,7 +21,7 @@ window says what the new one is.
 
 | | |
 |---|---|
-| `%APPDATA%\iytty\settings.txt` | The settings. iytty writes it once, when you open it and there is none; from then on it is yours. |
+| `%APPDATA%\iytty\settings.txt` | The settings. iytty makes it when you first open it or change something on the settings screen. After that it writes only what you change there, and leaves your comments, the order and lines it does not know as they are. |
 | `%APPDATA%\iytty\themes\`*name*`.txt` | Your own themes. |
 | `%APPDATA%\iytty\crash.txt` | What went wrong when iytty itself did, the last time. What it says and how may change. |
 

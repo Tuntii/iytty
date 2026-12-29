@@ -2,9 +2,10 @@
 
 module test/term_test
 
+import std/math::{Math}
 import std/time::{Time}
-import iytty/palette::{COLOURS, TEXT, BACK, POINTER, colours_of}
-import iytty/term::{Term, Progress, CursorShape, MouseAct, MAX_TITLE}
+import iytty/palette::{COLOURS, TEXT, BACK, POINTER, POINTER_TEXT, colours_of}
+import iytty/term::{Term, Progress, CursorShape, MouseAct, MouseShape, MAX_TITLE}
 import iytty/cell::*
 import test/helper::*
 
@@ -75,6 +76,37 @@ seven = "#{five}\r\n6\r\n7"
 expect_eq text(term(3, 5, "#{seven}\e[2;4r\e[2S")), "3|6|||7", "a region up, after lines went off the top"
 expect_eq text(term(3, 5, "#{seven}\e[2;4r\e[2T")), "3|||4|7", "a region down, after lines went off the top"
 expect_eq text(term(3, 5, "#{seven}\e[2;4r\e[S\e[r\e[5H\n8")), "5|6||7|8", "all rows again after a region"
+# One region after another, up and down, next to rows that are really moved.
+t = term(4, 7, "1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7")
+want = ["1", "2", "3", "4", "5", "6", "7"]
+dice = 7_u32
+400.times do |i|
+  dice = dice &* 1103515245_u32 &+ 12345_u32
+  top = (dice >> 8 & 0xFF_u32).to_i % 6
+  bottom = top + 1 + (dice >> 16 & 0xFF_u32).to_i % (6 - top)
+  up = dice >> 24 & 1_u32 == 0
+  n = 1 + (dice >> 25 & 3_u32).to_i
+  drawn = Math.min(n, bottom - top + 1)
+  t.clean
+  # The same one often scrolls more than once.
+  (1 + i % 3).times do
+    feed(t, "\e[#{top + 1};#{bottom + 1}r\e[#{n}#{up ? "S" : "T"}\e[#{top + 1}H#{i}")
+    drawn.times do
+      want.delete_at(up ? top : bottom)
+      want.insert(up ? bottom : top, "")
+    end
+    old = want[top]
+    want[top] = i.to_s.bytesize >= old.bytesize ? i.to_s : i.to_s + old[i.to_s.bytesize, old.bytesize - i.to_s.bytesize]
+  end
+  expect_eq text(t), want.join("|"), "region #{top}..#{bottom}, #{n} #{up ? "up" : "down"}, turn #{i}"
+  7.times { |r| expect_eq t.dirty?(r), r >= top && r <= bottom, "row #{r} is drawn after #{top}..#{bottom}" }
+end
+
+# Nothing of a row that scrolled off comes back in the one that takes its place.
+[{"\r\nx", "x"}, {"\n\e[5Gx", "    x"}, {"\n\e[3G\e[Kx", "  x"}, {"\r\n漢\e[4Gy", "漢 y"}, {"\r\nx\e[2@", "x"}, {"\r\nx\e[3C\e[P", "x"}, {"\r\nab\e[1K", ""}].each do |what, want|
+  t = term(8, 4, "\e[1;3r#{"漢字漢字\r\n" * 7}漢字漢字#{what}")
+  expect_eq line(t, t.top_line + 2), want, "all that is in the row"
+end
 
 # Looks.
 t = term(20, 1, "\e[1;3;4;7;9;31;42ma\e[22;23;24;27;29;39;49mb")
@@ -99,6 +131,7 @@ end
   expect_eq({cell(t, 0, 0).attr, cell(t, 1, 0).attr}, {UNDERLINE | kind, 0_u32}, "underline #{how}")
 end
 expect_eq [0, 1].map { |x| cell(term(3, 1, "\e[53mx\e[55my"), x, 0).attr }, [OVERLINE, 0_u32], "a line over the text"
+expect_eq [0, 1, 2].map { |x| cell(term(3, 1, "\e[5mx\e[25my\e[6mz"), x, 0).attr }, [BLINK, 0_u32, BLINK], "text that blinks"
 expect_eq cell(term(3, 1, "\e[4m\e[4:0mx"), 0, 0).attr, 0_u32, "4:0"
 
 # The colour of an underline: written either way, it is nothing else.
@@ -122,7 +155,7 @@ expect_eq text(t), "one|two!", "the main screen and its cursor come back"
 
 # Answers.
 expect_eq term(5, 5, "\e[2;3H\e[6n\e[5n").take_reply, "\e[2;3R\e[0n", "DSR"
-expect term(5, 5, "\e[c").take_reply.starts_with?("\e[?62"), "DA"
+expect_eq term(5, 5, "\e[c").take_reply, "\e[?62;21;22c", "DA"
 expect_eq term(5, 5, "\e[=c\e[?1;2c").take_reply, "", "other marks get no answer"
 expect_eq term(5, 5, "\e[>q\e[>0q\e[>1q").take_reply, "\eP>|iytty\e\\" * 2, "the terminal's name"
 expect_eq term(5, 5, "\e[?996n\e[?995n").take_reply, "\e[?997;1n", "dark colours"
@@ -176,6 +209,22 @@ expect_eq events("\e[?1002h\e[?1006h"), [down, nil, drag, up, nil, wheel], "1002
 expect_eq events("\e[?1003h\e[?1006h"), [down, nil, drag, up, over, wheel], "1003"
 expect_eq events("\e[?1003h\e[?1006h\e[?1003l"), none, "off again"
 expect_eq events("\e[?1003h\e[?1006h\ec"), none, "reset"
+# In pixels, where each one counts.
+t = term(9, 5, "\e[?1003;1006;1016h\e[?1016$p")
+expect_eq({t.take_reply, t.mouse(MouseAct::Press, 0, 1, 2, false, false, {12, 40}), t.mouse(MouseAct::Move, 0, 1, 2, false, false, {13, 40}), t.mouse(MouseAct::Move, 0, 1, 2, false, false, {13, 40})},
+  {"\e[?1016;1$y", "\e[<0;13;41M", "\e[<32;14;41M", nil}, "1016")
+feed(t, "\e[?1016l")
+expect_eq t.mouse(MouseAct::Release, 0, 1, 2, false, false, {13, 40}), "\e[<0;2;3m", "cells again"
+
+# DECSCNM: text and background change places on the screen, not in what programs ask for.
+t = term(5, 5, "\e[?5h\e]11;?\a\e[?5$p")
+expect_eq({t.seen_palette[TEXT], t.seen_palette[BACK], t.seen_palette[POINTER], t.seen_palette[POINTER_TEXT], t.palette}, {COLOURS[BACK], COLOURS[TEXT], COLOURS[BACK], COLOURS[TEXT], COLOURS}, "the screen reversed")
+expect_eq t.take_reply, term(5, 5, "\e]11;?\a").take_reply + "\e[?5;1$y", "the background is told as before"
+feed(t, "\e[?5l")
+expect_eq t.seen_palette, COLOURS, "and back"
+feed(t, "\e[?5h\ec")
+expect_eq t.seen_palette, COLOURS, "a reset"
+
 t = term(9, 2, "1\r\n2\r\n3\e[?1000;1006h")
 t.scroll_view(1)
 expect t.mouse(MouseAct::Press, 0, 0, 0, false, false).nil?, "the scrollback is not the program's"
@@ -198,15 +247,20 @@ end
   expect_eq({t.take_notice, t.take_notice, text(t)}, {n, nil, ""}, "a notification: #{s}")
 end
 ["9;4;1;50", "9;9;C:\\", "9;12", "9", "777;x;y;z", "777;notify"].each { |s| expect_eq term(9, 1, "\e]#{s}\a").take_notice, nil, "none: #{s}" }
+t = term(9, 1)
+{"22;pointer" => MouseShape::Hand, "22;nosuch" => MouseShape::Hand, "22;sb_h_double_arrow" => MouseShape::Across, "22;" => MouseShape::Text, "22;wait" => MouseShape::Wait, "22" => MouseShape::Text}.each do |s, m|
+  expect_eq feed(t, "\e]#{s}\e\\").mouse_shape, m, "the mouse's shape: #{s}"
+end
+expect_eq feed(t, "\e]22;move\a\ec").mouse_shape, MouseShape::Text, "the usual one after a reset"
 expect_eq term(5, 3, "eski\r\nPS C:\\ab> dir\e[2D").line_so_far, "PS C:\\ab> d", "the cursor's line up to it, over its rows"
 expect_eq term(5, 3).line_so_far, "", "or nothing"
-t = term(5, 5, "\e]133;A\a\e]133;D;2\a")
+t = term(5, 5, "\e]133;A\a\e]133;B\a\e]133;D;2\a")
 expect_eq({t.take_code, t.take_code}, {2, nil}, "and how a command ended")
-expect_eq({t.prompts, t.command_active}, {true, false}, "prompt state after D")
+expect_eq({t.prompts, t.commands, t.command_active}, {true, false, false}, "prompt state without C")
 feed(t, "\e]133;C\a")
-expect_eq t.command_active, true, "command active after C"
+expect_eq({t.commands, t.command_active}, {true, true}, "command active after C")
 feed(t, "\e]133;D;0\a")
-expect_eq({t.command_active, t.take_code}, {false, 0}, "command finished")
+expect_eq({t.commands, t.command_active, t.take_code}, {true, false, 0}, "command finished")
 expect_eq term(5, 5, "\e]133;D\a\e]133;D;x\a\e]133\a").take_code, nil, "or not how"
 expect_eq text(term(9, 1, "a\e]0;x\e[1mb")), "ab", "a string cut off by a sequence"
 expect_eq text(term(9, 1, "\e(0lqk\e(Bq")), "┌─┐q", "line drawing"
@@ -352,3 +406,53 @@ expect_eq t.take_reply, "", "nothing new"
 t.defaults(dark, CursorShape::Bar)
 expect_eq t.take_reply, "\e[?997;1n", "dark ones"
 expect_eq term(9, 1, "\eP+q544e;524742;5858\e\\").take_reply, "\eP1+r544e=787465726D2D323536636F6C6F72\e\\\eP1+r524742=38\e\\\eP0+r\e\\", "what it can do"
+
+# Left and right margins (DECSLRM): only the columns between them scroll.
+def between(sent : String) : Term
+  term(10, 4, "0123456789\r\nabcdefghij\r\nABCDEFGHIJ\r\nklmnopqrst\e[?69h\e[3;6s" + sent)
+end
+full = "0123456789|abcdefghij|ABCDEFGHIJ|klmnopqrst"
+[
+  {"", full, "none yet"},
+  {"\e[4;3H\n", "01cdef6789|abCDEFghij|ABmnopGHIJ|kl    qrst", "a new line at the bottom"},
+  {"\e[4;8H\n", full, "not next to them"},
+  {"\e[1;4H\eM", "01    6789|ab2345ghij|ABcdefGHIJ|klCDEFqrst", "back at the top"},
+  {"\e[1;1H\eM", full, "nor that next to them"},
+  {"\e[2S", "01CDEF6789|abmnopghij|AB    GHIJ|kl    qrst", "SU"},
+  {"\e[9T", "01    6789|ab    ghij|AB    GHIJ|kl    qrst", "SD, more than there are"},
+  {"\e[2;4H\e[L", "0123456789|ab    ghij|ABcdefGHIJ|klCDEFqrst", "IL"},
+  {"\e[2;4H\e[M", "0123456789|abCDEFghij|ABmnopGHIJ|kl    qrst", "DL"},
+  {"\e[2;8H\e[L\e[M", full, "neither next to them"},
+  {"\e[2;3r\e[3;3H\n", "0123456789|abCDEFghij|AB    GHIJ|klmnopqrst", "rows and columns"},
+  {"\e[1;4H\e[2@", "012  36789|abcdefghij|ABCDEFGHIJ|klmnopqrst", "ICH"},
+  {"\e[1;4H\e[2P", "0125  6789|abcdefghij|ABCDEFGHIJ|klmnopqrst", "DCH"},
+  {"\e[1;8H\e[2P\e[2@", full, "neither next to them, again"},
+  {"\e[1;4H\e[4hx\e[4l", "012x346789|abcdefghij|ABCDEFGHIJ|klmnopqrst", "inserted"},
+  {"\e[1;3Hvwxyz", "01vwxy6789|abzdefghij|ABCDEFGHIJ|klmnopqrst", "text wraps at the right one"},
+  {"\e[1;9Hvwx", "01234567vw|abxdefghij|ABCDEFGHIJ|klmnopqrst", "past it at the last column"},
+  {"\e[1;3Habc世", "01abc 6789|ab世efghij|ABCDEFGHIJ|klmnopqrst", "two cells do not fit"},
+  {"\e[1;5H世\e[4;3H\n", "01cdef6789|abCDEFghij|ABmnopGHIJ|kl    qrst", "nor stay"},
+  {"\e[2;6H世\e[1;3H", "0123456789|abcde ghij|AB世EFGHIJ|klmnopqrst", "they go to the next row"},
+  {"\e[2;2H\e[?69l世\e[?69h\e[3;6s\e[4;3H\n", "01 def6789|a CDEFghij|ABmnopGHIJ|kl    qrst", "one on the edge is cut"},
+  {"\e[1;4H\e[9X\e[2K", "|abcdefghij|ABCDEFGHIJ|klmnopqrst", "erasing heeds none"},
+].each { |sent, want, what| expect_eq text(between(sent)), want, "margins: #{what}" }
+[
+  {"\e[1;5H\r", {2, 0}, "CR"}, {"\e[1;2H\r", {0, 0}, "CR before it"}, {"\e[1;5H\e[9D", {2, 0}, "CUB"}, {"\e[1;2H\e[9D", {0, 0}, "CUB before it"},
+  {"\e[1;4H\e[9C", {5, 0}, "CUF"}, {"\e[1;8H\e[9C", {9, 0}, "CUF past it"}, {"\e[1;4H\t", {5, 0}, "a tab"}, {"\e[1;3H\b", {2, 0}, "BS"},
+  {"\e[2;5H\e[E", {2, 2}, "CNL"}, {"\e[2;3r\e[?6h", {2, 1}, "home with origin mode"}, {"\e[2;3r\e[?6h\e[9;9H", {5, 2}, "no further"},
+  {"\e[?6h\e[2G", {3, 0}, "CHA"}, {"\e[?6h\e[2G\e[3d", {3, 2}, "VPA"}, {"\e[9;9H\e[4;5s", {0, 0}, "new ones go home"}, {"\e[2;2H\e[6;3s", {1, 1}, "wrong ones do nothing"},
+].each do |sent, want, what|
+  t = between(sent)
+  expect_eq({t.cursor_col, t.cursor_row}, want, "margins, the cursor: #{what}")
+end
+asks = "\eP$qs\e\\"
+expect_eq between("\e[?69$p#{asks}\e[?6h\e[6n").take_reply, "\e[?69;1$y\eP1$r3;6s\e\\\e[1;1R", "margins told"
+[{"\e[s", "off by CSI s"}, {"\e[?69l", "off with their mode"}, {"\e[?1049h\e[?69l\e[?1049l", "off from the other screen"}, {"\e[!p", "off by a reset"}, {"\e#8", "off by DECALN"}].each do |sent, what|
+  expect_eq between(sent + asks).take_reply, "\eP1$r1;10s\e\\", "margins #{what}"
+end
+t = between("\e[4;3H\n\n\n")
+expect_eq t.top_line, 0_i64, "nothing goes to the scrollback from between them"
+t.resize(8, 4)
+expect_eq feed(t, asks).take_reply, "\eP1$r1;8s\e\\", "a new size ends them"
+t = term(10, 2, "\e[1;5H\e[s\e[H\e[u")
+expect_eq t.cursor_col, 4, "without their mode CSI s keeps the cursor"

@@ -215,6 +215,32 @@ module test/renderer_test
   q.draw(t, true)
   expect_eq pixel(q, 0, *mid), 0xFF445566_u32, "the cursor"
 
+  # The whole screen reversed and back.
+  t = show.call("\e[?25l█")
+  q.draw(t, true)
+  all = Array(UInt32).new(q.sheet.w * q.sheet.h) { |i| q.sheet.pixels[i] }
+  feed(t, "\e[?5h")
+  q.draw(t, true)
+  expect_eq({pixel(q, 0, *mid), cell(q, 5)[0]}, {0xFF102030_u32, 0x80808080_u32}, "reversed: the text whole, the background as clear as before")
+  feed(t, "\e[?5l")
+  q.draw(t, true)
+  expect_eq Array(UInt32).new(q.sheet.w * q.sheet.h) { |i| q.sheet.pixels[i] }, all, "and back"
+
+  # Text that blinks goes and comes back, alone, and new text in between is as it should be.
+  t = show.call("\e[?25l█\e[5m█\r\n█")
+  q.draw(t, true)
+  all = Array(UInt32).new(q.sheet.w * q.sheet.h) { |i| q.sheet.pixels[i] }
+  q.gone = true
+  q.draw(t, true)
+  expect_eq pixel(q, 0, *mid), 0xFFFFFFFF_u32, "text next to it stays"
+  expect cell(q, 1).all? { |p| p == cell(q, 5)[0] }, "it is gone"
+  feed(t, "\e[25mx\b\e[5mx")
+  q.draw(t, true)
+  q.gone = false
+  feed(t, "\b \b\e[m")
+  q.draw(t, true)
+  expect_eq Array(UInt32).new(q.sheet.w * q.sheet.h) { |i| q.sheet.pixels[i] }, all, "and back"
+
   # Lines for the user, over what is there and back.
   t = show.call("\e[?25lab\r\ncd")
   q.draw(t, true)

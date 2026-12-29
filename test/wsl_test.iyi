@@ -33,8 +33,11 @@ expect_eq wsl_command("Debian"), "wsl.exe -d Debian", "distro"
 expect_eq wsl_command("Ubuntu 24.04", "/home/me/my dir"), "wsl.exe -d \"Ubuntu 24.04\" --cd \"/home/me/my dir\"", "quoted"
 expect_eq wsl_command(nil, "C:\\a b\\"), "wsl.exe --cd \"C:\\a b\\\\\"", "trailing backslash"
 expect_eq wsl_in_folder("wsl.exe -d Ubuntu", "/home/me"), "wsl.exe -d Ubuntu --cd /home/me", "adds --cd"
-expect_eq wsl_in_folder("wsl.exe -d Ubuntu -e bash -c hi", "/home/me"), "wsl.exe -d Ubuntu -e bash -c hi", "preserves -e command"
+expect_eq wsl_in_folder("wsl.exe -d Ubuntu htop", "/home/me"), "wsl.exe -d Ubuntu --cd /home/me htop", "places --cd before command"
+expect_eq wsl_in_folder("wsl.exe -u root -d \"Ubuntu 24.04\" htop --sort", "/home/me"), "wsl.exe -u root -d \"Ubuntu 24.04\" --cd /home/me htop --sort", "skips wsl options before command"
+expect_eq wsl_in_folder("wsl.exe -d Ubuntu -e bash -c hi", "/home/me"), "wsl.exe -d Ubuntu --cd /home/me -e bash -c hi", "places --cd before -e"
 expect_eq wsl_in_folder("wsl.exe --cd /tmp", "/home/me"), "wsl.exe --cd /tmp", "keeps existing --cd"
+expect_eq wsl_in_folder("wsl.exe ~ -d Debian", "/home/me"), "wsl.exe ~ -d Debian", "keeps ~"
 
 # CLI --wsl flag.
 [

@@ -66,6 +66,17 @@ module test/host_test
     end
   end
 
+  # Whether sleep runs; waiting for it to start, if wanted.
+  def sleeps?(h : Host, wait : Bool = false) : Bool
+    t0 = Time.monotonic
+    until h.console.clients.any? { |c| c.app.downcase.includes?("sleep") }
+      return false if !wait || h.ended || (Time.monotonic - t0).total_seconds > SLOW
+      h.wait(20)
+      h.work(20.0)
+    end
+    true
+  end
+
   def type(h : Host, s : String) : Nil
     s.each_char { |c| h.console.key(Input.pressed(c.ord.to_u16)) }
     h.settle
@@ -430,9 +441,13 @@ module test/host_test
     type(h, "PS1='> '; stty size\r")
     see(h, "|20 60|", "bash knows the size")
     type(h, "sleep 60\r")
-    quiet(h)
-    press(h, 0x43, LEFT_CTRL, 3)
-    quiet(h)
+    expect sleeps?(h, true), "sleep starts"
+    # Git Bash loses one that comes while it starts sleep, in Windows' own console too.
+    20.times do
+      press(h, 0x43, LEFT_CTRL, 3)
+      quiet(h)
+      break unless sleeps?(h)
+    end
     type(h, "echo ğdurdu\r")
     see(h, "|ğdurdu", "Ctrl+C stops sleep")
     quiet(h)

@@ -132,8 +132,8 @@ pub class Host
     @waited = false if asks && !@asked
     @asked = true if asks
     # Cygwin's shells wait for keys in a way of their own that no call tells of.
-    # Shells that mark commands with OSC 133 tell directly when a command runs, even across wsl.
-    waits = if @console.term.prompts
+    # Shells that mark commands with OSC 133;C tell directly when a command runs, even across wsl.
+    waits = if @console.term.commands
               !@console.term.command_active || @console.term.alternate?
             else
               asks || @console.term.alternate? || (!@asked && @console.clients.all? { |c| c.app == app })

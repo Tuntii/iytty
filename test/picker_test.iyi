@@ -77,6 +77,16 @@ expect_eq dd.over((dd.rows[2].x + 4).to_i, (dd.rows[2].y + 4).to_i), 2, "wsl row
 picked_choice = dd.choice_at(2)
 expect_eq(picked_choice ? picked_choice.distro : nil, "Ubuntu-24.04", "choice_at distro")
 
+# Only one row is highlighted (at), never a second grey hovered row.
+dd.at = 2
+dd.hot = 0
+dc = Canvas.new(Pointer(UInt32).malloc(1112_u64 * 638), 1112, 1112, 638)
+dd.draw(dc) { |s, x, y, w, colour| nil }
+r0 = dd.rows[0]
+r2 = dd.rows[2]
+expect_eq dc.pixels[(r0.y + 4).to_i * 1112 + (r0.x + 12).to_i], 0xFF262626_u32, "non-selected row has no grey hover"
+expect_eq dc.pixels[(r2.y + 4).to_i * 1112 + (r2.x + 12).to_i], 0xFFF0323C_u32, "selected row is red"
+
 # Anchored above bottom bar when tabs are at bottom.
 dd_bot = Picker.new(choices, {280.0, 592.0}, true)
 lay(dd_bot, 1112, 638)

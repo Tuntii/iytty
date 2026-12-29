@@ -9,12 +9,13 @@ import std/float
 import std/math::{Math}
 import std/time::{Time}
 import github.com/tuntii/kilim/kilim/win32::*
-import iytty/bar::{Part}
+import iytty/bar::{Label, Part}
 import iytty/panes::{Node, Side}
 import iytty/command::{places, program, shell?, SHELL}
 import iytty/console::{Console}
 import iytty/find::{Find}
 import iytty/input::*
+import iytty/page::{Page, Wish}
 import iytty/palette::{light?, BACK}
 import iytty/picker::{Choice, Picker}
 import iytty/question::{Question, still, lines, first_lines}
@@ -22,8 +23,11 @@ import iytty/scroll::{view_at}
 import iytty/settings::{Settings, FILE}
 import iytty/clusters::{Clusters}
 import iytty/links::{address}
-import iytty/shortcuts::{Action, WITH_CTRL, WITH_ALT, WITH_SHIFT}
-import iytty/term::{Term, Progress, Place, Weblink, MouseAct, CursorShape}
+import iytty/motion::{Life, Move}
+import iytty/shortcuts::{Action, NAMED, SIGNS, WITH_CTRL, WITH_ALT, WITH_SHIFT}
+import iytty/term::{Term, Progress, Place, Weblink, MouseAct, MouseShape, CursorShape}
+import iytty/things::{PLUS, MINIMIZE, MAXIMIZE, EXIT, PAGE, FIND, SEEK, ANSWER, OPEN, UNDO, CLEAR, on_page}
+import iytty/win/access::{Access}
 import iytty/win/driver::{ConsoleError}
 import iytty/win/host::{Host}
 import iytty/win/wsl::{installed_distros}
@@ -58,6 +62,7 @@ lib ::LibIytty
   fun SetTimer(hwnd : Void*, id : UInt64, ms : UInt32, callback : Void*) : UInt64
   fun KillTimer(hwnd : Void*, id : UInt64) : Int32
   fun VkKeyScanW(unit : UInt16) : Int16
+  fun MapVirtualKeyW(code : UInt32, how : UInt32) : UInt32
   fun ToUnicode(key : UInt32, scan : UInt32, state : UInt8*, to : UInt16*, room : Int32, flags : UInt32) : Int32
   fun MessageBeep(kind : UInt32) : Int32
   fun FlashWindow(hwnd : Void*, on : Int32) : Int32
@@ -202,6 +207,10 @@ BAR_GAP = 2
 LEAST_PANE = 64
 NEAR       =  3
 PUSH       = 24
+# What the tab of the settings screen is called.
+SETTINGS = "settings"
+# How far the mouse goes with a tab before that moves, likewise.
+LOOSE = 5
 # So many lines of what is wrong with them are shown.
 NOTES = 3
 # Longest stretch of answering programs before keys and the screen get their turn.
@@ -217,6 +226,7 @@ MK_CONTROL = 0x08_u64
 MK_MBUTTON = 0x10_u64
 
 WM_SETFOCUS      = 0x0007_u32
+WM_GETOBJECT     = 0x003D_u32
 WM_KILLFOCUS     = 0x0008_u32
 WM_KEYUP         = 0x0101_u32
 WM_DEADCHAR      = 0x0103_u32
@@ -258,6 +268,8 @@ IDC_IBEAM        = 32513_u64
 IDC_SIZEWE       = 32644_u64
 IDC_SIZENS       = 32645_u64
 IDC_HAND         = 32649_u64
+# By MouseShape.
+MICE = [IDC_IBEAM, IDC_ARROW, IDC_HAND, 32515_u64, 32514_u64, 32650_u64, 32651_u64, 32648_u64, 32646_u64, IDC_SIZEWE, IDC_SIZENS, 32642_u64, 32643_u64]
 VK_RMENU         = 0xA5
 WM_SETICON       = 0x0080_u32
 IMAGE_ICON       = 1_u32
@@ -401,8 +413,9 @@ pub class Window
     dark = light?(@s.colours[BACK]) ? 0_i32 : 1_i32
     LibDwm.DwmSetWindowAttribute(@hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, pointerof(dark).as(Void*), 4_u32)
     glass
-    ms = @s.blink ? LibIytty.GetCaretBlinkTime : INFINITE
-    @blink_ms = ms == INFINITE ? 0.0 : ms.to_f64
+    ms = LibIytty.GetCaretBlinkTime
+    @fade_ms = ms == INFINITE ? 0.0 : ms.to_f64
+    @blink_ms = @s.blink ? @fade_ms : 0.0
     @blink_from = now
     wrong = @s.problems
     bad = @store.bad
@@ -426,6 +439,9 @@ pub class Window
     end
     wrong = wrong[0, NOTES] + ["and #{wrong.size - NOTES} more"] if wrong.size > NOTES
     @renderer.note = wrong
+    @told = wrong
+    page = @page
+    page.told = wrong if page
     @changed = true
   end
 
@@ -471,9 +487,15 @@ pub class Window
     @reread_at = Float64::INFINITY
     s = @store.read
     return follow if @store.bad
-    return unless s
-    @s = s
-    @renderer.use(s)
+    apply(s) if s
+  end
+
+  # Everything is as these say from now on.
+  def apply(@s : Settings) : Nil
+    page = @page
+    page.read(@store.text, @store.themes) if page && page.s != @s
+    @stir_at = now
+    @renderer.use(@s)
     follow
     resize
     shade
@@ -523,8 +545,11 @@ pub class Window
       watch = @store.watch
       handles = @tabs.waits(@timer, watch)
       # The timer ends the wait for a frame; the timeout is there should it come too soon.
-      next_ = Math.min(@changed ? due : Float64::INFINITY, Math.min(blink_at, Math.min(@slid_until, Math.min(@reread_at, @shade_at))))
+      next_ = Math.min(@changed ? due : Float64::INFINITY, Math.min(Math.min(blink_at, fade_at), Math.min(@slid_until, Math.min(@reread_at, Math.min(@shade_at, @stir_at)))))
       @tabs.all.each { |h| next_ = Math.min(next_, h.due) }
+      a = @access
+      next_ = Math.min(next_, a.due) if a
+      arm(next_) if @stir_at < Float64::INFINITY && next_ != @armed
       wait = next_ == Float64::INFINITY ? INFINITE : Math.max(next_ - now, 0.0).ceil.to_u32
       wait = Math.min(wait, CLOSING_MS.to_u32) if @tabs.closing?
       wait = 0_u32 if finding?
@@ -539,6 +564,8 @@ pub class Window
         @shade_at = Float64::INFINITY
         @shadow = Shadow.new(@hwnd)
         shade
+        # Where another program reads the window as it opens, Windows can lose the first frame.
+        @renderer.show
       end
       rested if now >= @slid_until
       pump
@@ -553,6 +580,10 @@ pub class Window
       @renderer.note = said(why) if why
     end
     @notice.hide(@hwnd)
+    a = @access
+    a.close if a
+    # Hiding sends messages, such as that the keyboard is gone: there is no tab left for them.
+    LibWin.SetWindowLongPtrW(@hwnd, GWLP_USERDATA, 0_i64)
     @tabs.close_all(10.0)
     # Hiding takes longer than the end of a program that is gone, so only while one is not.
     LibWin.ShowWindow(@hwnd, SW_HIDE) if @tabs.closing?
@@ -569,8 +600,9 @@ pub class Window
     @tabs.work(due > now ? Math.min(due - now, READ_MS) : READ_MS)
     look_at_tabs
     tell_progress
-    if term.title != @title
-      @title = term.title
+    title = @paged ? SETTINGS : term.title
+    if title != @title
+      @title = title
       t = wide(@title)
       LibIytty.SetWindowTextW(@hwnd, t.to_unsafe)
     end
@@ -583,11 +615,23 @@ pub class Window
       h.console.term.bell = false
       ring
     end
-    fit if @tabs.tab.panes.any? { |p| {p.host.console.term.cols, p.host.console.term.rows} != p.fits }
+    # The mouse may rest while a program changes its shape.
+    if asked != @mouse_as
+      @mouse_as = asked
+      aim if @mouse
+    end
+    # While the settings are shown, no program sizes the window.
+    fit if !@paged && @tabs.tab.panes.any? { |p| {p.host.console.term.cols, p.host.console.term.rows} != p.fits }
     if now >= blink_at
       @blink = !@blink
       @blink_from = now
       @changed = true
+    end
+    if fades?
+      turn_text if now >= fade_at
+    else
+      @fade_from = now
+      turn_text if @renderer.gone
     end
     @changed = true if stale?
     if !term.synchronized
@@ -598,6 +642,90 @@ pub class Window
       term.synchronized = false
     end
     draw if @changed && now >= due
+    stir if now >= @stir_at
+    a = @access
+    return unless a
+    heed(a)
+    w = a.wanted
+    if w
+      a.wanted = nil
+      reach(w[0], w[1])
+      heed(a)
+    end
+    a.tell(now)
+  end
+
+  # Does with a thing what a press on it does, for a screen reader; text: puts that into it.
+  def reach(id : UInt64, text : String?) : Nil
+    @changed = true
+    if @renderer.question
+      return answer(id == ANSWER) if id == ANSWER || id == ANSWER + 1
+      return
+    end
+    s = on_page(id)
+    p = front_page
+    if p && (s || id == OPEN || id == UNDO)
+      finish(-1, -1)
+      if s
+        s[2] == CLEAR ? p.clear(s[1]) : p.take(s[0], s[1], s[2], text)
+      else
+        p.wish = id == OPEN ? Wish::OpenFile : Wish::Undo
+      end
+      return obey
+    end
+    f = @find
+    case id
+    when PLUS     then another
+    when MINIMIZE then LibWin.ShowWindow(@hwnd, SW_MINIMIZE)
+    when MAXIMIZE then zoom
+    when EXIT     then leave(@tabs.all)
+    when PAGE     then show(@tabs.tabs.size)
+    when FIND
+      f.text = text if f && text
+      seek
+    when SEEK, SEEK + 1 then f.go(id == SEEK) if f
+    when SEEK + 2       then stop_finding
+    when PAGE + 1       then close_page
+    else
+      i = @tabs.tabs.index { |t| t.object_id == id & ~1_u64 }
+      id & 1 == 0 ? show(i) : close_tab(i) if i
+    end
+  end
+
+  # Fills the display, or no longer.
+  def zoom : Nil
+    LibWin.ShowWindow(@hwnd, LibIytty.IsZoomed(@hwnd) != 0 ? SW_RESTORE : SW_MAXIMIZE)
+  end
+
+  # What a screen reader has to know of the window.
+  def heed(a : Access) : Nil
+    a.front = @focused
+    a.hidden = @paged
+    a.typing = @paged || @find || @renderer.question ? nil : host
+  end
+
+  # Moves the heart on, while somebody can see it.
+  def stir : Nil
+    on = 1_i32
+    # SPI_GETCLIENTAREAANIMATION: Windows' own animation effects.
+    LibGlyphs.SystemParametersInfoW(0x1042_u32, 0_u32, pointerof(on), 0_u32) if @s.heart_moves
+    seen = @s.heart && @s.heart_moves && on != 0 && @focused && @renderer.question.nil? && @renderer.bar.top > 0 && LibIytty.GetForegroundWindow == @hwnd && LibIytty.IsIconic(@hwnd) == 0
+    pose, @stir_at = @life.look(now, seen)
+    @renderer.move_heart(pose)
+  end
+
+  # The heart was pressed. Windows moves the window by it; if it did not, that was a click.
+  def poke(msg : UInt32, wp : UInt64, lp : Int64) : Int64
+    was = LibWin::RectI.new
+    is = LibWin::RectI.new
+    LibIytty.GetWindowRect(@hwnd, pointerof(was))
+    done = LibWin.DefWindowProcW(@hwnd, msg, wp, lp)
+    LibIytty.GetWindowRect(@hwnd, pointerof(is))
+    if {was.left, was.top} == {is.left, is.top}
+      @stir_at = now
+      @life.go(Move::Poke, @stir_at)
+    end
+    done
   end
 
   # In the taskbar: that of the tab in front, or of another one.
@@ -616,7 +744,7 @@ pub class Window
   def notify(h : Host, said : Tuple(String, String)) : Nil
     # Not @focused: Windows can leave the keyboard with a window that is put away.
     here = LibIytty.GetForegroundWindow == @hwnd
-    return if !@s.notifications || said[1].empty? || now < @tell_from || (here && h.object_id == host.object_id)
+    return if !@s.notifications || said[1].empty? || now < @tell_from || (here && !@paged && h.object_id == host.object_id)
     @tell_from = now + TELL_MS
     @teller = h
     i = icon(SM_CXICON, LibIytty.GetDpiForSystem)
@@ -661,6 +789,7 @@ pub class Window
 
   # Programs call for many things that change nothing on the screen.
   def stale? : Bool
+    return @changed if @paged
     @changed || look != @seen || @tabs.tab.panes.any? { |p| p.host.console.term.changed? }
   end
 
@@ -669,12 +798,29 @@ pub class Window
   end
 
   def blinks? : Bool
-    @blink_ms > 0 && @focused && !term.cursor_row.nil?
+    @blink_ms > 0 && @focused && !@paged && !term.cursor_row.nil?
   end
 
   # When the cursor goes or comes back.
   def blink_at : Float64
     blinks? ? @blink_from + @blink_ms : Float64::INFINITY
+  end
+
+  # Whether there is text that blinks. It does as fast as Windows' own cursor, as in Windows'
+  # console; where that does not, or in a window you are not in, it stays.
+  def fades? : Bool
+    @fade_ms > 0 && @focused && !@paged && @tabs.tab.panes.any? { |p| p.view.blinking > 0 }
+  end
+
+  # When it goes or comes back.
+  def fade_at : Float64
+    fades? ? @fade_from + @fade_ms : Float64::INFINITY
+  end
+
+  def turn_text : Nil
+    @renderer.gone = !@renderer.gone
+    @fade_from = now
+    @changed = true
   end
 
   def draw : Nil
@@ -694,6 +840,8 @@ pub class Window
     @renderer.scrolled = slid
     @renderer.draw(panes.map { |p| {p.view, p.host.console.term} }, front, @focused && @find.nil?, @blink)
     @changed = false
+    a = @access
+    a.look(now) if a
     if @typing_at && @typing_at != letter_at
       @typing_at = letter_at
       show_typing
@@ -710,8 +858,13 @@ pub class Window
       # From when this one was due, not from when it was drawn, or there would be fewer.
       @next_frame += wait
     end
+    arm(@next_frame)
+  end
+
+  # The timer runs out then.
+  def arm(@armed : Float64) : Nil
     # From now, in 100 ns; a positive time would be a date.
-    due = Math.min((now - @next_frame) * 10_000, -1.0).to_i64
+    due = Math.min((now - @armed) * 10_000, -1.0).to_i64
     LibClock.SetWaitableTimer(@timer, pointerof(due), 0, null, null, 0)
   end
 
@@ -756,6 +909,15 @@ pub class Window
       return 0_i64
     when WM_ERASEBKGND
       return 1_i64
+    when WM_GETOBJECT
+      # UiaRootObjectId: a screen reader or the like wants to know what is in the window.
+      if lp & 0xFFFF_FFFF_i64 == 0xFFFF_FFE7_i64
+        a = @access || Access.new(@hwnd, @tabs, @renderer)
+        @access = a
+        heed(a)
+        told = a.answer(wp, lp)
+        return told if told
+      end
     when WM_PAINT
       LibWin.ValidateRect(@hwnd, Pointer(LibWin::RectI).new(0_u64))
       @renderer.show
@@ -805,9 +967,11 @@ pub class Window
       return 0_i64
     when WM_SETFOCUS, WM_KILLFOCUS
       @focused = msg == WM_SETFOCUS
+      @stir_at = now
+      finish(-1, -1) unless @focused
       find_link
       @blink_from = now
-      console.focus(@focused)
+      console.focus(@focused) unless @paged
       @changed = true
       return 0_i64
     when WM_CHAR
@@ -815,7 +979,7 @@ pub class Window
       typed(Input.pressed(wp.unsafe_to_u16))
       return 0_i64
     when WM_IME_STARTCOMPOSITION
-      newest unless @find
+      newest unless @find || @paged
       @typing_at = letter_at
       show_typing
     when WM_IME_ENDCOMPOSITION
@@ -832,8 +996,18 @@ pub class Window
       release(msg == WM_LBUTTONUP ? 0 : msg == WM_MBUTTONUP ? 1 : 2, wp, lp)
       return 0_i64
     when WM_MOUSEMOVE
-      hover(@anchor || @held != 0 ? nil : @renderer.bar.at(lo16(lp), hi16(lp)), 0x2_u32)
-      @renderer.question ? point(lo16(lp), hi16(lp)) : @renderer.picker ? point_picker(lo16(lp), hi16(lp)) : moved(wp, lp)
+      hover(@anchor || @held != 0 ? nil : @carried ? {Part::Tab, @tabs.at} : @renderer.bar.at(lo16(lp), hi16(lp)), 0x2_u32)
+      p = front_page
+      if @renderer.question
+        point(lo16(lp), hi16(lp))
+      elsif @renderer.picker
+        point_picker(lo16(lp), hi16(lp))
+      elsif p
+        @changed = true if p.moved(lo16(lp), hi16(lp) - @renderer.bar.top)
+        obey
+      else
+        moved(wp, lp)
+      end
       point_find(lo16(lp), hi16(lp))
       @mouse = {lo16(lp), hi16(lp)}
       find_link
@@ -973,12 +1147,11 @@ pub class Window
     when WM_WINDOWPOSCHANGED
       LibWin.DefWindowProcW(@hwnd, msg, wp, lp)
       shade
+      @stir_at = now
       0_i64
     when WM_SETCURSOR
       return nil unless lp & 0xFFFF == HTCLIENT
-      cut = @over_cut
-      return nil unless @over_bar || @over_slide || cut || @link
-      LibWin.SetCursor(LibWin.LoadCursorW(null, @link && !@over_slide ? IDC_HAND : @over_bar || !cut ? IDC_ARROW : cut.level ? IDC_SIZEWE : IDC_SIZENS))
+      aim
       1_i64
     when WM_MOUSELEAVE, WM_NCMOUSELEAVE
       # That it left one of the two may come after it moved in the other.
@@ -988,6 +1161,8 @@ pub class Window
         @mouse = nil
         @over_slide = false
         point_find(-1, -1)
+        page = front_page
+        @changed = true if page && page.moved(-1, -1)
         find_link
       end
       0_i64
@@ -995,12 +1170,19 @@ pub class Window
       hover(wp == HTMAXBUTTON ? {Part::Maximize, 0} : nil, 0x12_u32)
       wp == HTMAXBUTTON ? 0_i64 : nil
     when WM_NCLBUTTONDOWN, WM_NCLBUTTONDBLCLK
+      if wp == HTCAPTION && msg == WM_NCLBUTTONDOWN
+        p = LibWin::Point.new
+        p.x = lo16(lp)
+        p.y = hi16(lp)
+        LibWin.ScreenToClient(@hwnd, pointerof(p))
+        return poke(msg, wp, lp) if @renderer.bar.heart?(p.x, p.y)
+      end
       return nil unless wp == HTMAXBUTTON
       @pressed = {Part::Maximize, 0}
       0_i64
     when WM_NCLBUTTONUP
       return nil unless wp == HTMAXBUTTON
-      LibWin.ShowWindow(@hwnd, LibIytty.IsZoomed(@hwnd) != 0 ? SW_RESTORE : SW_MAXIMIZE) if @pressed == {Part::Maximize, 0}
+      zoom if @pressed == {Part::Maximize, 0}
       @pressed = nil
       0_i64
     else nil
@@ -1042,6 +1224,10 @@ pub class Window
       return HTCLIENT
     end
     part = @renderer.bar.at(p.x, p.y)
+    if part.nil? && @paged
+      @over_bar = true
+      return HTCLIENT
+    end
     unless part
       @over_slide = q.nil? && pk.nil? && over_slide?(p.x, p.y)
       return HTCLIENT if @over_slide
@@ -1079,8 +1265,12 @@ pub class Window
       l.mark = t.mark
       l
     end
-    b.front = @tabs.at
-    b.face = host.mood.face
+    b.labels << @page_label if @page
+    b.front = @paged ? @tabs.tabs.size : @tabs.at
+    m = host.mood
+    b.face = m.face
+    @stir_at = now
+    @life.see(host.object_id, b.shown_face, m.since, m.stopped, @stir_at)
     # It came or went: the text has another size.
     @renderer.lay && @self.address != 0 ? resize : @renderer.show_bar
   end
@@ -1089,7 +1279,7 @@ pub class Window
     t = now
     different = false
     # All panes of the tab in front are seen.
-    @tabs.tabs.each_with_index { |tab, i| tab.panes.each { |p| different = true if p.host.look(i == @tabs.at, t) } }
+    @tabs.tabs.each_with_index { |tab, i| tab.panes.each { |p| different = true if p.host.look(i == @tabs.at && !@paged, t) } }
     name_tabs if different
   end
 
@@ -1099,6 +1289,7 @@ pub class Window
     h = one_more
     return unless h
     @tabs.add(h)
+    leave_page
     shown
   end
 
@@ -1132,6 +1323,7 @@ pub class Window
 
   def open_wsl(distro : String?, split_pane : Bool) : Nil
     return unless @tabs.room?
+    return if split_pane && @paged
     target = distro && !distro.empty? ? distro : (@s.wsl_distro.empty? ? nil : @s.wsl_distro)
     if target.nil? && installed_distros.empty?
       @renderer.note = ["No WSL distribution installed. Run: wsl --install"]
@@ -1146,7 +1338,12 @@ pub class Window
     end
     h = one_more(true, target)
     return unless h
-    split_pane ? @tabs.split(h, level) : @tabs.add(h)
+    if split_pane
+      @tabs.split(h, level)
+    else
+      @tabs.add(h)
+      leave_page
+    end
     shown
   end
 
@@ -1198,6 +1395,7 @@ pub class Window
 
   def open_profile(command : String, split_pane : Bool) : Nil
     return unless @tabs.room?
+    return if split_pane && @paged
     level = false
     if split_pane
       dir = split_direction
@@ -1214,7 +1412,12 @@ pub class Window
     console.focus(false)
     h.stand_in
     ready(h)
-    split_pane ? @tabs.split(h, level) : @tabs.add(h)
+    if split_pane
+      @tabs.split(h, level)
+    else
+      @tabs.add(h)
+      leave_page
+    end
     shown
   end
 
@@ -1258,9 +1461,11 @@ pub class Window
   end
 
   def show(i : Int32) : Nil
-    return if i == @tabs.at || i >= @tabs.tabs.size
+    return show_page if i == @tabs.tabs.size && @page
+    return if (i == @tabs.at && !@paged) || i >= @tabs.tabs.size
     console.focus(false)
     @tabs.show(i)
+    leave_page
     shown
   end
 
@@ -1280,6 +1485,7 @@ pub class Window
 
   # With all its panes.
   def close_tab(i : Int32) : Nil
+    return close_page if i == @tabs.tabs.size
     leave(@tabs.tabs[i].panes.map { |p| p.host })
   end
 
@@ -1315,6 +1521,7 @@ pub class Window
     q = @renderer.question
     @renderer.question = nil
     @changed = true
+    @stir_at = now
     q.does.call if q && yes
   end
 
@@ -1353,8 +1560,12 @@ pub class Window
 
   def point_picker(x : Int32, y : Int32) : Nil
     pk = @renderer.picker
-    return if pk.nil? || pk.over(x, y) == pk.hot
-    pk.hot = pk.over(x, y)
+    return unless pk
+    over = pk.over(x, y)
+    at = over && over >= 0 ? pk.offset + over : pk.at
+    return if over == pk.hot && at == pk.at
+    pk.hot = over
+    pk.at = at
     @changed = true
   end
 
@@ -1366,11 +1577,129 @@ pub class Window
     close_picker unless twice || pk.box.has?(x, y)
   end
 
+  # ---- The settings screen, a tab of its own after the others ----
+
+  # That screen, if it is in front.
+  def front_page : Page?
+    @paged ? @page : nil
+  end
+
+  def show_page : Nil
+    return if @paged
+    @renderer.picker = nil
+    stop_finding
+    page = @page || Page.new(@store.text, @store.themes)
+    @page = page
+    @page_label.name = SETTINGS
+    @paged = true
+    @renderer.page = page
+    page.told = @told
+    page.undo = @store.undo?
+    shown
+  end
+
+  # Another tab comes in front of it.
+  def leave_page : Nil
+    return unless @paged
+    finish(-1, -1)
+    @paged = false
+    @renderer.page = nil
+  end
+
+  def close_page : Nil
+    seen = @paged
+    leave_page
+    @page = nil
+    @store.forget
+    seen ? shown : name_tabs
+  end
+
+  # What was typed or tried there is written before something else is done.
+  def finish(x : Int32, y : Int32) : Nil
+    page = front_page
+    return unless page
+    page.done(x, y)
+    obey
+  end
+
+  # Does what the screen wants.
+  def obey : Nil
+    page = @page
+    return unless page
+    wish = page.wish
+    return if wish.nothing?
+    page.wish = Wish::Nothing
+    @changed = true
+    case wish
+    when Wish::Try then apply(page.s)
+    when Wish::Write, Wish::Undo
+      why = wish.undo? ? @store.undo : @store.change(page.changes)
+      page.undo = @store.undo?
+      # Without a file that can be read all stays as it is.
+      s = @store.read(true)
+      apply(s) if s
+      page.wrong = why if why
+    when Wish::OpenFile then open_file
+    when Wish::Close    then close_page
+    end
+  end
+
+  def open_file : Nil
+    why = @store.open
+    return unless why
+    page = @page
+    page.wrong = why if page
+    @changed = true
+  end
+
+  # A key while it is in front.
+  def page_key(page : Page, msg : LibWin::Msg, vk : Int32, down : Bool, alt : Bool) : Bool
+    held = msg.lparam >> 30 & 1 != 0
+    unless down && held
+      page.settle
+      obey
+    end
+    # Shift, Ctrl, Alt and the two of Windows alone.
+    return true if !down || (vk >= 0x10 && vk <= 0x12) || vk == 0x5B || vk == 0x5C
+    @changed = true
+    ctrl = down?(VK_CONTROL)
+    # AltGr is Ctrl and the right Alt to Windows, and types characters.
+    typing = ctrl && down?(VK_RMENU)
+    mods = (ctrl ? WITH_CTRL : 0) | (alt ? WITH_ALT : 0) | (down?(VK_SHIFT) ? WITH_SHIFT : 0)
+    if page.listening
+      page.heard(vk, mods, name_of(vk)) { |sign| LibIytty.VkKeyScanW(sign.to_u16).to_i } unless typing || held
+    elsif typing || (!ctrl && !alt)
+      # Its character comes as one of its own then.
+      return false unless page.key(vk, down?(VK_SHIFT), held)
+    elsif mods == WITH_CTRL && vk == 0x43 && page.field
+      clip(page.copied)
+    elsif mods == WITH_CTRL && vk == 0x56
+      paste
+    elsif mods != WITH_CTRL || !page.with_ctrl(vk)
+      own(vk, alt)
+    end
+    obey
+    true
+  end
+
+  # What the settings' file calls a key.
+  def name_of(vk : Int32) : String
+    NAMED.each { |name, key| return name if key == vk }
+    return "f#{vk - 0x6F}" if vk >= 0x70 && vk <= 0x87
+    return (vk - 0x30).to_s if vk >= 0x60 && vk <= 0x69
+    # MAPVK_VK_TO_CHAR; the highest bit: it waits for another letter.
+    c = (LibIytty.MapVirtualKeyW(vk.to_u32, 2_u32) & 0xFFFF).to_i.chr
+    SIGNS.each { |name, sign| return name if sign == c }
+    c.to_s.downcase
+  end
+
   # Another one is in front.
   def shown : Nil
     f = @find
     stop_finding if f && f.term != term
-    console.focus(@focused)
+    console.focus(@focused && !@paged)
+    @carried = nil
+    @renderer.bar.shift = 0.0
     @anchor = nil
     @held = 0
     @mouse_at = {-1, -1}
@@ -1382,14 +1711,33 @@ pub class Window
     resize
   end
 
-  def press_bar(part : Tuple(Part, Int32), button : Int32) : Nil
-    if part[0].tab? && button < 2
-      button == 0 ? show(part[1]) : close_tab(part[1])
+  def press_bar(part : Tuple(Part, Int32), button : Int32, x : Int32) : Nil
+    if part[0].tab? && button == 0
+      show(part[1])
+      # That of the settings stays the last one.
+      return if @paged
+      s = @renderer.bar.spots.find { |o| o.part.tab? && o.tab == part[1] }
+      @carried = {x, s ? x - s.x : 0.0}
+      LibWin.SetCapture(@hwnd)
+    elsif part[0].tab? && button == 1
+      close_tab(part[1])
     elsif button == 0 || (part[0].plus? && (button == 1 || button == 2))
       @pressed = part
       @pressed_button = button
       LibWin.SetCapture(@hwnd)
     end
+  end
+
+  # The tab in front goes with the mouse, and the others make room.
+  def carry(x : Int32) : Nil
+    c = @carried
+    b = @renderer.bar
+    return if c.nil? || (b.shift == 0 && (x - c[0]).abs < LOOSE * @renderer.k)
+    to, b.shift = b.place(x - c[1], @tabs.tabs.size)
+    return @renderer.show_bar if to == @tabs.at
+    @tabs.move(to)
+    b.hot = {Part::Tab, to}
+    name_tabs
   end
 
   # A button does its work when it is let go where it was pressed.
@@ -1403,7 +1751,7 @@ pub class Window
     when Part::Plus
       button == 2 ? pick_wsl : button == 1 ? open_wsl(host.wsl_distro_name, false) : another
     when Part::Menu     then open_dropdown
-    when Part::Close    then close_tab(part[1]) if part[1] < @tabs.tabs.size
+    when Part::Close    then close_tab(part[1]) if part[1] < @renderer.bar.labels.size
     when Part::Minimize then LibWin.ShowWindow(@hwnd, SW_MINIMIZE)
     when Part::Exit     then leave(@tabs.all)
     end
@@ -1420,7 +1768,7 @@ pub class Window
   # ---- Looking for text ----
 
   def look_for : Nil
-    return if @find
+    return if @find || @paged
     @find = f = Find.new(term)
     @renderer.find = f
     # What is selected, if that is a few words.
@@ -1528,7 +1876,7 @@ pub class Window
     at = @mouse
     found = where = nil
     # Ctrl and Alt are AltGr, which types.
-    if at && @focused && down?(VK_CONTROL) && !down?(VK_MENU) && @renderer.question.nil? && @renderer.picker.nil? && !@over_bar && @over_cut.nil? && @anchor.nil? && @held == 0
+    if at && @focused && !@paged && down?(VK_CONTROL) && !down?(VK_MENU) && @renderer.question.nil? && @renderer.picker.nil? && !@over_bar && @over_cut.nil? && @anchor.nil? && @held == 0
       n = @tabs.tab.tree.at(at[0], at[1])
       @tabs.tab.panes.each do |p|
         next unless p.number == n
@@ -1546,8 +1894,24 @@ pub class Window
     # What the text does not say is told, where the mouse is not.
     @renderer.tell(found && found.other ? found.to : nil, at ? at[1] > @renderer.sheet.h * 2 // 3 : false)
     @changed = true if found != @link
-    LibWin.SetCursor(LibWin.LoadCursorW(null, found ? IDC_HAND : IDC_IBEAM)) if found.nil? != @link.nil? && at && !@over_bar && @over_cut.nil?
     @link = found
+    aim if at
+  end
+
+  # Gives the mouse the shape that is right where it is.
+  def aim : Nil
+    cut = @over_cut
+    shape = @link && !@over_slide ? IDC_HAND : @over_bar || @over_slide ? IDC_ARROW : cut ? (cut.level ? IDC_SIZEWE : IDC_SIZENS) : MICE[asked.value]
+    LibWin.SetCursor(LibWin.LoadCursorW(null, shape))
+  end
+
+  # The shape that the program under the mouse asks for.
+  def asked : MouseShape
+    at = @mouse
+    return MouseShape::Text if at.nil? || @paged
+    n = @tabs.tab.tree.at(at[0], at[1])
+    @tabs.tab.panes.each { |p| return p.host.console.term.mouse_shape if p.number == n }
+    MouseShape::Text
   end
 
   # Opens it in the browser. That is asked by its address alone, and only if it is one of the
@@ -1574,7 +1938,9 @@ pub class Window
   def tell(act : MouseAct, button : Int32, wp : UInt64, x : Int32, y : Int32, twice : Bool = false) : Bool
     col, row = cell(x, y)
     if console.mouse_sequences?
-      s = term.mouse(act, button, col, row, down?(VK_MENU), wp & MK_CONTROL != 0)
+      v = @tabs.tab.front.view
+      pixel = { (x - v.x).clamp(0, term.cols * @renderer.cell_w - 1), (y - v.y).clamp(0, term.rows * @renderer.cell_h - 1) }
+      s = term.mouse(act, button, col, row, down?(VK_MENU), wp & MK_CONTROL != 0, pixel)
       return false unless s
       console.input.write(s)
     else
@@ -1607,7 +1973,17 @@ pub class Window
       return
     end
     part = @renderer.bar.at(lo16(lp), hi16(lp))
-    return press_bar(part, button) if part
+    p = front_page
+    if p
+      finish(lo16(lp), hi16(lp) - @renderer.bar.top)
+      return press_bar(part, button, lo16(lp)) if part
+      return if button != 0
+      p.press(lo16(lp), hi16(lp) - @renderer.bar.top)
+      LibWin.SetCapture(@hwnd)
+      @changed = true
+      return obey
+    end
+    return press_bar(part, button, lo16(lp)) if part
     cut = @over_cut
     if cut
       return if button != 0
@@ -1670,8 +2046,17 @@ pub class Window
     end
     pressed = @pressed
     return release_bar(pressed, @renderer.bar.at(lo16(lp), hi16(lp))) if pressed && button == @pressed_button
-    if (@dragged || @grab) && button == 0
-      @dragged = @grab = nil
+    p = front_page
+    if p
+      p.release
+      obey
+      LibWin.ReleaseCapture
+      return
+    end
+    if (@dragged || @grab || @carried) && button == 0
+      @dragged = @grab = @carried = nil
+      @renderer.bar.shift = 0.0
+      @renderer.show_bar
       LibWin.ReleaseCapture
       return
     end
@@ -1691,6 +2076,7 @@ pub class Window
       return resize
     end
     return pull(hi16(lp)) if @grab
+    return carry(lo16(lp)) if @carried
     return if (@over_bar || @over_slide) && @anchor.nil? && @held == 0
     # What moves over another pane is not for the program in this one.
     return if @anchor.nil? && @held == 0 && @tabs.tab.tree.at(lo16(lp), hi16(lp)) != @tabs.tab.tree.front
@@ -1705,6 +2091,12 @@ pub class Window
   # A program that wants the mouse gets a press per notch. The alternate screen has
   # nothing to scroll back to, so a program there gets arrow keys, one a line.
   def wheel(wp : UInt64, lp : Int64) : Nil
+    page = front_page
+    if page
+      page.wheel(hi16(wp.unsafe_to_i64) / NOTCH)
+      @changed = true
+      return
+    end
     p = LibWin::Point.new
     p.x = lo16(lp)
     p.y = hi16(lp)
@@ -1804,6 +2196,8 @@ pub class Window
       end
       return true
     end
+    page = front_page
+    return page_key(page, msg, vk, down, alt) if page
     f = @find
     return true if down && f && !alt && !down?(VK_CONTROL) && find_key(f, vk)
     return true if down && own(vk, alt)
@@ -1843,16 +2237,18 @@ pub class Window
 
   # False if there is nothing to do it to: the program gets the key then.
   def act(a : Action) : Bool
-    n = @tabs.tabs.size
+    n = @renderer.bar.labels.size
     many = @tabs.tab.panes.size > 1
+    # Of a screen without panes and without text these are nothing.
+    return true if @paged && ((a >= Action::Split && a <= Action::Find) || a.copy?)
     case a
     when Action::Copy    then copy
     when Action::Paste   then paste
     when Action::NewTab  then another
-    when Action::Close   then leave([host])
+    when Action::Close   then @paged ? close_page : leave([host])
     when Action::NextTab, Action::PreviousTab
       return false if n == 1
-      show((@tabs.at + (a.next_tab? ? 1 : n - 1)) % n)
+      show((@renderer.bar.front + (a.next_tab? ? 1 : n - 1)) % n)
     when Action::Split, Action::SplitRight, Action::SplitDown
       split(a.split? ? nil : a.split_right?)
     when Action::PaneLeft, Action::PaneRight, Action::PaneUp, Action::PaneDown
@@ -1872,9 +2268,7 @@ pub class Window
       @renderer.zoom(a.font_larger? ? 1 : a.font_smaller? ? -1 : 0)
       resize
     when Action::Settings
-      why = @store.open
-      @renderer.note = [why] if why
-      @changed = true if why
+      @paged ? open_file : show_page
     when Action::WslTab   then open_wsl(host.wsl_distro_name, false)
     when Action::WslSplit then open_wsl(host.wsl_distro_name, true)
     when Action::WslPick  then pick_wsl
@@ -1895,6 +2289,12 @@ pub class Window
 
   def typed(r : Record, again : Bool = false) : Nil
     return if @renderer.question || @renderer.picker
+    page = front_page
+    if page
+      page.type(r.unit)
+      @changed = true
+      return
+    end
     f = @find
     if f
       # Ctrl+V; with Alt alone nothing is typed.
@@ -1904,16 +2304,18 @@ pub class Window
     end
     newest
     host.entered(now) if r.vk == 0x0D && r.down?
+    a = @access
+    a.typed(r.vk, r.unit, now) if a && r.down?
     console.key(r, again)
   end
 
   # Where the next letter goes, and how wide and high it is there.
   def letter_at : Tuple(Int32, Int32, Int32, Int32)
+    p = front_page
     f = @find
-    if f
-      c = f.caret
-      return {c.x.to_i, c.y.to_i, c.w.to_i, c.h.to_i}
-    end
+    c = p ? p.caret : f ? f.caret : nil
+    # What is drawn of the settings begins below the bar.
+    return {c.x.to_i, c.y.to_i + (p ? @renderer.bar.top : 0), c.w.to_i, c.h.to_i} if c
     v = @tabs.tab.front.view
     w = @renderer.cell_w
     h = @renderer.cell_h
@@ -1999,6 +2401,12 @@ pub class Window
     end
     LibWin.CloseClipboard
     return if text.empty?
+    page = front_page
+    if page
+      page.paste(text.split("\n")[0].strip)
+      @changed = true
+      return
+    end
     f = @find
     if f
       f.paste(text.split("\n")[0].strip)
@@ -2046,7 +2454,15 @@ pub class Window
   @pressed_button : Int32 = 0
   @wsl_mode : Bool = false
   @wsl_cli_distro : String? = nil
+  # Where the mouse took hold of the tab in front, and how far in the tab that is.
+  @carried : Tuple(Int32, Float64)? = nil
   @find : Find? = nil
+  # The settings screen, whether it is in front, and what its tab says.
+  @page : Page? = nil
+  @paged : Bool = false
+  @page_label : Label = Label.new
+  # What is wrong with the settings.
+  @told : Array(String) = [] of String
   # The pane whose scroll bar is seen, until when, whether the mouse is there, and how far down
   # in the bar it holds it.
   @slid : Host? = nil
@@ -2064,8 +2480,12 @@ pub class Window
   @next_frame : Float64 = 0.0
   # Until when a program may finish its frame; 0 when none is under way.
   @held_until : Float64 = 0.0
-  # Runs out when the next frame is due.
+  # Runs out when the next frame is due, or the heart's, and when it was last told to.
   @timer : Void*
+  @armed : Float64 = 0.0
+  @life : Life = Life.new
+  # When the heart is to be looked at again.
+  @stir_at : Float64 = Float64::INFINITY
   @focused : Bool = true
   @title : String = ""
   @store : Store
@@ -2078,6 +2498,8 @@ pub class Window
   @blink_ms : Float64 = 0.0
   @blink_from : Float64 = 0.0
   @blink : Bool = false
+  @fade_ms : Float64 = 0.0
+  @fade_from : Float64 = 0.0
   # Where a selection under way began.
   @anchor : Place? = nil
   # Where the letter goes that an input method is making, while it is.
@@ -2089,6 +2511,7 @@ pub class Window
   @twice_at : Place = Place.new(0_i64, 0)
   # Where the mouse is, if it is over the window, and the link that is lit there.
   @mouse : Tuple(Int32, Int32)? = nil
+  @mouse_as : MouseShape = MouseShape::Text
   @link : Weblink? = nil
   # The one that was in the last frame.
   @link_shown : Weblink? = nil
@@ -2096,6 +2519,8 @@ pub class Window
   @held : Int32 = 0
   # The cell of the last mouse event: a move within it is none.
   @mouse_at : Tuple(Int32, Int32) = {-1, -1}
+  # There once a screen reader has asked.
+  @access : Access? = nil
   # The cursor as last drawn.
   @seen : Tuple(Int32, Int32, CursorShape) = {-1, -1, CursorShape::Block}
   @wheel : Int32 = 0

@@ -6,6 +6,7 @@ module iytty/shapes
 
 import std/float
 import std/math::{Math}
+import iytty/motion::{Pose, REST}
 
 pub alias Point = Tuple(Float64, Float64)
 pub alias Line = Array(Point)
@@ -77,12 +78,10 @@ pub class Canvas
 
   # Lines with round ends.
   pub def lines(all : Array(Line), wide : Float64, colour : UInt32) : Nil
-    points = all.flat_map { |l| l }
-    return if points.empty?
+    x0, y0, x1, y1 = bounds(all)
+    return if x0 > x1
     r = wide / 2 + 1
-    xs = points.map { |p| p[0] }
-    ys = points.map { |p| p[1] }
-    each(xs.min - r, ys.min - r, xs.max + r, ys.max + r, colour) do |px, py|
+    each(x0 - r, y0 - r, x1 + r, y1 + r, colour) do |px, py|
       far = Float64::INFINITY
       all.each { |l| far = Math.min(far, near(l, px, py)) }
       far - wide / 2
@@ -93,12 +92,19 @@ pub class Canvas
   # on top of the first, with less around it.
   pub def area(line : Line, more : Float64, colour : UInt32, less : Float64 = 0.0, second : UInt32? = nil) : Nil
     r = Math.max(more, 0.0) + 1
-    xs = line.map { |p| p[0] }
-    ys = line.map { |p| p[1] }
-    (Math.max((ys.min - r).floor.to_i, 0)...Math.min((ys.max + r).ceil.to_i, @h)).each do |y|
-      (Math.max((xs.min - r).floor.to_i, 0)...Math.min((xs.max + r).ceil.to_i, @w)).each do |x|
-        far = near(line, x + 0.5, y + 0.5)
-        far = -far if within?(line, x + 0.5, y + 0.5)
+    x0, y0, x1, y1 = bounds({line})
+    (Math.max((y0 - r).floor.to_i, 0)...Math.min((y1 + r).ceil.to_i, @h)).each do |y|
+      same = 0
+      far = 0.0
+      (Math.max((x0 - r).floor.to_i, 0)...Math.min((x1 + r).ceil.to_i, @w)).each do |x|
+        if same > 0
+          same -= 1
+        else
+          far = near(line, x + 0.5, y + 0.5)
+          far = -far if within?(line, x + 0.5, y + 0.5)
+          # So many pixels cannot reach an edge: they are all as this one.
+          same = (Math.min((far - more).abs, second ? (far - less).abs : Float64::INFINITY) - 0.5).floor.to_i
+        end
         put(x, y, cover(far - more), colour)
         put(x, y, cover(far - less), second) if second
       end
@@ -124,6 +130,21 @@ pub def away(px : Float64, py : Float64, x : Float64, y : Float64, w : Float64, 
   dx = (px - x - w / 2).abs - w / 2 + radius
   dy = (py - y - h / 2).abs - h / 2 + radius
   Math.sqrt(Math.max(dx, 0.0) ** 2 + Math.max(dy, 0.0) ** 2) + Math.min(Math.max(dx, dy), 0.0) - radius
+end
+
+# The least and the most of all their points, left, top, right and bottom.
+def bounds(all) : Tuple(Float64, Float64, Float64, Float64)
+  x0 = y0 = Float64::INFINITY
+  x1 = y1 = -Float64::INFINITY
+  all.each do |l|
+    l.each do |p|
+      x0 = Math.min(x0, p[0])
+      y0 = Math.min(y0, p[1])
+      x1 = Math.max(x1, p[0])
+      y1 = Math.max(y1, p[1])
+    end
+  end
+  {x0, y0, x1, y1}
 end
 
 # How far a point is from a line.
@@ -213,31 +234,55 @@ pub def face_characters : String
   STROKES.keys.join(" ")
 end
 
-# A line of the square of 256, at that place and size.
-def placed(line : Array(Tuple(Float64, Float64)), x : Float64, y : Float64, size : Float64) : Line
-  line.map { |p| {x + p[0] * size / 256, y + p[1] * size / 256} }
+# A point of the square of 256, at that place and size.
+def placed(p : Point, x : Float64, y : Float64, size : Float64) : Point
+  {x + p[0] * size / 256, y + p[1] * size / 256}
+end
+
+# A heart's outline and the lines of its face on their way into a frame. One that moves is drawn 60
+# times a second: new arrays each time would be some MB before the collector takes them.
+pub class Sketch
+  getter outline : Line = Line.new
+  getter lines : Array(Line) = (0...6).map { |i| Line.new }
+  # Those of them that this face has.
+  getter face : Array(Line) = [] of Line
+
+  def initialize
+  end
 end
 
 pub class Canvas
   # The heart with a face, `size` wide and high.
-  pub def heart(x : Float64, y : Float64, size : Float64, face : String, colour : UInt32, inside : UInt32, eyes : UInt32) : Nil
+  pub def heart(x : Float64, y : Float64, size : Float64, face : String, colour : UInt32, inside : UInt32, eyes : UInt32, pose : Pose = REST, on : Sketch = Sketch.new) : Nil
     k = size / 256
-    line = placed(HEART, x, y, size)
-    area(line, 15 * k, colour, -15 * k, inside)
+    still = pose.still?
+    on.outline.clear
+    HEART.each { |p| on.outline << placed(still ? p : pose.move(p), x, y, size) }
+    area(on.outline, 15 * k, colour, -15 * k, inside)
     # A mouth is where a line at the bottom of an eye would not look like one.
-    at = [{79, 107}, {128, face.byte_at(1) == '_'.ord ? 144 : 158}, {177, 107}]
-    all = [] of Line
-    face.chars.each_with_index do |c, i|
+    at = { {79, 107}, {128, face.byte_at(1) == '_'.ord ? 144 : 158}, {177, 107} }
+    on.face.clear
+    3.times do |i|
+      c = face.byte_at(i).to_i.chr
       wide = i == 1 ? 0.9 : 1.0
-      (STROKES[c]? || STROKES['-']).each { |l| all << placed(l.map { |p| {at[i][0] + p[0] * wide, at[i][1] + p[1] * wide} }, x, y, size) }
+      c = '-' if (pose.lids.closed? && i != 1) || (pose.lids.wink? && i == 2)
+      (STROKES[c]? || STROKES['-']).each do |l|
+        line = on.lines[on.face.size]
+        line.clear
+        l.each do |p|
+          p = {at[i][0] + p[0] * wide, at[i][1] + p[1] * wide}
+          line << placed(still ? p : pose.face(p), x, y, size)
+        end
+        on.face << line
+      end
     end
-    lines(all, 22 * k, eyes)
+    lines(on.face, 22 * k, eyes)
   end
 
   # A small one without: whole, or broken where `under` is what is behind it.
   pub def small_heart(x : Float64, y : Float64, size : Float64, colour : UInt32, broken : Bool, under : UInt32) : Nil
     k = size / 256
-    area(placed(HEART, x, y, size), 8 * k, colour)
-    lines([placed(CRACK, x, y, size)], 34 * k, under) if broken
+    area(HEART.map { |p| placed(p, x, y, size) }, 8 * k, colour)
+    lines([CRACK.map { |p| placed(p, x, y, size) }], 34 * k, under) if broken
   end
 end

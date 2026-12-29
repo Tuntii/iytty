@@ -196,7 +196,7 @@ pub class Scrollback
         link = r[1] >> LINK_AT
         put16(@into, size &+ 2, (r[1] & FIRST | (link & 0x1FF) << 7).unsafe_to_i32)
         put32(@into, size &+ 4, r[2] | (link >> 9) << 26)
-        put32(@into, size &+ 8, r[3] | (r[1] & OVERLINE) << 19 | (r[1] & (KIND | PROMPT)) << 16)
+        put32(@into, size &+ 8, r[3] | (r[1] & OVERLINE) << 19 | (r[1] & (KIND | PROMPT | BLINK)) << 16)
         size &+= RUN
         k &+= 1
       end
@@ -483,7 +483,7 @@ pub class Scrollback
     attr = get16(d, at + 2).to_u32
     fg = get32(d, at + 4)
     bg = get32(d, at + 8)
-    more = bg >> 19 & OVERLINE | bg >> 16 & (KIND | PROMPT)
+    more = bg >> 19 & OVERLINE | bg >> 16 & (KIND | PROMPT | BLINK)
     {get16(d, at), attr & FIRST | more | (attr >> 7 | (fg >> 26) << 9) << LINK_AT, fg & COLOUR, bg & COLOUR}
   end
 
@@ -502,6 +502,12 @@ pub class Scrollback
       into.fill(Cell.new)
       return false
     end
+    c = holder(n)
+    unpack(c, (n - c.first).to_i, into)
+  end
+
+  # The chunk line n is in.
+  def holder(n : Int64) : Chunk
     lo = 0
     hi = @chunks.size - 1
     while lo < hi
@@ -512,8 +518,52 @@ pub class Scrollback
         hi = mid - 1
       end
     end
-    c = @chunks[lo]
-    unpack(c, (n - c.first).to_i, into)
+    @chunks[lo]
+  end
+
+  # How many bytes line n takes, which is never less than its text has in UTF-16.
+  pub def bytes_of(n : Int64) : Int32
+    c = holder(n)
+    k = (n - c.first).to_i
+    c.stop(k) - c.offset(k)
+  end
+
+  # Puts the text of line n in UTF-16 at `to`, which has room for `bytes_of` it, without the blanks
+  # at its end if it does not go on. How long it is, and whether it goes on. Many times as fast as
+  # by its cells: a screen reader asks for all lines at once.
+  pub def text(n : Int64, to : UInt16*) : Tuple(Int32, Bool)
+    c = holder(n)
+    k = (n - c.first).to_i
+    d = c.data
+    at = c.offset(k)
+    stop = c.stop(k)
+    head = get16(d, at)
+    at += 2
+    stop -= 2 + get16(d, stop - 2) * RUN if head & STYLED != 0
+    wrapped = head & WRAPPED != 0
+    unless wrapped
+      while stop > at && d[stop - 1] == 32
+        stop -= 1
+      end
+    end
+    i = 0
+    while at < stop
+      cp = d[at].to_i
+      if cp < 0x80
+        at &+= 1
+      else
+        cp = character(d, at, stop)
+        at &+= length(cp)
+        if cp >= 0x10000
+          to[i] = (0xD7C0 + (cp >> 10)).unsafe_to_u16
+          i &+= 1
+          cp = 0xDC00 | (cp & 0x3FF)
+        end
+      end
+      to[i] = cp.unsafe_to_u16
+      i &+= 1
+    end
+    {i, wrapped}
   end
 
   def unpack(c : Chunk, k : Int32, into : Slice(Cell)) : Bool
@@ -633,7 +683,7 @@ end
 
 # cp as UTF-8 at at; answers where it ends.
 @[AlwaysInline]
-def put_char(b : UInt8*, at : Int32, cp : UInt32) : Int32
+pub def put_char(b : UInt8*, at : Int32, cp : UInt32) : Int32
   if cp < 0x80
     b[at] = cp.to_u8
     return at + 1

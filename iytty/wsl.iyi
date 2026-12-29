@@ -103,11 +103,50 @@ pub def wsl_command(distro : String? = nil, folder : String? = nil) : String
   end
 end
 
-# Adds --cd <folder> to a wsl command line when it does not already choose a folder or run a command.
+# Adds --cd <folder> to a wsl command line before any command, unless it already sets a folder.
 pub def wsl_in_folder(cmd : String, folder : String?) : String
   return cmd unless folder && !folder.empty?
-  return cmd if cmd.includes?("--cd ") || cmd.includes?(" ~") || cmd.includes?(" -e ") || cmd.includes?(" --exec ") || cmd.includes?(" -- ")
-  "#{cmd} --cd #{quote_arg(folder)}"
+  n = cmd.bytesize
+  i = skip_token(cmd, 0)
+  insert = n
+  while i < n
+    while i < n && (cmd.byte_at(i) == 0x20 || cmd.byte_at(i) == 0x09)
+      i += 1
+    end
+    break if i >= n
+    from = i
+    i = skip_token(cmd, i)
+    tok = cmd[from, i - from].gsub("\"", "")
+    return cmd if tok == "--cd" || tok.starts_with?("--cd=") || tok == "~"
+    if tok == "-e" || tok == "--exec" || tok == "--" || !tok.starts_with?("-")
+      insert = from
+      break
+    end
+    if tok == "-d" || tok == "--distribution" || tok == "-u" || tok == "--user" || tok == "--shell-type"
+      while i < n && (cmd.byte_at(i) == 0x20 || cmd.byte_at(i) == 0x09)
+        i += 1
+      end
+      i = skip_token(cmd, i) if i < n
+    end
+  end
+  before = cmd[0, insert].rstrip(" \t")
+  after = cmd[insert, n - insert]
+  after.empty? ? "#{before} --cd #{quote_arg(folder)}" : "#{before} --cd #{quote_arg(folder)} #{after}"
+end
+
+def skip_token(s : String, i : Int32) : Int32
+  n = s.bytesize
+  quoted = false
+  while i < n
+    b = s.byte_at(i)
+    if b == 0x22
+      quoted = !quoted
+    elsif !quoted && (b == 0x20 || b == 0x09)
+      break
+    end
+    i += 1
+  end
+  i
 end
 
 # Turns `iytty --wsl` or `iytty --wsl Ubuntu` into a wsl.exe command line, or nil if the

@@ -81,6 +81,7 @@ pub class Picker
       return nil if @choices.empty?
       step = vk == 0x26 ? @choices.size - 1 : 1
       @at = (@at + step) % @choices.size
+      @hot = nil if (h = @hot) && h >= 0
       scroll_into_view
       nil
     else
@@ -260,10 +261,8 @@ pub class Picker
       ch = @choices[idx]?
       next unless ch
       selected = idx == @at
-      hovered = @hot == i
-      if selected || hovered
-        under = selected ? p.heart : blend(p.tab, p.tab_text, 28_u32)
-        under = blend(under, WHITE, 24_u32) if selected && hovered
+      if selected
+        under = @hot == i ? blend(p.heart, WHITE, 24_u32) : p.heart
         c.round(o.x, o.y, o.w, o.h, Math.min(@s.tab_radius * k, o.h / 2), under)
       end
       over = selected ? (light?(p.heart) ? NONE : WHITE) : p.tab_text

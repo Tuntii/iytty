@@ -1,0 +1,366 @@
+# The settings screen: each setting is there, keys and the mouse reach and change all of them, and it
+# says what is to be written.
+
+@[Unsafe("draws into memory through a pointer")]
+module test/page_test
+
+import std/math::{Math}
+import std/text
+import iytty/edit::{changed}
+import iytty/options::*
+import iytty/page::*
+import iytty/settings::{Settings, KEYS}
+import iytty/shapes::{Canvas}
+import iytty/shortcuts::{ACTIONS, WITH_CTRL, WITH_ALT, WITH_SHIFT}
+import test/helper::*
+
+UP    = 0x26
+DOWN  = 0x28
+LEFT  = 0x25
+RIGHT = 0x27
+ENTER = 0x0D
+ESC   = 0x1B
+BACK  = 0x08
+NEXT  = 0x22
+PRIOR = 0x21
+
+@[SafeReach("only read")]
+PAGES = pages
+
+# What the window does with it, without a file.
+class Desk
+  getter page : Page
+  getter text : String
+  getter w : Int32
+  getter h : Int32
+  # How often it was written.
+  getter times : Int32 = 0
+
+  def initialize(@text : String = "", @own : Hash(String, String) = {} of String => String, @w : Int32 = 1112, @h : Int32 = 592, @k : Float64 = 1.0)
+    @page = Page.new(@text, @own)
+    lay
+  end
+
+  def lay : Nil
+    k = @k
+    @page.lay(@k, @w, @h, ->(s : String, mono : Bool) { (s.size * 7 * k).to_i })
+  end
+
+  def obey : Wish
+    wish = @page.wish
+    @page.wish = Wish::Nothing
+    if wish.write?
+      @page.changes.each { |c| @text = changed(@text, c[0], c[1]) }
+      @times += 1
+      @page.read(@text, @own)
+    end
+    lay
+    wish
+  end
+
+  def key(vk : Int32, shift : Bool = false, held : Bool = false) : Wish
+    @page.key(vk, shift, held)
+    obey
+  end
+
+  def keys(*all : Int32) : Nil
+    all.each { |vk| key(vk) }
+  end
+
+  def type(s : String) : Nil
+    s.each_char { |c| @page.type(c.ord.to_u16) }
+    lay
+  end
+
+  # A press there, and it is let go.
+  def press(x : Float64, y : Float64) : Wish
+    @page.done(x.to_i, y.to_i)
+    obey
+    @page.press(x.to_i, y.to_i)
+    wish = obey
+    @page.release
+    wish.nothing? ? obey : wish
+  end
+
+  def spot(hit : Hit, row : Int32, part : Int32 = 0) : Spot
+    s = @page.spots.find { |o| o.hit == hit && o.row == row && o.part == part }
+    expect false, "there is no #{hit} #{row} #{part} on page #{@page.at}" unless s
+    s.as(Spot)
+  end
+
+  def click(hit : Hit, row : Int32, part : Int32 = 0) : Wish
+    a = spot(hit, row, part).at
+    press(a.x + a.w / 2, a.y + a.h / 2)
+  end
+
+  # The page and the row of a setting, and keys go there.
+  def go(name : String) : Row
+    PAGES.each_with_index do |p, i|
+      p[1].each_with_index do |r, j|
+        next unless r.keys.includes?(name)
+        keys(ESC) if @page.inside
+        keys(0x24)
+        i.times { keys(NEXT) }
+        keys(ENTER)
+        until @page.row == j
+          key(0x09)
+        end
+        return r
+      end
+    end
+    expect false, "#{name} is on no page"
+    PAGES[0][1][0]
+  end
+end
+
+def set(text : String) : Settings
+  Settings.read(text) { |n| nil }
+end
+
+# Every setting is on one page, and only settings are.
+all = PAGES.flat_map { |p| p[1].flat_map { |r| r.keys }.uniq }
+expect_eq KEYS.map { |k| k[0] }.reject { |k| all.includes?(k) }, [] of String, "settings that are on no page"
+expect_eq all.size, KEYS.size, "none is on two"
+expect_eq DOES.size, ACTIONS.size, "each action has a name"
+
+# What a control can set is what the setting takes, from its least to its most.
+PAGES.each do |p|
+  p[1].each do |r|
+    case r.kind
+    when Kind::Number
+      [r.least, r.most].each { |n| expect_eq Settings.new.set(r.keys[0], n.to_s), nil, "#{r.keys[0]} = #{n}" }
+      [r.least - r.step, r.most + r.step].each { |n| expect !Settings.new.set(r.keys[0], n.to_s).nil?, "#{r.keys[0]} = #{n}" }
+    when Kind::Switch, Kind::Choice
+      r.choices.each { |c| expect_eq Settings.new.set(r.keys[0], c), nil, "#{r.keys[0]} = #{c}" }
+    end
+  end
+end
+
+# Down goes through every row of every page, and what keys go to is seen.
+[{1112, 592, 1.0}, {500, 300, 1.0}, {280, 80, 1.0}, {1668, 888, 1.5}].each do |size|
+  d = Desk.new("", w: size[0], h: size[1], k: size[2])
+  PAGES.size.times do |i|
+    expect_eq d.page.at, i, "page #{i}"
+    d.keys(RIGHT)
+    seen = [0]
+    300.times do
+      d.keys(DOWN)
+      seen << d.page.row unless seen.includes?(d.page.row)
+      s = d.spot(Hit::Row, d.page.row)
+      expect s.at.y < size[1] && s.at.y + s.at.h > 0, "row #{d.page.row} of page #{i} at #{size}: #{s.at}"
+    end
+    expect_eq seen.size, PAGES[i][1].size, "all rows of page #{i} at #{size}"
+    300.times { d.keys(UP) }
+    expect_eq({d.page.row, d.page.part}, {0, 0}, "and back")
+    d.keys(ESC, NEXT)
+  end
+  expect_eq d.key(ESC), Wish::Close, "Esc in the list closes it"
+  expect_eq d.times, 0, "nothing was changed on the way"
+end
+
+# A number: a step up is written, what a held key does counts at once and is written when it is let go.
+d = Desk.new("# mine\nfont-size = 12\n")
+d.go("font-size")
+expect_eq({d.key(RIGHT), d.text}, {Wish::Write, "# mine\nfont-size = 12.5\n"}, "a step")
+3.times { expect_eq d.key(RIGHT, held: true), Wish::Try, "a held key" }
+expect_eq({d.text, d.page.s.font_size}, {"# mine\nfont-size = 12.5\n", 14.0}, "counts at once")
+d.page.settle
+expect_eq({d.obey, d.text}, {Wish::Write, "# mine\nfont-size = 14\n"}, "and is written then")
+expect_eq d.page.usual["font-size"], "12", "without the file it is that"
+expect_eq({d.key(0x2E), d.text, d.page.usual.size}, {Wish::Write, "# mine\n", 0}, "Del: back to it")
+d.go("title-font-size")
+d.key(LEFT)
+expect_eq d.page.said["title-font-size"], "9.5", "by quarters"
+d.go("background-opacity")
+expect_eq d.key(RIGHT), Wish::Nothing, "no further than the most"
+30.times { d.key(LEFT) }
+expect_eq d.page.said["background-opacity"], "0", "nor the least"
+
+# Typed.
+d.keys(ENTER)
+d.type("0,8x")
+expect_eq({d.key(ENTER), d.page.field.nil?, d.page.wrong.empty?}, {Wish::Nothing, false, false}, "no number: it says so and waits")
+d.keys(BACK, ENTER)
+expect_eq({d.page.said["background-opacity"], d.page.field.nil?}, {"0.8", true}, "a comma is a point here")
+d.keys(ENTER)
+d.type("0.3")
+a = d.spot(Hit::Chip, d.page.row).at
+pixels = Array(UInt32).new(d.w * d.h, 0_u32)
+d.page.draw(Canvas.new(pixels.to_unsafe, d.w, d.w, d.h), ->(c : Canvas, s : String, x : Float64, y : Float64, w : Float64, colour : UInt32, mono : Bool) { nil })
+expect_eq({d.page.caret.x, d.page.caret.y, d.page.caret.h}, {(a.x + 10 + 21).round, (a.y + 13 - 8).round, 16.0}, "where an input method shows its boxes: after the text")
+d.keys(ESC)
+expect_eq d.page.said["background-opacity"], "0.8", "Esc leaves it as it was"
+d.go("selection-background")
+d.keys(ENTER)
+d.type("5A2A4a")
+d.keys(ENTER)
+expect_eq({d.page.said["selection-background"], d.page.usual["selection-background"]}, {"#5a2a4a", "#264f78"}, "a colour, with or without #")
+d.keys(ENTER, BACK, ENTER)
+expect !d.page.usual.has_key?("selection-background"), "nothing typed: as without the file"
+d.go("cursor-text-color")
+d.keys(ENTER)
+d.type("#fff")
+d.keys(ENTER)
+expect_eq d.page.said["cursor-text-color"], "#ffffff", "three digits"
+d.go("font")
+d.keys(ENTER, 0x23)
+d.type(", Courier New")
+d.keys(ENTER)
+expect_eq d.page.s.fonts, ["Cascadia Mono", "Consolas", "Courier New"], "at the end of what was there"
+
+# Of the sixteen the one keys are at.
+d = Desk.new("color1 = #111111\ncolor9 = #999999\n")
+d.go("color0")
+d.keys(RIGHT, DOWN, 0x2E)
+expect_eq d.text, "color1 = #111111\n", "bright red is below red"
+d.keys(UP, RIGHT, ENTER)
+d.type("abcdef")
+d.keys(ENTER)
+expect_eq d.text, "color1 = #111111\ncolor2 = #abcdef\n", "and green next to it"
+d.go("background")
+row = PAGES[0][1].index { |r| r.kind.sixteen? } || 0
+expect_eq({d.click(Hit::Reset, row), d.text}, {Wish::Write, ""}, "from elsewhere: all of them")
+
+# Themes: a press takes one, and those of the user's own are there.
+d = Desk.new("", {"mine" => "background = #101010\nforeground = #fefefe", "nord" => "background = #202020"})
+d.keys(ENTER, RIGHT, ENTER)
+expect_eq({d.page.said["theme"], d.page.said["background"], d.page.usual["theme"]}, {"iytty-light", "#f7f7f5", "iytty"}, "the next one")
+expect !d.page.usual.has_key?("background"), "its colours are not the user's"
+d.click(Hit::Part, 0, 13)
+expect_eq({d.page.said["theme"], d.page.said["background"]}, {"mine", "#101010"}, "one's own, after iytty's")
+
+# Switches and choices.
+d = Desk.new
+d.go("cursor-shape")
+d.keys(RIGHT, RIGHT, RIGHT)
+expect_eq d.text, "cursor-shape = underline\n", "the last one"
+d.keys(DOWN, 0x20)
+expect_eq d.page.said["cursor-blink"], "on", "Space"
+d.keys(RIGHT)
+expect_eq d.times, 3, "it is on already"
+d.keys(LEFT)
+expect_eq({d.page.said["cursor-blink"], d.page.usual.has_key?("cursor-blink")}, {"off", false}, "off, as without the file")
+d.go("heart")
+d.keys(DOWN, DOWN, LEFT)
+expect_eq d.text.split("\n")[-2], "heart-busy = off", "a face that is off"
+d.keys(RIGHT)
+expect_eq d.page.said["heart-busy"], ">_<", "and on"
+d.go("bell")
+d.keys(RIGHT, RIGHT)
+expect_eq d.page.s.sound && d.page.s.flash, true, "both"
+expect_eq Desk.new("bell = flash,sound").page.said["bell"], "flash, sound", "however it is written"
+
+# Keys.
+def heard(d : Desk, vk : Int32, held : Int32, name : String) : String
+  d.page.heard(vk, held, name) { |sign| sign == ','.ord ? 0xBC : -1 }
+  d.obey
+  d.page.said[ACTIONS[d.page.row][0]]
+end
+
+d = Desk.new
+d.go("key-new-tab")
+d.keys(ENTER)
+expect d.page.listening, "it waits"
+expect_eq({heard(d, 0x54, 0, "t"), d.page.listening, d.page.wrong.empty?}, {"ctrl+shift+t", true, false}, "a letter alone types")
+expect_eq({heard(d, 0x54, WITH_CTRL, "t"), d.page.listening}, {"ctrl+t", false}, "these do")
+d.keys(ENTER)
+expect_eq heard(d, 0xBC, WITH_CTRL, "comma"), "ctrl+comma", "those of another"
+d.keys(DOWN, ENTER)
+expect_eq({heard(d, 0xBC, WITH_CTRL, "comma"), d.page.listening}, {"ctrl+shift+w", true}, "but not if the user chose them for that")
+expect d.page.wrong.includes?("New tab"), "it says whose they are: #{d.page.wrong}"
+expect_eq({heard(d, BACK, 0, "backspace"), d.page.listening}, {"none", false}, "Backspace: none")
+d.keys(ENTER)
+heard(d, ESC, 0, "esc")
+expect_eq({d.page.said["key-close-pane"], d.page.listening}, {"none", false}, "Esc leaves it")
+expect_eq Desk.new("key-copy = Ctrl + Insert, ctrl++").page.said["key-copy"], "ctrl+insert,ctrl++", "several"
+
+# The mouse: a slider counts while it is held and is written when it is let go.
+d = Desk.new
+4.times { d.keys(NEXT) }
+a = d.spot(Hit::Slider, 1).at
+d.page.press(a.x.to_i, (a.y + 20).to_i)
+expect_eq({d.obey, d.page.s.bar_height, d.times}, {Wish::Try, 24, 0}, "at its left end")
+expect d.page.moved((a.x + a.w / 2).to_i, 0), "it goes with the mouse"
+expect_eq({d.obey, d.page.s.bar_height}, {Wish::Try, 62}, "half of it")
+d.page.moved(5000, 0)
+d.obey
+d.page.release
+expect_eq({d.obey, d.text, d.times}, {Wish::Write, "title-height = 100\n", 1}, "written once")
+d.click(Hit::Page, -1, 6)
+expect_eq({d.page.at, d.page.inside}, {6, false}, "a page")
+d.click(Hit::Part, 0, 1)
+expect_eq d.page.said["pane-style"], "card", "a choice"
+expect_eq d.page.said["pane-unfocused-opacity"], "1", "which others go with"
+d.click(Hit::Reset, 0)
+expect_eq d.page.said["pane-style"], "line", "and back"
+# Typed, then the mouse goes on.
+d.click(Hit::Chip, 1)
+d.type("0.5")
+d.click(Hit::Part, 0, 1)
+expect_eq({d.page.said["pane-unfocused-opacity"], d.page.said["pane-style"]}, {"0.5", "card"}, "both count")
+expect_eq({d.click(Hit::File, -1), d.page.over(-1, -1).nil?}, {Wish::OpenFile, true}, "the file")
+d.page.undo = true
+d.lay
+expect_eq d.click(Hit::Undo, -1), Wish::Undo, "back"
+expect_eq({d.page.with_ctrl(0x5A), d.page.wish}, {true, Wish::Undo}, "with Ctrl+Z, too")
+d.obey
+d.page.wheel(-100.0)
+d.lay
+expect d.spot(Hit::Row, 0).at.y == 16.0, "a page that fits does not move"
+
+# What is wrong is said whole: beside the buttons, or above them in as many lines as it takes.
+d = Desk.new
+d.go("font-size")
+d.keys(ENTER)
+d.type("9999")
+d.keys(ENTER)
+why = d.page.wrong
+expect_eq({d.page.below, d.page.view}, {[] of String, 548.0}, "there is room for it")
+[640, 420].each do |w|
+  d = Desk.new(w: w, h: 354)
+  d.go("font-size")
+  d.keys(ENTER)
+  d.type("9999")
+  d.keys(ENTER)
+  expect_eq({d.page.wrong, d.page.below.join(" ")}, {why, why}, "all of it, #{w} wide")
+  expect d.page.below.all? { |l| l.size * 7 <= w - 195 - 26 }, "each line fits: #{d.page.below}"
+  expect_eq d.page.view, 354.0 - 44 - 20 * d.page.below.size, "it has room of its own"
+  r = d.spot(Hit::Row, d.page.row).at
+  expect r.y >= 0 && r.y + r.h <= d.page.view, "the setting is still seen"
+  expect_eq d.click(Hit::File, -1), Wish::OpenFile, "and the buttons are below"
+end
+d = Desk.new(w: 420, h: 354)
+d.page.told = ["x" * 60 + " y"]
+d.lay
+expect_eq d.page.below, ["x" * 28, "x" * 28, "xxxx y"], "a word that is too long for a line"
+d.page.told = ["ab " * 300]
+d.lay
+expect_eq({d.page.below.size, d.page.below[0]}, {4, "ab ab ab ab ab ab ab ab ab"}, "no more than four")
+
+# It is drawn at every size, with every value there is, inside of what it was given.
+[{1112, 592, 1.0}, {280, 74, 1.0}, {60, 10, 1.0}, {1, 1, 1.0}, {1400, 700, 1.25}, {900, 700, 3.0}].each do |size|
+  w, h, k = size
+  text = "theme = dracula\nbackground-opacity = 0.5\nfont = #{"a long name, " * 20}\nshell = #{"x" * 300}\ncolor3 = #123456\nkey-copy = none\nheart-failed = off\nwindow-radius = 40"
+  d = Desk.new(text, w: w, h: h, k: k)
+  c = Canvas.new(Pointer(UInt32).malloc((w * (h + 1)).to_u64), w, w, h)
+  w.times { |i| c.pixels[w * h + i] = 7_u32 }
+  PAGES.size.times do |i|
+    d.keys(RIGHT)
+    PAGES[i][1].size.times do
+      {false, true}.each do |typing|
+        d.keys(ENTER) if typing && !PAGES[i][1][d.page.row].kind.switch?
+        d.lay
+        d.page.draw(c, ->(on : Canvas, s : String, x : Float64, y : Float64, room : Float64, colour : UInt32, mono : Bool) { on.fill(x.to_i, y.to_i - 4, Math.min(s.size * 7, room.to_i), 8, colour) })
+      end
+      d.keys(ESC) if d.page.field || d.page.listening
+      d.page.done
+      d.obey
+      d.keys(ENTER) unless d.page.inside
+      d.key(0x09)
+    end
+    d.keys(ESC) if d.page.inside
+    d.keys(NEXT)
+  end
+  w.times { |i| expect c.pixels[w * h + i] == 7_u32, "nothing below it at #{size}" }
+end
+puts "page: ok"

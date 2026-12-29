@@ -39,18 +39,21 @@ Windows. There are no plugins or ligatures.
   take 0.1 to 6 ms.
 - **It tells how things go.** The heart in the title bar has a face for a shell that waits,
   one for a command that runs and one for a command that failed. A tab behind gets a small
-  heart when its command is done, and a broken one when it failed.
+  heart when its command is done, and a broken one when it failed. It beats, hops and shakes its
+  head, or keeps still if you prefer.
 - **It is the console.** Programs talk to iytty itself; Windows' own console, `conhost.exe`,
   does not run. So everything here works the same on Windows 10.
 - **Full-screen programs work.** vim gets the mouse and scrolls by wheel; hold Shift to
   select text instead.
 - **Fast.** `cat` prints 4 MB in 0.07 s, where Windows' own console takes 1.2 s. In `cmd` a
   letter is in the window 0.1 ms after its key.
-- **Colours and Unicode.** 16, 256 and 24-bit colours; bold, dim, italic, strike and
-  inverse; lines under the text of five kinds and any colour, and over it; two-cell
+- **Colours and Unicode.** 16, 256 and 24-bit colours; bold, dim, italic, strike,
+  inverse and blinking; lines under the text of five kinds and any colour, and over it; two-cell
   characters and colour emoji.
 - **Yours.** Colours, 13 themes and your own, a clear or blurred background, the font, the
-  cursor: one text file, and iytty changes as you save it.
+  cursor, the keys: on a settings screen or in one text file, and iytty changes at once.
+- **It can be heard.** A screen reader gets the text, what programs write, the tabs, questions
+  and the settings, and says no letter of a password. Tried with NVDA.
 - **One language.** There is no C here: iyi calls the console driver, Direct2D and
   DirectWrite itself.
   The core knows no operating system, so its tests run on Linux and macOS as well.
@@ -83,6 +86,7 @@ PowerShell.
 | Split with WSL | Alt+Shift+L, or Shift+Enter in the WSL chooser |
 | Close a tab | its ×, or the middle button, or Ctrl+Shift+W in its only pane; the last one closes the window. If a program runs there, iytty asks first: Enter closes, Esc does not |
 | Another tab | Ctrl+Tab, Ctrl+Shift+Tab; the left Ctrl and Alt with 1 to 8, and 9 for the last |
+| Move a tab | drag it to its new place |
 | Another pane | Alt+Shift+D where there is more room; Alt+Shift and + to the right, - below |
 | Go to a pane | Alt and the arrow keys, or click it |
 | Size a pane | Alt+Shift and the arrow keys, or drag its edge |
@@ -95,7 +99,7 @@ PowerShell.
 | Go to a command | Ctrl+Shift+PageUp to the one before what you see, Ctrl+Shift+PageDown to the next |
 | Find | Ctrl+Shift+F, then type: Enter or the up arrow goes back to older ones, Shift+Enter or the down arrow on to newer ones, Esc is the end |
 | Font size | Ctrl and + or -; Ctrl+0 for the first size |
-| Settings | Ctrl+, opens the file; [docs/settings.md](docs/settings.md) explains each, [docs/stable.md](docs/stable.md) says what stays as it is |
+| Settings | Ctrl+, opens the screen for them, and once more the file; [docs/settings.md](docs/settings.md) explains each, [docs/stable.md](docs/stable.md) says what stays as it is |
 
 All of these keys can be [changed](docs/settings.md#keys).
 
@@ -124,7 +128,9 @@ Programs may size the window (`mode con cols=100 lines=40`, or `CSI 8 t`), chang
 (OSC 4 and 10 to 12) and put text on the clipboard (OSC 52), from the far end of `ssh` too.
 None can read the clipboard. One that tells how far it is (OSC 9;4), as `winget` does, fills iytty's
 button in the taskbar. One that has something to tell (OSC 9 and 777) gets one
-of Windows' notifications if you are elsewhere.
+of Windows' notifications if you are elsewhere. One may also change the mouse's shape over its
+pane (OSC 22), by the names of CSS or of X, get the mouse in pixels (mode 1016) and reverse the
+screen's colours (mode 5).
 
 If iytty itself goes wrong it says so, and leaves what it was in `%APPDATA%\iytty\crash.txt`:
 of help in an [issue](https://github.com/Tuntii/iytty/issues). There is no text of yours in it
@@ -186,13 +192,13 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
   `scrollback.iyi` is the packed history, `reflow.iyi` wraps rows to another width,
   `width.iyi` has the width of each character, `keys.iyi` what keys send, `palette.iyi` the
   colours, `links.iyi` finds addresses, `themes.iyi` those of the themes, `ink.iyi` puts letters on them, `settings.iyi`
-  reads the settings file, `shortcuts.iyi` its keys, `command.iyi` finds what to run and what to call it, `wsl.iyi` parses WSL commands and POSIX folders, `picker.iyi` is the WSL chooser. `bar.iyi` is
-  the title bar, `panes.iyi` how a tab is divided, `question.iyi` the box in which iytty asks, `scroll.iyi` knows how far down a scroll bar is, `find.iyi` looks for text and is the box for that, `shapes.iyi` draws round things, the heart too, and `mood.iyi` knows its face.
+  reads the settings file, `edit.iyi` changes a line of it, `options.iyi` lists the settings by pages, `page.iyi` is the screen for them, `field.iyi` a line one types there, `shortcuts.iyi` its keys, `command.iyi` finds what to run and what to call it, `wsl.iyi` parses WSL commands and POSIX folders, `picker.iyi` is the WSL chooser. `bar.iyi` is
+  the title bar, `panes.iyi` how a tab is divided, `question.iyi` the box in which iytty asks, `scroll.iyi` knows how far down a scroll bar is, `find.iyi` looks for text and is the box for that, `reader.iyi` goes through the text as a screen reader does, `things.iyi` lists what else is in the window for one, `shapes.iyi` draws round things, the heart too, `mood.iyi` knows its face and `motion.iyi` how it moves.
 - `iytty/win/`: `driver.iyi` exchanges messages with the console driver, `host.iyi` starts the
   shell and hands its calls to the core, `wsl.iyi` reads installed WSL distributions from the registry, `font.iyi` gets the letters from DirectWrite and
   emoji from Direct2D, `names.iyi` writes the names in the bar, `renderer.iyi` puts frames
-  together in memory, `shadow.iyi` is the window's shadow, `store.iyi` finds the settings file
-  and notices when it changes, `version.iyi` says the version, `crash.iyi` what went wrong if iytty itself did, `tabs.iyi` answers the shells of all panes by turns, `view.iyi` is what the frame has of one,
+  together in memory, `shadow.iyi` is the window's shadow, `store.iyi` finds the settings file,
+  writes it and notices when it changes, `version.iyi` says the version, `crash.iyi` what went wrong if iytty itself did, `tabs.iyi` answers the shells of all panes by turns, `view.iyi` is what the frame has of one, `access.iyi` answers screen readers,
   `window.iyi` is the window and its one thread. `iytty.res` is `assets/iytty.ico` as the
   linker takes it, made by `rc iytty.rc`.
 
@@ -225,31 +231,31 @@ Memory is where iytty is behind. Neither used the processor while idle.
 alone, built for Windows: that of its latest release, 1.4.0, and the newest one, `vt-1.1.0`. Both
 run as Ghostty's own `terminal-stream` benchmark does, 120x80 and in reads of 64 KB, with the
 scrollback and the joined emoji that its window has. 50 MB of each text by turns, the middle of
-seven runs, in December 2026, after v0.15.0. The machine is one of GitHub's: Intel Xeon Platinum
+seven runs, in December 2026, after v0.21.0. The machine is one of GitHub's: Intel Xeon Platinum
 8573C, four threads, Windows Server 2022.
 
 | MB/s | iytty | Ghostty 1.4.0 | `vt-1.1.0` |
 |---|---:|---:|---:|
-| log, plain ASCII | 1613 | 414 | 625 |
-| log, 256 colours | 409 | 95 | 173 |
-| a 24-bit colour per character | 507 | 146 | 233 |
-| Turkish | 1035 | 304 | 433 |
-| Chinese, Japanese, Korean | 814 | 209 | 285 |
-| long lines that wrap | 1859 | 477 | 758 |
-| underlines of all kinds | 397 | 180 | 288 |
-| links (OSC 8) | 118 | 15 | 90 |
-| a full-screen program | 274 | 193 | 246 |
-| one that draws all anew | 403 | 206 | 288 |
-| emoji of several characters | 68 | 50 | **129** |
-| scrolling in a part of the screen | 413 | **557** | **791** |
+| log, plain ASCII | 1620 | 370 | 597 |
+| log, 256 colours | 411 | 93 | 172 |
+| a 24-bit colour per character | 463 | 137 | 212 |
+| Turkish | 933 | 282 | 396 |
+| Chinese, Japanese, Korean | 797 | 219 | 285 |
+| long lines that wrap | 1857 | 461 | 738 |
+| underlines of all kinds | 350 | 160 | 258 |
+| links (OSC 8) | 110 | 15 | 86 |
+| a full-screen program | 245 | 170 | 218 |
+| one that draws all anew | 399 | 197 | 274 |
+| scrolling in a part of the screen | 770 | 534 | 763 |
+| emoji of several characters | 248 | 48 | 129 |
 
-iytty is behind in the last two. With its own settings, next to no scrollback and emoji not
-joined, Ghostty's benchmark is up to 1.6 times as fast, and ahead in the same two. On an AMD EPYC
-7763 with Windows Server 2025 the order is the same, except that Ghostty 1.4.0 with those settings
-is a little ahead with emoji, 64 to 58.
+Scrolling in a part of the screen is level with `vt-1.1.0`: 4% behind it on an AMD EPYC 9V45 with
+Windows Server 2025, where the order is the same otherwise. With its own settings, next to no
+scrollback and emoji not joined, Ghostty's benchmark is up to 1.6 times as fast, and still behind
+in the rest.
 
-10,000 lines of scrollback on the same machine: the time to go from 120 to 60 columns or back,
-and what 1000 lines take. Ghostty compresses them once the terminal is idle.
+10,000 lines of scrollback, after v0.15.0 on the same kind of machine: the time to go from 120 to
+60 columns or back, and what 1000 lines take. Ghostty compresses them once the terminal is idle.
 
 | | iytty | Ghostty 1.4.0 | iytty | Ghostty 1.4.0 | once idle |
 |---|---:|---:|---:|---:|---:|
@@ -317,7 +323,7 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
 
 ## Limits
 
-- There are 30 panes at most, in all tabs. Tabs cannot be moved, nor panes to another tab.
+- There are 30 panes at most, in all tabs. Panes cannot be moved to another tab.
 - A program in a window with panes cannot size it.
 - Before it closes a pane, a tab or the window, iytty asks if a program runs there. For `wsl`,
   it sees full-screen programs on the alternate screen and commands marked with OSC 133; for `ssh`,
@@ -345,7 +351,6 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
   and one that asks for more columns gets a wider window. A window that fills the display keeps
   its size.
 - Escape sequences work for programs that did not ask for them too, where Windows prints them.
-- A screen reader cannot read what is in the window yet.
 - Blinking text, rectangles, margins at the sides and images are not there.
 - A program that sets the console's font is told it worked, and nothing changes.
 - Git Bash drops the first key typed after a resize, 17 times in 20 here. iytty hands it the
@@ -356,6 +361,9 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
   unless the program made it a link.
 - What Ctrl and + or - changed is gone when iytty is closed; `font-size` in the settings
   stays.
+- A screen reader is not told of colours. Narrator and JAWS were not tried.
+- To screen readers the text is a `TermControl`, as that of Windows Terminal: by that name NVDA
+  knows that letters which do not show are a password. A star is said with what comes after it.
 - Behind a clear window, blur is Windows' own: on Windows 11 it may be a plain grey, when the
   window is not in front, on battery, or where transparency effects are off.
 
