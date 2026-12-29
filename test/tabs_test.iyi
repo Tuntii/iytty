@@ -134,9 +134,26 @@ module test/tabs_test
   end
   expect !tabs.closing? && ms(t0) < 3000, "both are closed after #{ms(t0)} ms"
 
+  def python? : Bool
+    h = Host.start("python.exe -c \"print('iytty-ok')\"", 60, 20)
+    return false unless h.is_a?(Host)
+    t0 = Time.monotonic
+    ok = false
+    until h.ended || ms(t0) > 10_000
+      h.wait(20)
+      h.work(20.0)
+      if text(h.console.term).includes?("iytty-ok")
+        ok = true
+        break
+      end
+    end
+    h.close
+    ok
+  end
+
   # A program that does not want to end has five seconds; the others do not wait for it.
   code = "import ctypes as c,time; f=c.WINFUNCTYPE(c.c_int,c.c_uint)(lambda e: time.sleep(60) or 1); c.windll.kernel32.SetConsoleCtrlHandler(f,1); print('hazir',flush=True); time.sleep(60)"
-  h = Host.start("python.exe -c \"#{code}\"", 60, 20)
+  h = python? ? Host.start("python.exe -c \"#{code}\"", 60, 20) : nil
   if h.is_a?(Host)
     tabs.add(h)
     see(tabs, h, "hazir", "Python")
