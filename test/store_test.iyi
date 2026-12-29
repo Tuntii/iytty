@@ -81,7 +81,7 @@ module test/store_test
   File.write("#{folder}\\themes\\Mine.txt", "background = #101010")
   File.write("#{folder}\\themes\\other.md", "")
   expect_eq s.themes, {"mine" => "background = #101010"}, "by their names"
-  ["#{folder}\\themes\\Mine.txt", "#{folder}\\themes\\other.md", path, real].each { |f| File.delete(f) }
+  ["#{folder}\\themes\\Mine.txt", "#{folder}\\themes\\other.md", path, real].each { |f| File.delete(f) if File.exists?(f) }
   ["#{folder}\\themes\\not.txt", "#{folder}\\themes", folder, home].each { |f| Dir.delete(f) }
 {% end %}
 puts "store: ok"
