@@ -102,6 +102,9 @@ foreach ($o in @{ is = 'cmd'; line = 'cmd.exe /k "prompt $g$s"' }, @{ is = 'Wind
       [void][Clip]::Press($h, 0, 0x1B); Check "${in}: Esc" (State) ', '
       [void][Clip]::Press($h, 0, $paste); [void][Clip]::Press($h, 0, $enter); Check "${in}: Enter" (State) ', a1 b2'
     } else { [void][Clip]::Press($h, 0, $enter); Check "${in}: Enter runs them" (State) ', a1 b2' }
+    # One line waits for Enter, though it was copied with its end.
+    Has "echo c3`r`n"; [void][Clip]::Press($h, 0, $paste); Check "${in}: one line" (State) ', a1 b2'
+    [void][Clip]::Press($h, 0, $enter); Check "${in}: and Enter" (State) ', a1 b2 c3'
   } finally {
     # As a user does it: Git Bash's programs outlive an iytty that is only stopped.
     if (-not $p.HasExited) { [void]$p.CloseMainWindow(); if (-not $p.WaitForExit(10000)) { Stop-Process -Id $p.Id -Force; $bad++; "FAIL ${in}: it does not close" } }

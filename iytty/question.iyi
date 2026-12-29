@@ -159,6 +159,11 @@ pub def lines(text : String) : Int32
   seen
 end
 
+# The only line there is, without its end.
+pub def one_line(text : String) : String
+  text.rstrip("\r\n")
+end
+
 # What to say about them: the first ones, as far as they are text, and where there is more.
 pub def first_lines(text : String, count : Int32) : Array(String)
   said = ["Each ends with Enter, which may run it."]

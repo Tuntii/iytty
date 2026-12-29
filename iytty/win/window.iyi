@@ -18,7 +18,7 @@ import iytty/input::*
 import iytty/page::{Page, Wish}
 import iytty/palette::{light?, BACK}
 import iytty/picker::{Choice, Picker}
-import iytty/question::{Question, still, lines, first_lines}
+import iytty/question::{Question, still, lines, one_line, first_lines}
 import iytty/scroll::{view_at}
 import iytty/settings::{Settings, FILE}
 import iytty/clusters::{Clusters}
@@ -2489,9 +2489,11 @@ pub class Window
       return seek
     end
     # A program that asked for it is told where a paste begins and ends, and runs none of it.
-    n = @s.confirm_paste && !console.brackets? ? lines(text) : 1
+    return put_in(text) if !@s.confirm_paste || console.brackets?
+    n = lines(text)
     return ask(Question.new("Paste #{n} lines?", first_lines(text, n), "Paste", ->{ put_in(text) })) if n > 1
-    put_in(text)
+    # Whether to run it is for the user's own Enter.
+    put_in(one_line(text))
   end
 
   def put_in(text : String) : Nil
