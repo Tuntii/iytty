@@ -7,6 +7,7 @@ import std/io
 import std/slice::{Slice, Bytes}
 import std/time::{Time}
 import std/text
+import github.com/tuntii/kilim/kilim/win32::{null}
 import bench/texts::{LOG, COLOUR}
 
 @[Link("kernel32")]
@@ -42,7 +43,7 @@ start = Time.monotonic
 ms = 0.0
 while ms < secs * 1000.0
   got = 0
-  LibC.WriteFile(out_, (all.to_unsafe + at).as(Void*), chunk, pointerof(got), Pointer(Void).new(0_u64).as(LibC::OVERLAPPED*))
+  LibC.WriteFile(out_, (all.to_unsafe + at).as(Void*), chunk, pointerof(got), null)
   bytes += got
   at = (at + got) % text.bytesize
   ms = (Time.monotonic - start).total_milliseconds
