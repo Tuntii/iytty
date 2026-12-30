@@ -48,8 +48,8 @@ try {
   function Panes { @($w.FindAll('Descendants', (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ClassNameProperty), 'TermControl'))) }
   function Text { (Panes)[0].GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1) }
   function Last { $l = @((Text) -split "`r?`n" | Where-Object { $_.Trim() }); $l[-1] -replace '^.*?(rem|#) ' }
-  function Type([string]$s) { foreach ($c in $s.ToCharArray()) { if (-not [K]::Press($c, $false, $false)) { "     no key for '$c'" } } }
-  function Line([string]$what, [string]$s) { Type "$note$s"; Start-Sleep -Milliseconds 700; Check $what (Last) $s; [K]::Scan(0x1C, $false, $false, $false, $false); Start-Sleep -Milliseconds 500 }
+  function Send-Text([string]$s) { foreach ($c in $s.ToCharArray()) { if (-not [K]::Press($c, $false, $false)) { "     no key for '$c'" } } }
+  function Line([string]$what, [string]$s) { Send-Text "$note$s"; Start-Sleep -Milliseconds 700; Check $what (Last) $s; [K]::Scan(0x1C, $false, $false, $false, $false); Start-Sleep -Milliseconds 500 }
   $x = { param([int[]]$c) -join ($c | ForEach-Object { [char]$_ }) }
   Line 'small letters' "pijamal$(& $x 0x131) hasta ya$(& $x 0x11F,0x131)z $(& $x 0x15F)of$(& $x 0xF6)re $(& $x 0xE7)abucak g$(& $x 0xFC)vendi"
   Line 'large letters' "$(& $x 0x130)I$(& $x 0x11E,0xDC,0x15E,0xD6,0xC7)QWX"
@@ -57,8 +57,8 @@ try {
   if ($Layout -eq '0000041F') { Line 'the lira' "$(& $x 0x20BA)" }
   Line 'other signs' "a.b,c;d:e<f>g*h?i-j_k=l'm!n%o&p/q(r)s+t"
   # An accent waits for its letter: ^ is a dead key.
-  $s = [K]; Type $note; $hat = if ($Layout -eq '0000041F') { 0x04 } else { 0x04 }
-  [K]::Scan($hat, $true, $false, $false, $false); Type 'a'; [K]::Scan($hat, $true, $false, $false, $false); Type 'i'; Type ' x'; Start-Sleep -Milliseconds 700; Check 'an accent and its letter' (Last) "$(& $x 0xE2,0xEE) x"
+  $s = [K]; Send-Text $note; $hat = if ($Layout -eq '0000041F') { 0x04 } else { 0x04 }
+  [K]::Scan($hat, $true, $false, $false, $false); Send-Text 'a'; [K]::Scan($hat, $true, $false, $false, $false); Send-Text 'i'; Send-Text ' x'; Start-Sleep -Milliseconds 700; Check 'an accent and its letter' (Last) "$(& $x 0xE2,0xEE) x"
   [K]::Scan(0x1C, $false, $false, $false, $false); Start-Sleep -Milliseconds 400
   # iytty's own.
   function Wide { $r = (Panes)[0].GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange; $b = (Panes)[0].Current.BoundingRectangle; [int]$b.Width }
@@ -66,7 +66,7 @@ try {
   $was = (Panes).Count; [void][K]::Press('+', $false, $true); Start-Sleep -Milliseconds 1200; Check 'Alt+Shift and + splits to the right' ((Panes).Count - $was) 1
   $was = (Panes).Count; [K]::Chord('-', $true, $false, $true); Start-Sleep -Milliseconds 1200; Check 'Alt+Shift and - splits below' ((Panes).Count - $was) 1
   [K]::Chord('w', $true, $true, $false); Start-Sleep -Milliseconds 900; [K]::Chord('w', $true, $true, $false); Start-Sleep -Milliseconds 900; Check 'Ctrl+Shift+W closes them' (Panes).Count 1
-  $a = (Text).Length; Type "$note"; $t = (Panes)[0].GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
+  $a = (Text).Length; Send-Text "$note"; $t = (Panes)[0].GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
   function Cell { $q = $t.GetVisibleRanges()[0]; $q.MoveEndpointByRange('End', $q, 'Start'); [void]$q.MoveEndpointByUnit('End', 'Character', 1); $b = $q.GetBoundingRectangles(); if ($b.Count) { [Math]::Round($b[0].Height) } else { 'none' } }
   $c0 = Cell; [void][K]::Press('+', $true, $false); Start-Sleep -Milliseconds 600; $c1 = Cell; [K]::Chord('-', $false, $true, $false); Start-Sleep -Milliseconds 600; $c2 = Cell; "     a letter is $c0, $c1, $c2 high"
   Check 'Ctrl and + makes the text larger' ($c1 -gt $c0) $true; Check 'Ctrl and - smaller again' ($c2 -eq $c0) $true
