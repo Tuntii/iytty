@@ -16,6 +16,10 @@ public static class Reader {
   public static IntPtr Find(int pid) { IntPtr h = IntPtr.Zero; while ((h = FindWindowExW(IntPtr.Zero, h, "iytty", null)) != IntPtr.Zero) { uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h)) return h; } return h; }
   public static void Type(IntPtr h, string s) { foreach (char c in s) { PostMessageW(h, 0x102, (IntPtr)c, (IntPtr)1); Thread.Sleep(5); } }
   public static void Press(params int[] keys) { foreach (int k in keys) { keybd_event((byte)k, 0, 0, UIntPtr.Zero); Thread.Sleep(20); } Array.Reverse(keys); foreach (int k in keys) { keybd_event((byte)k, 0, 2, UIntPtr.Zero); Thread.Sleep(20); } }
+  [StructLayout(LayoutKind.Explicit, Size=40)] struct Input { [FieldOffset(0)] public int type; [FieldOffset(10)] public ushort unit; [FieldOffset(12)] public uint flags; }
+  [DllImport("user32.dll")] static extern uint SendInput(uint n, Input[] all, int size);
+  // Letters that no key sends, as the emoji panel and a touch keyboard do.
+  public static void Send(string s) { var all = new List<Input>(); foreach (char c in s) foreach (uint up in new uint[] { 0, 2 }) all.Add(new Input { type = 1, unit = c, flags = 4 | up }); SendInput((uint)all.Count, all.ToArray(), 40); }
   static List<string> all = new List<string>();
   static void Add(string s) { lock (all) all.Add(s); }
   public static string Take() { lock (all) { string s = string.Join("; ", all); all.Clear(); return s; } }
@@ -102,6 +106,10 @@ Check 'the reader knows of what kind it is' $text.Current.IsPassword $true
 foreach ($l in 'a', 'b', 'c') { [Reader]::Type($h, $l); Start-Sleep -Milliseconds 300 }
 Check 'nothing is told of it' ([Reader]::Take()) ''
 [Reader]::Type($h, "`r"); Wait-For '\n>'; Check 'then it is over' $text.Current.IsPassword $false
+$word = "'$([char]0x11F)$([char]::ConvertFromUtf32(0x1F600))'"
+[Reader]::Type($h, "powershell -NoProfile -NoExit cd C:\`r"); Wait-For 'PS C:.>'; [Reader]::Send($word); Start-Sleep 1
+Check 'letters that no key sent' ((Show $t.DocumentRange.GetText(-1)) -replace '.*> ') $word
+[Reader]::Type($h, "`rexit`r"); Wait-For '\n>'
 [Reader]::Press(0x11, 0x10, 0x46); Start-Sleep -Milliseconds 500
 Check 'the search box takes the keyboard' $text.Current.HasKeyboardFocus $false
 function Focused { $f = [Windows.Automation.AutomationElement]::FocusedElement.Current; "$($f.Name), $($f.ControlType.ProgrammaticName -replace '.*\.')" }
