@@ -1,0 +1,26 @@
+name: try clipboard
+on: { push: { branches: [try/clipboard] } }
+permissions: { contents: read }
+jobs:
+  clipboard:
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022] } }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - shell: pwsh
+        run: |
+          foreach ($i in 1..5) { try { irm -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/iyilang/iyi/v0.22.0/install.ps1 | iex; break } catch { if ($i -eq 5) { throw }; Start-Sleep 20 } }
+          "$env:LOCALAPPDATA\Programs\iyi\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - shell: pwsh
+        run: |
+          iyi build --release iytty.iyi -o after.exe; if ($LASTEXITCODE) { exit 1 }
+          git checkout -q origin/main -- iytty; iyi build --release iytty.iyi -o before.exe; if ($LASTEXITCODE) { exit 1 }
+          Get-Item *.exe | ForEach-Object { "SIZE $($_.Name) $($_.Length)" }
+      - name: before
+        continue-on-error: true
+        shell: powershell
+        run: ./tools/clipboard.ps1 -Exe "$PWD\before.exe"
+      - name: after
+        shell: powershell
+        run: ./tools/clipboard.ps1 -Exe "$PWD\after.exe"
