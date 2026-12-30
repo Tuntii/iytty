@@ -11,14 +11,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [cli, settings, panes, find]
+        part: [settings, find, mouse]
     steps:
       - uses: actions/checkout@v4
       - shell: powershell
         run: |
           curl.exe -sSLo iytty.exe https://github.com/Tuntii/iytty/releases/download/v0.27.0/iytty.exe
           if ((Get-FileHash iytty.exe).Hash -ne 'da25f7da73f01d27b6e7ad22b0b59f1b2eba7130470b1b5cf6dac9ad24002001') { throw 'hash' }
-          .\try\${{ matrix.part }}.ps1
+          .\try\${{ matrix.part }}.ps1 -Exe "$PWD\iytty.exe"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
