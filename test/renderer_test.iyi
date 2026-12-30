@@ -8,6 +8,7 @@ module test/renderer_test
   import std/slice::{Slice}
   import github.com/tuntii/kilim/kilim/win32::{null, wide, WS_POPUP}
   import iytty/bar::{Label}
+  import iytty/cell::{BOLD, ITALIC}
   import iytty/clusters::{Clusters}
   import iytty/find::{Find}
   import iytty/palette::{BACK, POINTER, COLOURS}
@@ -90,6 +91,17 @@ module test/renderer_test
   # Windows may cover a letter a little differently when asked again.
   expect right.zip(full).all? { |a, b| (a[0] - b[2]).abs <= 8 && (a[2] - b[0]).abs <= 8 }, "red on the right"
   expect hard.all? { |red, _, _| red == 0 || red == 255 }, "not smoothed"
+
+  # Bold and italic faces are made when first drawn, and again for another font.
+  late = Font.new(96_u32)
+  2.times do |round|
+    late.use(Settings.new) if round == 1
+    looks = [0_u32, BOLD, ITALIC, BOLD | ITALIC].map do |attr|
+      i = late.ink('a'.ord.to_u32, attr, Clusters.new)
+      Array(UInt8).new(i.w * i.h * 3) { |n| i.bytes[n] }
+    end
+    expect_eq looks.uniq.size, 4, "regular, bold, italic and both look different"
+  end
 
   # Lines and blocks meet those next to them, whatever the font's size and the smoothing.
   fonts.each_with_index do |f, i|

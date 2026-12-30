@@ -202,8 +202,10 @@ pub class Font
     @bold = s.bold_weight.to_u32
     @faces.each { |f| release(f) }
     @faces.clear
-    # Regular, bold, italic, bold italic: a face is @faces[bold + 2 * italic].
-    4.times { |i| @faces << face(i & 1 == 1 ? @bold : @weight, i & 2 == 2 ? 2_u32 : 0_u32) }
+    # Regular, bold, italic, bold italic: a face is @faces[bold + 2 * italic]. All but the
+    # regular one are made when first asked for.
+    4.times { @faces << null }
+    open(0)
     @points = @first = s.font_size
     @line = s.line_height
     @text = s.colours[TEXT]
@@ -242,6 +244,10 @@ pub class Font
     # IDWriteFontCollection::FindFamilyName
     com(Proc(Void*, UInt16*, UInt32*, Int32*, Int32), slot(@collection, 5)).call(@collection, w.to_unsafe, pointerof(index), pointerof(exists))
     exists == 0 ? -1 : index.to_i
+  end
+
+  def open(f : Int32) : Nil
+    @faces[f] = face(f & 1 == 1 ? @bold : @weight, f & 2 == 2 ? 2_u32 : 0_u32) if @faces[f].address == 0
   end
 
   def face(weight : UInt32, style : UInt32) : Void*
@@ -314,6 +320,7 @@ pub class Font
   # The ink of a character that is bold, italic or two cells wide as attr says.
   pub def ink(cp : UInt32, attr : UInt32, clusters : Clusters) : Ink
     f = (attr & BOLD != 0 ? 1 : 0) + (attr & ITALIC != 0 ? 2 : 0)
+    open(f)
     if cp > 32 && cp <= 32 + LETTERS && @size <= TOGETHER_MAX
       letters(f) unless @letters[f * LETTERS]
       made = @letters[f * LETTERS + cp.to_i - 33]
