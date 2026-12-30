@@ -8,7 +8,7 @@ jobs:
       max-parallel: 4
       matrix:
         os: [windows-2025, windows-2022]
-        what: [test, warm, cold-before-1, cold-after-1, cold-before-2, cold-after-2, cold-before-3, cold-after-3]
+        what: [test]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

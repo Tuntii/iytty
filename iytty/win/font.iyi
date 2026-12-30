@@ -14,7 +14,6 @@ import iytty/clusters::{Clusters, cluster?}
 import iytty/ink::{Cover, Ink, Shades}
 import iytty/palette::{TEXT}
 import iytty/settings::{Settings, FONTS, MIN_POINTS, MAX_POINTS}
-import iytty/width::{picture?}
 
 # Of ASCII all but the space.
 LETTERS = 94
@@ -404,8 +403,7 @@ pub class Font
                cover(pointerof(run), 0_f32, @baseline).ink(-@cell_w, 2 * @cell_w, 0, @cell_w, @cell_h)
              end
            else
-             plain = attr & WIDE != 0 && !cluster?(cp) && !picture?(cp.to_i)
-             (plain ? wide_ink(cp, attr) : nil) || lay_out(clusters.text(cp), attr)
+             (attr & WIDE != 0 && plain?(cp) ? wide_ink(cp, attr) : nil) || lay_out(clusters.text(cp), attr)
            end
     @others[key] = made
     @kept += made.w * made.h * (made.coloured ? 4 : 3)
@@ -491,8 +489,18 @@ pub class Font
     c
   end
 
-  # A layout takes 0.2 ms, so of a wide character that is no picture only the first of a font
-  # gets one. Windows says which font the layout would take, the same way the layout asks, and
+  # Ideographs, kana, Korean syllables, fullwidth forms and their punctuation. No marks, which a
+  # layout puts on a dotted circle when alone.
+  def plain?(cp : UInt32) : Bool
+    case cp
+    when 0x3000..0x3029, 0x3041..0x3096, 0x309B..0x30FF, 0x3400..0x4DBF, 0x4E00..0x9FFF, 0xAC00..0xD7A3, 0xF900..0xFAFF,
+         0xFF01..0xFF60, 0xFFE0..0xFFE6, 0x20000..0x3FFFD then true
+    else false
+    end
+  end
+
+  # A layout of a wide character takes several times what drawing its glyph does, so of those
+  # only the first of a font gets one. Windows says which font the layout would take, the same way the layout asks, and
   # the first layout where on the line it puts that font's letters. nil: lay it out.
   def wide_ink(cp : UInt32, attr : UInt32) : Ink?
     face, scale = fallen_face(cp, attr)
