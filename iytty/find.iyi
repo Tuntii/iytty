@@ -136,38 +136,44 @@ pub class Find
 
   def begin_at(@row : Int64, @limit : Int32?, @back : Bool) : Nil
     @none = false
-    # The first row twice: what is in it on the other side of the limit comes last.
-    @left = @want.empty? ? 0_i64 : @term.newest - @term.oldest + 2
-    @at = nil if @want.empty?
+    @start = @row
+    @end = @term.newest
+    @round = false
+    @looks = !@want.empty?
+    @at = nil unless @looks
   end
 
   pub def busy? : Bool
-    @left > 0
+    @looks
   end
 
   # Looks through so many rows more.
   pub def work(rows : Int32) : Nil
-    while @left > 0 && rows > 0
+    while @looks && rows > 0
+      # Rows may come and go meanwhile, so none are counted.
+      low = @term.oldest
+      high = @term.newest
+      @row = @back ? Math.min(@row, high) : Math.max(@row, low)
       # From one end it goes on at the other.
-      if @row < @term.oldest
-        @row = @term.newest
-      elsif @row > @term.newest
-        @row = @term.oldest
+      if !@round && (@back ? @row < low : @row > Math.min(@end, high))
+        @round = true
+        @row = @back ? high : low
       end
-      found = one_in(@row, @limit)
-      if found
-        @at = found
-        @left = 0_i64
-        return
-      end
-      @limit = nil
-      @row += @back ? -1 : 1
-      @left -= 1
-      rows -= 1
-      if @left == 0
+      # The first row twice: what is in it on the other side of the limit comes last.
+      if @round && (@back ? @row < Math.max(@start, low) : @row > Math.min(@start, high))
+        @looks = false
         @none = true
         @at = nil
+        return
       end
+      found = one_in(@row, !@round && @row == @start ? @limit : nil)
+      if found
+        @at = found
+        @looks = false
+        return
+      end
+      @row += @back ? -1 : 1
+      rows -= 1
     end
   end
 
@@ -331,11 +337,15 @@ pub class Find
   @want : Array(Tuple(UInt32, UInt32)) = [] of Tuple(UInt32, UInt32)
   # The last row of the view when it began.
   @from : Int64
-  # Where it looks, which way, and how many rows are left.
+  # Whether it looks, where and which way; the row it began in, the last one there was then, and
+  # whether it went on at the other end.
+  @looks : Bool = false
   @row : Int64 = 0_i64
   @limit : Int32? = nil
   @back : Bool = true
-  @left : Int64 = 0_i64
+  @start : Int64 = 0_i64
+  @end : Int64 = 0_i64
+  @round : Bool = false
   # Of the row that was read its characters by both rules, the first and the last cell of each,
   # and how many are in the row itself.
   @one : Array(UInt32) = [] of UInt32
