@@ -100,6 +100,7 @@ lib ::LibGlyphs
   fun LoadLibraryExA(name : UInt8*, file : Void*, flags : UInt32) : Void*
   fun GetProcAddress(library : Void*, name : UInt8*) : Void*
   fun GdiFlush : Int32
+  fun QueryPerformanceCounter(v : Int64*) : Int32
 end
 
 # Pixels in memory that Windows can draw to and copy from.
@@ -143,6 +144,15 @@ pub class Font
   getter strike_y : Int32 = 0
   getter stroke : Int32 = 1
   getter shades : Shades
+  getter spent : Array(Int64) = Array(Int64).new(32, 0_i64)
+  @last : Int64 = 0_i64
+
+  pub def lap(i : Int32) : Nil
+    now = 0_i64
+    LibGlyphs.QueryPerformanceCounter(pointerof(now))
+    @spent[i] += now - @last if i >= 0
+    @last = now
+  end
 
   # Whether one of the user's fonts is installed.
   getter found : Bool = false
@@ -434,9 +444,11 @@ pub class Font
     n = w.size - 1
     width = (attr & WIDE != 0 ? 2 : 1) * @cell_w
     made = null
+    lap(-1)
     # IDWriteFactory::CreateTextLayout
     com(Proc(Void*, UInt16*, UInt32, Void*, Float32, Float32, Void**, Int32), slot(@dwrite, 18)).call(@dwrite, w.to_unsafe, n.to_u32, @format, width.to_f32, @cell_h.to_f32, pointerof(made))
     return Ink.new(0, 0, width, 0, Pointer(UInt8).new(0_u64)) if made.address == 0
+    lap(0)
     # IDWriteTextLayout::SetFontWeight, ::SetFontStyle, for a range: its start, then its length.
     all = n.to_u64 << 32
     com(Proc(Void*, UInt32, UInt64, Int32), slot(made, 32)).call(made, @bold, all) if attr & BOLD != 0
@@ -449,13 +461,17 @@ pub class Font
       com(Proc(Void*, UInt16*, UInt64, Int32), slot(made, 31)).call(made, wide("Segoe UI Emoji").to_unsafe, all) if text.includes?("\u{FE0F}") || text.includes?("\u{200D}")
       fit(made, all, width)
     end
+    lap(1)
     @emoji = false
     @laid = Cover.new(-@cell_w, 0, width + 2 * @cell_w, @cell_h, Pointer(UInt8).malloc(((width + 2 * @cell_w) * @cell_h * 3).to_u64))
     functions = pointerof(@drawer)
     # IDWriteTextLayout::Draw: `laid` gets its runs.
     com(Proc(Void*, Void*, Void*, Float32, Float32, Int32), slot(made, 58)).call(made, Box.box(self), pointerof(functions).as(Void*), 0_f32, 0_f32)
+    lap(2)
     ink = @emoji ? colours(made, width) : @laid.ink(-@cell_w, width + @cell_w, 0, width, @cell_h)
+    lap(-1)
     release(made)
+    lap(3)
     ink
   end
 
@@ -483,21 +499,29 @@ pub class Font
 
   # A layout in its own colours. This Direct2D draws, by itself.
   def colours(layout : Void*, w : Int32) : Ink
+    lap(-1)
     s = Sheet.new(w, @cell_h)
+    lap(4)
     r = LibWin::RectI.new
     r.right = w
     r.bottom = @cell_h
     clear = LibD2D::ColorF.new
     # ID2D1DCRenderTarget::BindDC; ID2D1RenderTarget::BeginDraw, ::Clear, ::DrawTextLayout(ENABLE_COLOR_FONT), ::EndDraw
     com(Proc(Void*, Void*, LibWin::RectI*, Int32), slot(@target, 57)).call(@target, s.dc, pointerof(r))
+    lap(5)
     com(Proc(Void*, Nil), slot(@target, 48)).call(@target)
     com(Proc(Void*, LibD2D::ColorF*, Nil), slot(@target, 47)).call(@target, pointerof(clear))
+    lap(6)
     com(Proc(Void*, UInt64, Void*, Void*, UInt32, Nil), slot(@target, 28)).call(@target, point(0_f32, 0_f32), layout, @brush, 4_u32)
+    lap(7)
     com(Proc(Void*, Void*, Void*, Int32), slot(@target, 49)).call(@target, null, null)
+    lap(8)
     LibGlyphs.GdiFlush
+    lap(9)
     bytes = Pointer(UInt8).malloc((w * @cell_h * 4).to_u64)
     bytes.copy_from(s.pixels.as(UInt8*), w * @cell_h * 4)
     s.close
+    lap(10)
     Ink.new(0, 0, w, @cell_h, bytes, true)
   end
 
