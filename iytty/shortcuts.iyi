@@ -47,7 +47,7 @@ pub enum Action
 end
 
 pub ACTIONS = [
-  {"key-copy", "ctrl+shift+c", "Keys: ctrl, alt and shift with a letter, a digit, a sign or a named key; several with commas; or none."},
+  {"key-copy", "ctrl+shift+c, ctrl+c", "Keys: ctrl, alt and shift with a letter, a digit, a sign or a named key; several with commas; or none."},
   {"key-paste", "ctrl+shift+v", ""},
   {"key-new-tab", "ctrl+shift+t", ""},
   {"key-close-pane", "ctrl+shift+w", "Closes the pane you are in, and with the last one its tab."},
