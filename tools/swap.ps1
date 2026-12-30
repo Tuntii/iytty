@@ -34,7 +34,7 @@ public static class Swap {
 "$([Environment]::OSVersion.VersionString) $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion) $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').ProductName)"
 $at = "$env:TEMP\swap"; New-Item -ItemType Directory -Force $at | Out-Null; "$((Get-Volume -FilePath $at).FileSystemType)"
 $x = "$at\it.exe"; $n = "$at\it.exe.new"; $o = "$at\it.exe.old"
-function Try($what, [scriptblock]$do) {
+function Way($what, [scriptblock]$do) {
   Remove-Item "$at\it*" -Force -ErrorAction SilentlyContinue
   Copy-Item "$env:windir\System32\PING.EXE" $x; Copy-Item "$env:windir\System32\where.exe" $n
   $p = Start-Process $x -ArgumentList '-n 60 127.0.0.1' -PassThru -WindowStyle Hidden; $h = $p.Handle; Start-Sleep -Milliseconds 500
@@ -46,11 +46,11 @@ function Try($what, [scriptblock]$do) {
 # The same code in a process of its own that ends in the middle.
 $code = [IO.File]::ReadAllText($PSCommandPath); $from = $code.IndexOf("Add-Type @'"); $to = $code.IndexOf("`n'@") + 3
 ($code.Substring($from, $to - $from) + "`n[Swap]::Transacted('$n', '$x', '$o', 1)") | Out-File -Encoding ascii "$at\dies.ps1"
-Try 'MoveFileEx over it' { [Swap]::Over($n, $x) }
-Try 'POSIX rename over it' { [Swap]::Posix($n, $x) }
-Try 'hard link kept, MoveFileEx over it' { "$([Swap]::Link($o, $x)), $([Swap]::Over($n, $x))" }
-Try 'hard link kept, POSIX rename over it' { "$([Swap]::Link($o, $x)), $([Swap]::Posix($n, $x))" }
-Try 'ReplaceFile' { [Swap]::Replace($n, $x, $o) }
-Try 'one transaction' { [Swap]::Transacted($n, $x, $o, 0) }
-Try 'a transaction without its end' { [Swap]::Transacted($n, $x, $o, 2) }
-Try 'a program killed in its transaction' { $q = Start-Process powershell -ArgumentList "-NoProfile -File `"$at\dies.ps1`"" -PassThru -Wait -WindowStyle Hidden; "exit $($q.ExitCode)" }
+Way 'MoveFileEx over it' { [Swap]::Over($n, $x) }
+Way 'POSIX rename over it' { [Swap]::Posix($n, $x) }
+Way 'hard link kept, MoveFileEx over it' { "$([Swap]::Link($o, $x)), $([Swap]::Over($n, $x))" }
+Way 'hard link kept, POSIX rename over it' { "$([Swap]::Link($o, $x)), $([Swap]::Posix($n, $x))" }
+Way 'ReplaceFile' { [Swap]::Replace($n, $x, $o) }
+Way 'one transaction' { [Swap]::Transacted($n, $x, $o, 0) }
+Way 'a transaction without its end' { [Swap]::Transacted($n, $x, $o, 2) }
+Way 'a program killed in its transaction' { $q = Start-Process powershell -ArgumentList "-NoProfile -File `"$at\dies.ps1`"" -PassThru -Wait -WindowStyle Hidden; "exit $($q.ExitCode)" }
