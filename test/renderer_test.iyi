@@ -16,7 +16,7 @@ module test/renderer_test
   import iytty/question::{Question}
   import iytty/settings::{Settings}
   import iytty/term::{Term, Place}
-  import iytty/win/font::{Font, Smoothing}
+  import iytty/win/font::{Font, Sheet, Smoothing}
   import iytty/win/renderer::{Renderer, wrap}
   import iytty/win/view::{View}
   import test/helper::*
@@ -469,13 +469,19 @@ module test/renderer_test
     end
   end
 
+  # Trial: what the window itself shows.
+  popup = window
+  LibWin.SetWindowPos(popup, null, 0, 0, 700, 500, 0x16_u32)
+  LibWin.ShowWindow(popup, 8)
+  looks = 0
+
   # What is over the text comes, changes and goes while the text under it does, in windows too
   # small for it and over round corners.
   30.times do |seed|
     r = Dice.new((seed + 1).to_u64 &* 0x9E3779B97F4A7C15_u64 | 1_u64)
     s = use.call(["", "pane-style = card", "pane-style = card\npane-radius = 40\npane-padding-x = 20\npane-padding-y = 20"][seed % 3])
     font = Font.new(96_u32, s: s)
-    both = [Renderer.new(window, 96_u32, font, s), Renderer.new(window, 96_u32, font, s)]
+    both = [Renderer.new(popup, 96_u32, font, s), Renderer.new(window, 96_u32, font, s)]
     tree = Panes.new
     tree.split(r.below(2) == 0)
     terms = [Term.new(1, 1, 50), Term.new(1, 1, 50)]
@@ -536,6 +542,16 @@ module test/renderer_test
         t.feed(Slice(UInt8).new(data.size) { |k| data[k] })
       end
       both[0].draw(all[0], front, true, false)
+      shot = Sheet.new(win_w, win_h)
+      dc = LibWin.GetDC(popup)
+      LibGdi.BitBlt(shot.dc, 0, 0, win_w, win_h, dc, 0, 0, 0x00CC0020_u32)
+      LibWin.ReleaseDC(popup, dc)
+      LibGlyphs.GdiFlush
+      (win_w * win_h).times do |i|
+        looks += 1 if shot.pixels[i] & 0xFFFFFF != 0
+        expect shot.pixels[i] & 0xFFFFFF == both[0].sheet.pixels[i] & 0xFFFFFF, "ON SCREEN seed #{seed}, step #{step} (#{what}), #{win_w}x#{win_h}: pixel #{i % win_w}, #{i // win_w}"
+      end
+      shot.close
       both[1].anew
       both[1].draw(all[1], front, true, false)
       d = difference(both[0], both[1])
@@ -551,4 +567,5 @@ module test/renderer_test
   frame(nr1, "")
   frame(nr2, "")
   expect_eq difference(nr1, nr2), nil, "short pane keeps the first lines of a note"
+  puts "FAIL? no: #{looks} pixels of the window compared"
 {% end %}
