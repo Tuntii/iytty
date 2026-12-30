@@ -241,7 +241,7 @@ is for open ones too.
 
 | setting | without the file | |
 |---|---|---|
-| `key-copy` | `ctrl+shift+c` | Copy what is selected. |
+| `key-copy` | `ctrl+shift+c, ctrl+c` | Copy what is selected. With nothing selected Ctrl+C goes to the program, as ever. |
 | `key-paste` | `ctrl+shift+v` | Paste. |
 | `key-new-tab` | `ctrl+shift+t` | Another tab. |
 | `key-close-pane` | `ctrl+shift+w` | Close the pane you are in, and with the last one its tab. |

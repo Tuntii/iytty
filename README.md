@@ -98,7 +98,7 @@ needs `.\` before it, as in PowerShell.
 | Close a pane | Ctrl+Shift+W, or end its shell |
 | Select | drag; double click for a word, three times for a line, and drag on for more of them |
 | Open a link | Ctrl and click |
-| Copy | Ctrl+Shift+C, or right click with a selection |
+| Copy | Ctrl+C or Ctrl+Shift+C, or right click with a selection. With nothing selected Ctrl+C ends the program, as ever; to have it always do that: `key-copy = ctrl+shift+c` |
 | Paste | Ctrl+Shift+V, or right click without one. Several lines are shown first, as a shell runs each: Enter pastes, Esc does not |
 | Scroll | wheel, Shift+PageUp, Shift+PageDown, or drag the thin bar that is there meanwhile |
 | Go to a command | Ctrl+Shift+PageUp to the one before what you see, Ctrl+Shift+PageDown to the next |
@@ -116,7 +116,7 @@ over the ends of rows too, or what a program made a link (OSC 8). If that says s
 than where it leads, iytty shows the address. It opens in your browser; anything but the web,
 such as a file, is no link.
 
-Every other key goes to the program, Ctrl+C and Ctrl+V too; with only one tab or pane, those
+Every other key goes to the program, Ctrl+V too; with only one tab or pane, those
 for another one as well. Shift+Enter is not Enter to a program that
 reads keys, as PowerShell does, or that asks for whole keys: with
 [kitty's keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/), all five parts
