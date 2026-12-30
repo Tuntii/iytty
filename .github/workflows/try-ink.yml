@@ -1,0 +1,37 @@
+name: try ink
+on: { push: { branches: [try/sw-ink] } }
+permissions: { contents: read }
+jobs:
+  ab:
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022], what: [bench, test] } }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - shell: pwsh
+        run: |
+          foreach ($i in 1..5) { try { irm -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/iyilang/iyi/v0.22.0/install.ps1 | iex; break } catch { if ($i -eq 5) { throw }; Start-Sleep 20 } }
+          "$env:LOCALAPPDATA\Programs\iyi\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - shell: pwsh
+        if: matrix.what == 'test'
+        run: |
+          iyi build --release iytty.iyi -o iytty.exe
+          iyi test --timeout 180 test
+      - shell: pwsh
+        if: matrix.what == 'bench'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git worktree add ../before dd686ce
+          Copy-Item bench/inkab.iyi ../before/bench/
+          foreach ($w in @{n='before';d='../before'}, @{n='after';d='.'}) {
+            Push-Location $w.d
+            foreach ($b in 'inkab', 'render') {
+              iyi build --release bench/$b.iyi -o "$env:RUNNER_TEMP/$($w.n)-$b.exe"
+              if ($LASTEXITCODE) { throw "$b $($w.n)" }
+            }
+            Pop-Location
+          }
+          foreach ($i in 1..5) { foreach ($w in 'before', 'after') {
+            & "$env:RUNNER_TEMP/$w-inkab.exe" | ForEach-Object { "RES $w $_" }
+            & "$env:RUNNER_TEMP/$w-render.exe" | Select-String '^\| \d' | ForEach-Object { "RES $w $_" }
+          } }
