@@ -8,6 +8,7 @@ module test/renderer_test
   import std/slice::{Slice}
   import github.com/tuntii/kilim/kilim/win32::{null, wide, WS_POPUP}
   import iytty/bar::{Label}
+  import iytty/cell::{WIDE}
   import iytty/clusters::{Clusters}
   import iytty/find::{Find}
   import iytty/palette::{BACK, POINTER, COLOURS}
@@ -90,6 +91,19 @@ module test/renderer_test
   # Windows may cover a letter a little differently when asked again.
   expect right.zip(full).all? { |a, b| (a[0] - b[2]).abs <= 8 && (a[2] - b[0]).abs <= 8 }, "red on the right"
   expect hard.all? { |red, _, _| red == 0 || red == 255 }, "not smoothed"
+
+  # One sheet is kept for emoji: the next one is as on a new one, at another size too.
+  emoji = ->(f : Font, cp : UInt32) do
+    i = f.ink(cp, WIDE, Clusters.new)
+    Array(Int32).new(i.w * i.h * 4) { |n| i.bytes[n].to_i }
+  end
+  used, new_one = {Font.new(96_u32), Font.new(96_u32)}
+  [0, 4].each do |step|
+    used.zoom(step)
+    new_one.zoom(step)
+    emoji.call(used, 0x1F680_u32)
+    expect_eq emoji.call(used, 0x1F600_u32), emoji.call(new_one, 0x1F600_u32), "an emoji after another, #{step}"
+  end
 
   # Lines and blocks meet those next to them, whatever the font's size and the smoothing.
   fonts.each_with_index do |f, i|
