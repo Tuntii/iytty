@@ -1,0 +1,19 @@
+name: try-hard
+on: {push: {branches: [maint/try-all]}}
+permissions: {contents: read}
+jobs:
+  t:
+    strategy: {fail-fast: false, matrix: {what: [storm-1000000, storm-2000000, fuzz]}}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/iyilang/iyi/v0.22.0/install.sh" | sh
+          if [ ${{ matrix.what }} = fuzz ]; then
+            sed -i -E 's/^200\.times do/4000.times do/; s/^100\.times do/2000.times do/; s/^600\.times do/12000.times do/' test/fuzz_test.iyi
+            grep -n "times do |seed|" test/fuzz_test.iyi
+            ~/.local/bin/iyi test test/fuzz_test.iyi
+          else
+            w=${{ matrix.what }}; IYTTY_STORM=600 IYTTY_SEED=${w#storm-} ~/.local/bin/iyi test test/storm_test.iyi
+          fi
