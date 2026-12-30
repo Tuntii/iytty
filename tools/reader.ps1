@@ -117,6 +117,11 @@ Check 'and gives it back' $text.Current.HasKeyboardFocus $true
 # A note over the text, each time it comes: there is no Linux on GitHub's machines.
 $none = 'No WSL distribution installed. Run: wsl --install'
 foreach ($i in 1, 2) { [void][Reader]::Take(); [Reader]::Press(0x11, 0x10, 0x4C); Start-Sleep -Milliseconds 700; $heard = [Reader]::Take(); Hears "a note, time $i" $heard.Contains("said $none") $heard }
+# What was found may be gone before it is said.
+[Reader]::Type($h, "for /l %i in (1,1,3000) do @echo needle& cls`r"); [Reader]::Press(0x11, 0x10, 0x46); Start-Sleep -Milliseconds 300; [Reader]::Type($h, 'needle')
+foreach ($i in 1..60) { [Reader]::Press(0x0D) }
+Check 'found and gone' (Test-Path "$at\iytty\crash.txt") $false
+[Reader]::Press(0x1B); [Reader]::Press(0x11, 0x43); Start-Sleep 1; [Reader]::Type($h, "cls`r"); Start-Sleep 1
 # A second pane is a second text, and the first is still there.
 [Reader]::Press(0x12, 0x10, 0xBB); Start-Sleep 1
 $n = 0; $k = $walk.GetFirstChild($w); while ($k) { if ($k.Current.ClassName -eq 'TermControl') { $n++; if ($k.Current.HasKeyboardFocus) { $front = $n } }; $k = $walk.GetNextSibling($k) }

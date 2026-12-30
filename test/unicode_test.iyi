@@ -65,6 +65,7 @@ expect_eq cursor(term(20, 1, "🇹🇷🇩🇪🇹")), {5, 0}, "two flags and ha
 expect_eq cursor(term(20, 1, "🇹\e[5G🇷")), {5, 0}, "halves apart"
 expect_eq cursor(term(20, 1, "a🏽")), {3, 0}, "a letter has no skin"
 expect_eq cursor(term(20, 1, "a\u{200D}👩")), {3, 0}, "nor is it an emoji's part"
+expect_eq cursor(term(20, 1, "👨\u{200D}x\e[3G👩")), {4, 0}, "nor what comes to that place later"
 expect_eq cursor(term(20, 1, "\e[?2027l🇹🇷❤\u{FE0F}👨\u{200D}👩")), {7, 0}, "each by itself, if a program wants"
 expect_eq cursor(term(2, 2, "a🇹🇷")), {1, 1}, "a row that it fills"
 expect_eq text(term(3, 1, "abx\u{301}")), "abx\u{301}", "after the last column"
