@@ -1,5 +1,7 @@
 # Trial: the frame the CPU draws, put into the window by BitBlt or by a Direct3D 11 flip
 # swap chain. MODE=blt|dxgi, SIZE=small|4k, WARP=1. Windows only.
+#   iyi build --release bench/d3d.iyi -o d3d.exe
+#   foreach ($s in "small", "4k") { foreach ($m in "blt", "dxgi") { $env:MODE = $m; $env:SIZE = $s; .\d3d.exe } }
 
 @[Unsafe("opens a window and calls Direct3D through raw pointers")]
 module bench/d3d
@@ -23,7 +25,6 @@ lib ::LibBench
   fun GetClipBox(dc : Void*, r : LibWin::RectI*) : Int32
   fun GetSystemMetrics(index : Int32) : Int32
   fun Sleep(ms : UInt32) : Nil
-  fun ChangeDisplaySettingsW(mode : UInt16*, flags : UInt32) : Int32
   fun K32GetProcessMemoryInfo(process : Void*, counters : UInt64*, size : UInt32) : Int32
   fun GetProcessTimes(process : Void*, created : UInt64*, exited : UInt64*, kernel : UInt64*, user : UInt64*) : Int32
 end
@@ -92,6 +93,10 @@ class Gpu
     tex = guid(0x6f15aaf2_u32, 0xd208_u16, 0x4e89_u16, StaticArray[0x9a_u8, 0xb4_u8, 0x48_u8, 0x95_u8, 0x35_u8, 0xd3_u8, 0x4f_u8, 0x9c_u8])
     # IDXGISwapChain::GetBuffer: in Direct3D 11 buffer 0 is always the one to draw to.
     ok(com(Proc(Void*, UInt32, LibD2D::Guid*, Void**, Int32), slot(@chain, 9)).call(@chain, 0_u32, pointerof(tex), pointerof(@back)), "GetBuffer")
+    # IDXGIAdapter::GetDesc, whose first member is the adapter's name
+    desc = StaticArray(UInt16, 160).new(0_u16)
+    ok(com(Proc(Void*, UInt16*, Int32), slot(adapter, 8)).call(adapter, desc.to_unsafe), "GetDesc")
+    @driver += ", #{from_wide(desc.to_unsafe, 128)}"
     release(factory)
     release(adapter)
     release(dxgi)
@@ -254,13 +259,6 @@ mode = Program.env("MODE") || "blt"
 size = Program.env("SIZE") || "small"
 warp = Program.env("WARP") == "1"
 memory("start")
-dm = StaticArray(UInt16, 110).new(0_u16)
-# DEVMODEW: dmSize, dmFields = DM_PELSWIDTH | DM_PELSHEIGHT, dmPelsWidth, dmPelsHeight
-dm[34] = 220_u16
-dm[37] = 0x18_u16
-dm[86] = 3840_u16
-dm[88] = 2160_u16
-puts "RESOLUTION 3840x2160: #{LibBench.ChangeDisplaySettingsW(dm.to_unsafe, 0_u32)}"
 cls = wide("STATIC")
 # WS_EX_TOPMOST
 hwnd = LibWin.CreateWindowExW(8_u32, cls.to_unsafe, cls.to_unsafe, WS_POPUP, 0, 0, 100, 100, null, null, null, null)
@@ -298,6 +296,8 @@ gpu : Gpu? = nil
 if mode == "dxgi"
   t0 = Time.monotonic
   g = Gpu.new(hwnd, w, h, warp)
+  g.put(r.sheet, Rect.new(0, 0, w, h))
+  g.present([] of Rect)
   g.put(r.sheet, Rect.new(0, 0, w, h))
   g.present([] of Rect)
   puts "DEVICE #{g.driver}, ready and first frame in #{(Time.monotonic - t0).total_milliseconds.round} ms"

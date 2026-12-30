@@ -28,7 +28,7 @@ jobs:
       - shell: pwsh
         run: |
           foreach ($size in 'small', '4k') {
-            foreach ($i in 1..2) {
+            foreach ($i in 1..1) {
               foreach ($mode in 'blt', 'dxgi') {
                 "RUN $mode $size $i"
                 $d0 = (Get-Process dwm | Measure-Object CPU -Sum).Sum
