@@ -23,6 +23,7 @@ lib ::LibBench
   fun GetClipBox(dc : Void*, r : LibWin::RectI*) : Int32
   fun GetSystemMetrics(index : Int32) : Int32
   fun Sleep(ms : UInt32) : Nil
+  fun ChangeDisplaySettingsW(mode : UInt16*, flags : UInt32) : Int32
   fun K32GetProcessMemoryInfo(process : Void*, counters : UInt64*, size : UInt32) : Int32
   fun GetProcessTimes(process : Void*, created : UInt64*, exited : UInt64*, kernel : UInt64*, user : UInt64*) : Int32
 end
@@ -51,6 +52,8 @@ end
 
 class Gpu
   getter driver : String
+  property uploads : Array(Float64) = [] of Float64
+  property presents : Array(Float64) = [] of Float64
   @device : Void*
   @context : Void*
   @chain : Void*
@@ -96,6 +99,7 @@ class Gpu
 
   # That part of the sheet into the back buffer.
   def put(sheet : Sheet, r : Rect) : Nil
+    t0 = Time.monotonic
     box = StaticArray(UInt32, 6).new(0_u32)
     box[0] = r.x.to_u32
     box[1] = r.y.to_u32
@@ -104,6 +108,7 @@ class Gpu
     box[5] = 1_u32
     # ID3D11DeviceContext::UpdateSubresource
     com(Proc(Void*, Void*, UInt32, UInt32*, Void*, UInt32, UInt32, Nil), slot(@context, 48)).call(@context, @back, 0_u32, box.to_unsafe, (sheet.pixels + r.y * sheet.w + r.x).as(Void*), (sheet.w * 4).to_u32, 0_u32)
+    @uploads << (Time.monotonic - t0).total_milliseconds
   end
 
   # Shows the back buffer. Only dirty differs from the last frame, but for what moved by
@@ -123,8 +128,10 @@ class Gpu
       p.scroll = pointerof(sr).as(Void*)
       p.offset = pointerof(by).as(Void*)
     end
+    t0 = Time.monotonic
     # IDXGISwapChain1::Present1, at once
     ok(com(Proc(Void*, UInt32, UInt32, LibD2D::PresentParams*, Int32), slot(@chain, 22)).call(@chain, 0_u32, 0_u32, pointerof(p)), "Present1")
+    @presents << (Time.monotonic - t0).total_milliseconds
   end
 
   def rect(r : Rect) : LibWin::RectI
@@ -207,6 +214,11 @@ def scenario(name : String, hwnd : Void*, r : Renderer, t : Term, gpu : Gpu?, sc
   end
   # CPU: of all threads during the calls that show a frame, in 15.6 ms steps.
   puts "TIME #{name}: draw #{middle(draws)} ms, show #{middle(shows)} ms, worst show #{(shows.max * 100).round / 100} ms, show CPU #{(spent).round / 100} ms"
+  if g = gpu
+    puts "SPLIT #{name}: one upload #{middle(g.uploads)} ms, present #{middle(g.presents)} ms" unless g.uploads.empty?
+    g.uploads.clear
+    g.presents.clear
+  end
 end
 
 # What of the screen differs from the sheet.
@@ -220,12 +232,21 @@ def check(at : String, hwnd : Void*, r : Renderer) : Nil
   LibWin.ReleaseDC(null, dc)
   LibBench.GdiFlush
   off = 0
+  left = w
+  top = h
+  right = low = -1
   h.times do |y|
     w.times do |x|
-      off += 1 if seen.pixels[y * w + x] & 0xFFFFFF != r.sheet.pixels[y * r.sheet.w + x] & 0xFFFFFF
+      next if seen.pixels[y * w + x] & 0xFFFFFF == r.sheet.pixels[y * r.sheet.w + x] & 0xFFFFFF
+      off += 1
+      left = Math.min(left, x)
+      top = Math.min(top, y)
+      right = Math.max(right, x)
+      low = Math.max(low, y)
     end
   end
-  puts "CHECK #{at}: #{off} of #{w * h} pixels on the screen differ from the sheet"
+  where = off == 0 ? "" : ", within #{left},#{top} to #{right},#{low}; first there #{seen.pixels[top * w + left] & 0xFFFFFF} on screen, #{r.sheet.pixels[top * r.sheet.w + left] & 0xFFFFFF} in the sheet"
+  puts "CHECK #{at}: #{off} of #{w * h} pixels on the screen differ from the sheet#{where}"
   seen.close
 end
 
@@ -233,6 +254,13 @@ mode = Program.env("MODE") || "blt"
 size = Program.env("SIZE") || "small"
 warp = Program.env("WARP") == "1"
 memory("start")
+dm = StaticArray(UInt16, 110).new(0_u16)
+# DEVMODEW: dmSize, dmFields = DM_PELSWIDTH | DM_PELSHEIGHT, dmPelsWidth, dmPelsHeight
+dm[34] = 220_u16
+dm[37] = 0x18_u16
+dm[86] = 3840_u16
+dm[88] = 2160_u16
+puts "RESOLUTION 3840x2160: #{LibBench.ChangeDisplaySettingsW(dm.to_unsafe, 0_u32)}"
 cls = wide("STATIC")
 # WS_EX_TOPMOST
 hwnd = LibWin.CreateWindowExW(8_u32, cls.to_unsafe, cls.to_unsafe, WS_POPUP, 0, 0, 100, 100, null, null, null, null)
@@ -249,6 +277,17 @@ dc = LibWin.GetDC(hwnd)
 LibBench.GetClipBox(dc, pointerof(clip))
 LibWin.ReleaseDC(hwnd, dc)
 puts "SIZE #{cols}x#{rows}, #{w}x#{h} px; screen #{LibBench.GetSystemMetrics(0)}x#{LibBench.GetSystemMetrics(1)}; visible #{clip.right - clip.left}x#{clip.bottom - clip.top}"
+# The copy alone, into memory: no screen clips it.
+other = Sheet.new(w, h)
+copies = Array(Float64).new(50) do
+  LibBench.Sleep(17_u32)
+  t0 = Time.monotonic
+  LibBench.BitBlt(other.dc, 0, 0, w, h, r.sheet.dc, 0, 0, 0x00CC0020_u32)
+  LibBench.GdiFlush
+  (Time.monotonic - t0).total_milliseconds
+end
+puts "COPY #{w}x#{h} memory to memory: #{middle(copies)} ms"
+other.close
 t = Term.new(cols, rows)
 frames = [dense(cols, rows, 0), dense(cols, rows, 1)]
 r.copies = [] of Rect
