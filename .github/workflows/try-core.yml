@@ -8,11 +8,10 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { name: A-2022, os: windows-2022, pre: '', v: A }
-          - { name: B-on-A-2025, os: windows-2025, pre: A, v: B }
-          - { name: B-on-A-2022, os: windows-2022, pre: A, v: B }
-          - { name: C, os: windows-2025, pre: '', v: C }
-          - { name: F, os: windows-2025, pre: '', v: F }
+          - { name: final-2025, os: windows-2025, pre: '', v: Z }
+          - { name: final-2022, os: windows-2022, pre: '', v: Z }
+          - { name: F-2025, os: windows-2025, pre: '', v: F }
+          - { name: F-2022, os: windows-2022, pre: '', v: F }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
