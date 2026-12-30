@@ -4,6 +4,7 @@
 
 module iytty/links
 
+import std/slice::{Slice}
 import iytty/cell::{LINK, LINK_AT}
 
 # The longest that browsers and Windows take, in bytes.
@@ -114,8 +115,11 @@ end
 
 # Whether an address may have that byte as it is (RFC 3986).
 def own?(b : UInt8) : Bool
-  letter?(b.to_u32) || one_of?("-._~:/?#[]@!$&'()*+,;=%", b.to_u32)
+  OWN[b.to_i]
 end
+
+@[SafeReach("filled before the first call, then only read")]
+OWN = Slice(Bool).new(256) { |b| letter?(b.to_u32) || one_of?("-._~:/?#[]@!$&'()*+,;=%", b.to_u32) }
 
 def one_of?(ascii : String, cp : UInt32) : Bool
   ascii.bytesize.times { |i| return true if ascii.byte_at(i) == cp }

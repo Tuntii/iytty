@@ -2,6 +2,7 @@
 
 module test/links_test
 
+import std/slice::{Slice}
 import iytty/links::{address, authority, find, Links, ON}
 import iytty/term::{Term, Place, Weblink}
 import test/helper::*
@@ -134,6 +135,24 @@ expect_eq many.of(many.attribute("https://x.y/7")), "https://x.y/7", "one there 
 roomy = Links.new
 2016.times { |i| expect roomy.attribute("https://x.y/#{i + 1000}" + "x" * 2064) != 0, "long address #{i}" }
 expect_eq roomy.attribute("https://x.y/" + "x" * 2068), 0_u32, "no more bytes than 4 MB"
+
+# One that comes in pieces is the same as one that comes whole, in rows that scroll off at once
+# too, and one that is cut off or a colour is none.
+rows = String.build do |io|
+  400.times { |i| io << link("https://x.y/#{i % 9}?a;b", "n#{i}") << " \e]8;id=7;https://a.b/#{i}\a\e[3#{i % 8}mc\e]8;;\a \e]8;;https://no.end\u{18}d\r\n" }
+end
+whole = Term.new(12, 3, 2000)
+feed(whole, rows)
+cut = Term.new(12, 3, 2000)
+rows.each_byte { |b| cut.feed(Slice(UInt8).new(1, b)) }
+expect_eq all(whole), all(cut), "the text around links"
+{0, 5, 200, 399}.each do |i|
+  12.times do |x|
+    p = Place.new(i.to_i64, x)
+    expect_eq leads(whole.link(p)), leads(cut.link(p)), "row #{i}, column #{x}, whole or in pieces"
+  end
+end
+expect_eq leads(whole.link(Place.new(7_i64, 1))), {"https://x.y/7?a;b", true}, "in a row that scrolled off at once"
 
 # A link that a program never ended is not looked at in full.
 t = Term.new(100, 3, 5000)
