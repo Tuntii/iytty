@@ -20,8 +20,8 @@ jobs:
         with: { fetch-depth: 0 }
       - shell: powershell
         run: |
-          curl.exe -fsSL --retry 5 -o iytty_new.exe https://github.com/Tuntii/iytty/releases/download/v0.26.0/iytty.exe
-          if ((Get-FileHash iytty_new.exe).Hash -ne 'd64403ffe515dd71fcad3d6e0cda64b75e612a12ef5999d3e17f192207905a68') { throw 'not v0.26.0' }
+          curl.exe -fsSL --retry 5 -o iytty_new.exe https://github.com/Tuntii/iytty/releases/download/v0.26.1/iytty.exe
+          if ((Get-FileHash iytty_new.exe).Hash -ne '88a8572cf551bdf9ab919a13508fcd254b3200263be97fbeb8330037d7b6f617') { throw 'not v0.26.1' }
           ./shots/site.ps1 ${{ matrix.part }}
       - if: always()
         uses: actions/upload-artifact@v7
