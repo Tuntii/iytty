@@ -10,12 +10,13 @@ import std/static_array
 import std/text
 import std/time::{Time}
 import github.com/tuntii/kilim/kilim/win32::{com, from_wide, null, wide}
-import iytty/update::{newer?, rank, released, sum}
+import iytty/update::{newer?, of?, rank, released, sum}
 import iytty/win/store::{SYSTEM}
 import iytty/win/version::{say, version}
 
 @[Link("kernel32")]
 lib ::LibUpdate
+  fun CreateHardLinkW(name : UInt16*, of : UInt16*, security : Void*) : Int32
   fun CreateMutexW(security : Void*, own : Int32, name : UInt16*) : Void*
   fun GetFileAttributesExW(path : UInt16*, level : Int32, data : UInt32*) : Int32
   fun GetSystemTimeAsFileTime(time : UInt64*) : Void
@@ -44,6 +45,11 @@ LARGEST = 32_000_000
 LONGEST = 600_000.0
 # CreateFileW's and FindFirstFileW's answer when they have none.
 NO_FILE = 0xFFFFFFFFFFFFFFFF_u64
+# ERROR_ACCESS_DENIED, ERROR_WRITE_PROTECT
+CLOSED = [5, 19]
+ERROR_ALREADY_EXISTS = 183
+# ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+HELD = [5, 32, 33]
 
 # What it said last, whose time is that of the last look; nil without a folder for it.
 def notes : String?
@@ -58,15 +64,27 @@ def own : String
   from_wide(room.to_unsafe)
 end
 
-def write(path : String, all : Slice(UInt8)) : Bool
+# Again while another program has the file open, as those that look for viruses do with a new one:
+# up to 25 s. The block's answer and this one: Windows' error, or 0.
+def patient(& : -> Int32) : Int32
+  error = 0
+  8.times do |i|
+    error = yield
+    return error unless HELD.includes?(error)
+    LibStore.Sleep(100_u32 << i)
+  end
+  error
+end
+
+# Windows' error, or 0.
+def write(path : String, all : Slice(UInt8)) : Int32
   # GENERIC_WRITE, CREATE_ALWAYS
   f = LibC.CreateFileW(wide(path).to_unsafe, 1073741824, 0, nil, 2, 0, null)
-  return false if f.address == NO_FILE
+  return LibC.GetLastError if f.address == NO_FILE
   n = 0
-  ok = LibC.WriteFile(f, all.to_unsafe.as(Void*), all.size, pointerof(n), null) != 0 && n == all.size
-  ok = LibStore.FlushFileBuffers(f) != 0 && ok
+  error = LibC.WriteFile(f, all.to_unsafe.as(Void*), all.size, pointerof(n), null) != 0 && LibStore.FlushFileBuffers(f) != 0 ? 0 : LibC.GetLastError
   LibC.CloseHandle(f)
-  ok
+  error
 end
 
 def start(line : String, flags : Int32) : Void*?
@@ -231,6 +249,8 @@ end
 
 # Takes away what earlier updates left. That of a window which still runs stays.
 def sweep(path : String) : Nil
+  # Of one that was stopped.
+  LibC.DeleteFileW(wide("#{path}.new").to_unsafe)
   folder = path[0, path.bytesize - path.split("\\")[-1].bytesize]
   # As `Store#themes`.
   entry = Slice(UInt16).new(296, 0_u16)
@@ -245,7 +265,11 @@ end
 
 # Whether it runs here at all: something may keep it from that, and then the old one is better.
 def runs?(path : String) : Bool
-  p = start("\"#{path}\" --version", 0)
+  p = nil.as(Void*?)
+  patient do
+    p = start("\"#{path}\" --version", 0)
+    p ? 0 : LibC.GetLastError
+  end
   return false unless p
   code = 1
   LibDriver.GetExitCodeProcess(p, pointerof(code)) if LibDriver.WaitForSingleObject(p, 30_000) == 0
@@ -253,13 +277,30 @@ def runs?(path : String) : Bool
   code == 0
 end
 
-# Windows writes over no program that runs, but gives it another name.
+# Windows writes over no program that runs, unless its file has a second name. So it gets one, and
+# the new file takes the first in one step: whenever the power goes, there is an iytty.exe.
 def swap(path : String, fresh : String, mine : String) : Bool
   now = wide(path)
+  new = wide(fresh)
   old = wide("#{path}.#{mine}.old")
-  return false if LibStore.MoveFileExW(now.to_unsafe, old.to_unsafe, 1_u32) == 0
-  # MOVEFILE_WRITE_THROUGH
-  return true if LibStore.MoveFileExW(wide(fresh).to_unsafe, now.to_unsafe, 8_u32) != 0
+  linked = false
+  # A window of an earlier iytty may still have a name that `sweep` could not take away.
+  10.times do |i|
+    old = wide("#{path}.#{mine}-#{i}.old") if i > 0
+    linked = LibUpdate.CreateHardLinkW(old.to_unsafe, now.to_unsafe, null) != 0
+    break if linked || LibC.GetLastError != ERROR_ALREADY_EXISTS
+  end
+  # MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
+  over = -> { LibStore.MoveFileExW(new.to_unsafe, now.to_unsafe, 9_u32) != 0 ? 0 : LibC.GetLastError }
+  if linked
+    return true if patient { over.call } == 0
+    LibC.DeleteFileW(old.to_unsafe)
+    return false
+  end
+  # shortcut: no second names on FAT and exFAT, such as on a USB stick, so there it takes two steps;
+  # a third file that puts it right would be needed to do better.
+  return false if patient { LibStore.MoveFileExW(now.to_unsafe, old.to_unsafe, 9_u32) != 0 ? 0 : LibC.GetLastError } != 0
+  return true if patient { over.call } == 0
   LibStore.MoveFileExW(old.to_unsafe, now.to_unsafe, 8_u32)
   false
 end
@@ -270,38 +311,41 @@ def renew : Tuple(Int32, String)
   return {FAILED, "iytty #{mine} is no release, so there is no newer one"} unless rank(mine)
   # One at a time; it goes with this process.
   LibUpdate.CreateMutexW(null, 0, wide("Local\\iytty-update").to_unsafe)
-  # ERROR_ALREADY_EXISTS
-  return {OFFLINE, "Another iytty looks for a new one just now"} if LibC.GetLastError == 183
+  return {OFFLINE, "Another iytty looks for a new one just now"} if LibC.GetLastError == ERROR_ALREADY_EXISTS
   path = own
   sweep(path)
   web = Web.new
   status, to, _ = web.get("#{FROM}latest", false, 1_000_000)
-  return {OFFLINE, "GitHub does not answer"} if status == 0
+  # Neither when it has had too many questions (429) or trouble of its own.
+  return {OFFLINE, "GitHub does not answer"} unless status >= 300 && status < 400
   there = released(to)
   return {FAILED, "GitHub does not say which iytty is the newest"} unless there
   return {NOTHING, "iytty #{mine} is the newest"} unless newer?(mine, there)
   fresh = "#{path}.new"
-  unless write(fresh, Slice(UInt8).new(0, 0_u8))
+  if CLOSED.includes?(write(fresh, Slice(UInt8).new(0, 0_u8)))
     return {THERE, "iytty #{there} is out, but iytty cannot change its own file here: github.com/Tuntii/iytty/releases"}
   end
   wrong = nil.as(String?)
-  _, _, line = web.get("#{FROM}download/v#{there}/iytty.exe.sha256", true, 4096)
-  _, _, all = web.get("#{FROM}download/v#{there}/iytty.exe", true, LARGEST)
+  answer, _, line = web.get("#{FROM}download/v#{there}/iytty.exe.sha256", true, 4096)
+  answer, _, all = web.get("#{FROM}download/v#{there}/iytty.exe", true, LARGEST) if answer == 200
   want = line ? sum(String.new(line)) : nil
-  if want.nil? || all.nil?
+  if answer != 200 || want.nil? || all.nil?
     wrong = "iytty #{there} is out, but could not be downloaded"
   elsif hash(all) != want
     wrong = "iytty #{there} is out, but the download was damaged"
-  elsif !write(fresh, all)
+  elsif !of?(all, there)
+    wrong = "iytty #{there} is out, but another version came"
+  elsif patient { write(fresh, all) } != 0
     wrong = "iytty #{there} is out, but there is no room for it"
   elsif !runs?(fresh)
     wrong = "iytty #{there} is out, but Windows does not run it"
   elsif !swap(path, fresh, mine)
-    wrong = "iytty #{there} is out, but iytty.exe is in use"
+    wrong = "iytty #{there} is out, but another program has iytty.exe open"
   end
   if wrong
     LibC.DeleteFileW(wide(fresh).to_unsafe)
-    return {FAILED, wrong}
+    # A release without these files stays so; else it is tried again in an hour.
+    return {answer == 200 || answer == 404 ? FAILED : OFFLINE, wrong}
   end
   {READY, "iytty #{there} is here: the next window you open is the new one"}
 end

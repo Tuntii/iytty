@@ -25,7 +25,7 @@ window says what the new one is.
 | `%APPDATA%\iytty\themes\`*name*`.txt` | Your own themes. |
 | `%APPDATA%\iytty\crash.txt` | What went wrong when iytty itself did, the last time. What it says and how may change. |
 | `%APPDATA%\iytty\update.txt` | What came of the last look for a new version. |
-| `iytty.exe.`*version*`.old` | Beside `iytty.exe` after an update, the one before. The next look for a new version deletes it. |
+| `iytty.exe.`*version*`.old` | Beside `iytty.exe` after an update, the one before. The next look for a new version deletes it. `iytty.exe.new` is there while one comes. |
 
 iytty keeps nothing anywhere else, nor in the registry.
 
