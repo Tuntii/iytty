@@ -4,7 +4,7 @@ on: { push: { branches: [try/gece-c] } }
 permissions: { contents: read }
 jobs:
   old:
-    strategy: { fail-fast: false, matrix: { program: [cmd, powershell, far] } }
+    strategy: { fail-fast: false, matrix: { program: [far] } }
     runs-on: windows-2025
     timeout-minutes: 6
     steps:

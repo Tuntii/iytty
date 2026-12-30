@@ -82,7 +82,7 @@ try {
       Send-Text 'Get-Proc'; Key 0x0F; Start-Sleep -Milliseconds 800; Check 'Tab completes' ((Last) -match 'Get-Process$'); [K]::Chord('c', $false, $true, $false); Start-Sleep -Milliseconds 500
       [K]::Chord('r', $false, $true, $false); Start-Sleep -Milliseconds 400; Send-Text 'RawUI'; Start-Sleep -Milliseconds 500; Check 'Ctrl+R looks back' (Until 'bck-i-search: RawUI'); Show; Key 1; Send-Text 'exit'; Enter; Check 'and out' (Until '\n>\s*$') }
     'far' {
-      curl.exe -fsSL --retry 5 -o f.7z ; 7z x -y -ofar f.7z | Out-Null; 'aaa', 'bbb' | ForEach-Object { New-Item "$_$tr.txt" -Value "one$_" | Out-Null }
+      curl.exe -fsSL --retry 5 -o f.7z https://github.com/FarGroup/FarManager/releases/download/ci/v3.0.6773.5107/Far_3.0.6773.5107_x64_20261230_323af61.7z; 7z x -y -ofar f.7z | Out-Null; 'aaa', 'bbb' | ForEach-Object { New-Item "$_$tr.txt" -Value "one$_" | Out-Null }
       Send-Text 'echo before'; Enter; Send-Text 'far\far.exe -s . .'.Replace(' -s . .', ''); Enter; Check 'it starts' (Until '1\S* *(Help|Left)' 20); Start-Sleep 2; Show
       Send-Text "echo $tr"; Start-Sleep -Milliseconds 400; Check 'its command line' (Until "echo $tr"); Enter; Start-Sleep 1; Check 'a command runs' (Until 'Help'); [K]::Chord('o', $false, $true, $false); Start-Sleep 1; Show; [K]::Chord('o', $false, $true, $false); Start-Sleep 1
       [K]::Size($h, 700, 420); Start-Sleep 2; Show; Check 'a smaller window' (Until 'Help'); [K]::Size($h, 950, 620); Start-Sleep 2; Show
