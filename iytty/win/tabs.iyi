@@ -1,7 +1,7 @@
 # The consoles of one window, each with a program of its own, answered by turns on one
 # thread: the one in front first.
 
-@[Unsafe("hands the handles that the window waits for to Windows")]
+@[Unsafe("hands the handles that the window waits for to Windows, and silences their bell")]
 module iytty/win/tabs
 
 import std/enumerable
@@ -10,12 +10,13 @@ import std/time::{Time}
 import github.com/tuntii/kilim/kilim/win32::{null}
 import iytty/mood::{Mark}
 import iytty/panes::{Panes}
+import iytty/win/driver::{Driver}
 import iytty/win/host::{Host}
 import iytty/win/view::{View}
 
-# How many there may be: Windows waits for 63 things at once, which are two for each, the
-# window's timer and the settings' folder.
-pub MOST = 30
+# How many there may be: more than a window can show at once, and each has a program and a
+# scrollback of its own.
+pub MOST = 100
 # How long, in ms, the ones behind are answered in a round, all together: a flood there must
 # not keep the front one waiting.
 BEHIND_MS = 2.0
@@ -174,16 +175,20 @@ pub class Tabs
     @closing = @closing.reject { |h| h.closed? } if closing?
   end
 
-  # What wakes the window: first the programs iytty was started for, one for each of `all`,
-  # then the timer and the calls of all consoles, and last the settings' folder, if any.
+  # What wakes the window: the timer, the bell of all consoles, which their calls and their
+  # programs' ends ring, and last the settings' folder, if any.
   pub def waits(timer : Void*, folder : Void*? = nil) : Array(Void*)
     @waits.clear
-    @all.each { |h| @waits << h.process }
     @waits << timer
-    @all.each { |h| @waits << h.event unless h.ended }
-    @closing.each { |h| @waits << h.event unless h.ended }
+    @waits << Driver.bell
     @waits << folder if folder
     @waits
+  end
+
+  # Silences the bell. True if it rang for something not seen to yet: then nobody may sleep.
+  pub def rung? : Bool
+    LibDriver.ResetEvent(Driver.bell)
+    @all.any? { |h| h.called? || h.exited? } || @closing.any? { |h| h.called? }
   end
 
   @closing : Array(Host)
