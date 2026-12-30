@@ -1,10 +1,19 @@
-# Not to be merged. Programs of every day in the released v0.27.0.
+# Not to be merged. Drawn step by step against drawn anew, in the released v0.27.0.
 name: try gece c
 on: { push: { branches: [try/gece-c] } }
 permissions: { contents: read }
 jobs:
-  daily:
-    strategy: { fail-fast: false, matrix: { program: [python, node, nvim, edit, git] } }
+  paint:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: usual, looks: 'cursor-shape = block' }
+          - { name: tight, looks: 'line-height = 0.8' }
+          - { name: large, looks: 'line-height = 1.3; font-size = 10.5; cursor-shape = bar' }
+          - { name: clear, looks: 'background-opacity = 0.6; cursor-shape = underline' }
+          - { name: card, looks: 'pane-style = card', split: '-Split' }
+          - { name: panes, looks: 'line-height = 0.8; pane-unfocused-opacity = 0.5', split: '-Split' }
     runs-on: windows-2025
     timeout-minutes: 6
     steps:
@@ -12,4 +21,7 @@ jobs:
       - shell: powershell
         run: |
           curl.exe -fsSL --retry 5 -o iytty.exe https://github.com/Tuntii/iytty/releases/download/v0.27.0/iytty.exe
-          ./tools/daily.ps1 -Exe "$PWD\iytty.exe" -Program ${{ matrix.program }}
+          ./tools/paint.ps1 -Exe "$PWD\iytty.exe" -Name ${{ matrix.name }} -Looks '${{ matrix.looks }}' ${{ matrix.split }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: 'paint-${{ matrix.name }}', path: 'C:/Users/runneradmin/AppData/Local/Temp/iytty-paint/pics', if-no-files-found: ignore }
