@@ -84,7 +84,6 @@ pub class Renderer
   getter pad_low : Int32 = 0
   # The frame.
   getter sheet : Sheet
-  getter names : Names
   # The bar above the text, and that below it. There is none until it has a tab's label.
   getter bar : Bar
   # The room between panes.

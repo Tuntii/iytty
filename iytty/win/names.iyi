@@ -36,17 +36,6 @@ ETO_GLYPH_INDEX = 0x10_u32
 SHAPED = 0x250
 
 pub class Names
-  getter spent : Array(Int64) = Array(Int64).new(8, 0_i64)
-  getter widest : Int32 = 0
-  @last : Int64 = 0_i64
-
-  def lap(i : Int32) : Nil
-    now = 0_i64
-    LibGlyphs.QueryPerformanceCounter(pointerof(now))
-    @spent[i] += now - @last if i >= 0
-    @last = now
-  end
-
   # In points, for a display of that DPI.
   def initialize(@face : String, points : Float64, dpi : UInt32)
     @high = (points * dpi / 72).round.to_i
@@ -105,32 +94,25 @@ pub class Names
       @sheet = Sheet.new(n, @high * 2)
       ready
     end
-    lap(-1)
-    @widest = Math.max(@widest, n)
     r = LibWin::RectI.new
     r.right = n
     r.bottom = @sheet.h
     # In white on black each pixel is as light as it is covered.
     (@sheet.w * @sheet.h).times { |i| @sheet.pixels[i] = 0_u32 }
-    lap(0)
     g = glyphs(s)
     size = g ? extent(g) : LibWin::Point.new
-    lap(1)
     if g && size.x <= n
       LibNames.ExtTextOutW(@sheet.dc, 0, (@sheet.h - size.y) // 2, ETO_GLYPH_INDEX, Pointer(LibWin::RectI).new(0_u64), g.to_unsafe, g.size.to_u32, Pointer(Int32).new(0_u64))
     else
       LibNames.DrawTextW(@sheet.dc, wide(s).to_unsafe, -1, pointerof(r), LINE | DT_END_ELLIPSIS)
     end
-    lap(2)
     LibGlyphs.GdiFlush
-    lap(3)
     left = x.round.to_i
     top = y.round.to_i - @high
     @sheet.h.times do |row|
       from = @sheet.pixels + row * @sheet.w
       Math.min(n, @sheet.w).times { |i| c.put(left + i, top + row, from[i] & 0xFF, colour) }
     end
-    lap(4)
   end
 
   @high : Int32
