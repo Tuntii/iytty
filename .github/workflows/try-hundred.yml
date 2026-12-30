@@ -1,35 +1,15 @@
-# Not to be merged. What is WSL's own limit, and #136 on Windows 11 without real keys.
+# Not to be merged.
 name: try hundred
 on: { push: { branches: [try/hundred] } }
-permissions: { contents: read, actions: read }
+permissions: { contents: read }
 jobs:
-  wsl:
-    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022], what: [alone, iytty-64, iytty-100] } }
+  codepage:
+    strategy: { fail-fast: false, matrix: { os: [windows-11-arm, windows-2025, windows-2022] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - shell: powershell
-        env: { GH_TOKEN: "${{ github.token }}", WHAT: "${{ matrix.what }}" }
         run: |
-          if ($env:WHAT -eq 'alone') { ./tools/many-wsl.ps1; exit 0 }
-          gh run download 52842697795 -R Tuntii/iytty -n try-hundred-iytty -D new; if ($LASTEXITCODE) { exit 1 }
-          ./tools/shells.ps1 -Exe "$PWD\new\iytty.exe" -Shell wsl -Panes $env:WHAT.Split('-')[1]
-  eleven:
-    strategy: { fail-fast: false, matrix: { name: [v0262, pr136] } }
-    runs-on: windows-11-arm
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - shell: powershell
-        env: { GH_TOKEN: "${{ github.token }}", NAME: "${{ matrix.name }}" }
-        run: |
-          gh run download 52842697795 -R Tuntii/iytty -n try-hundred-iytty -D new; if ($LASTEXITCODE) { exit 1 }
-          curl.exe -fsSL --retry 5 -o v0262.exe https://github.com/Tuntii/iytty/releases/download/v0.26.2/iytty.exe
-          $exe, $tabs = if ($env:NAME -eq 'v0262') { "$PWD\v0262.exe", 0 } else { "$PWD\new\iytty.exe", 99 }
-          ./tools/looks.ps1 -Exe $exe -Name $env:NAME -Tabs $tabs
-          Copy-Item "$env:TEMP\iytty-looks\pics" . -Recurse
-          if (Select-String -Quiet 'ERROR' "$env:TEMP\iytty-looks\*.log") { exit 1 }
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with: { name: "eleven-${{ matrix.name }}", path: pics, if-no-files-found: ignore }
+          curl.exe -fsSL --retry 5 -o iytty.exe https://github.com/Tuntii/iytty/releases/download/v0.26.2/iytty.exe
+          ./tools/codepage.ps1 -Exe "$PWD\iytty.exe"
