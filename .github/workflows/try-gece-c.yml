@@ -4,9 +4,9 @@ on: { push: { branches: [try/gece-c] } }
 permissions: { contents: read }
 jobs:
   linux:
-    strategy: { fail-fast: false, matrix: { program: [tmux, ssh, flood] } }
+    strategy: { fail-fast: false, matrix: { program: [flood] } }
     runs-on: windows-2025
-    timeout-minutes: 6
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v7
       - shell: powershell
@@ -15,5 +15,8 @@ jobs:
           curl.exe -fsSL --retry 5 --retry-all-errors -o a.tgz https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.1-x86_64.tar.gz
           wsl.exe --import night "$PWD\linux" "$PWD\a.tgz" --version 1 | Out-Null
           cmd /c "wsl.exe -d night -- sh tools/night.sh 2>&1" | ForEach-Object { "     $_" }
-          if ('${{ matrix.program }}' -eq 'ssh') { Start-Process wsl.exe -ArgumentList '-d night -- /usr/sbin/sshd -D -p 2222' -WindowStyle Hidden; Start-Sleep 2 }
+          $env:APPDATA = "$env:TEMP\w"; New-Item -ItemType Directory -Force "$env:APPDATA\iytty" | Out-Null; "updates = off`nconfirm-close = off" | Out-File -Encoding ascii "$env:APPDATA\iytty\settings.txt"
+          foreach ($t in @('conhost', "$env:SystemRoot\System32\conhost.exe"), @('iytty', "$PWD\iytty.exe"), @('conhost', "$env:SystemRoot\System32\conhost.exe"), @('iytty', "$PWD\iytty.exe")) {
+            $c = [Diagnostics.Stopwatch]::StartNew(); $p = Start-Process $t[1] -ArgumentList 'wsl.exe -d night -- seq 1 300000' -PassThru; [void]$p.WaitForExit(30000); "     $($t[0]): 300000 lines in $($c.ElapsedMilliseconds) ms, ended $($p.HasExited)"; if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          }
           ./tools/daily.ps1 -Exe "$PWD\iytty.exe" -Program ${{ matrix.program }}

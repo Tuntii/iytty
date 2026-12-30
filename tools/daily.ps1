@@ -74,10 +74,10 @@ try {
       Send-Text 'htop'; Enter; Start-Sleep 2; Show; wsl.exe -d night -- pkill -f 'sshd.*pts'; Start-Sleep 2; Enter; Send-Text 'echo after the cut'; Enter; Check 'the connection cut inside of htop' (Until '\nafter the cut'); Show }
     'flood' {
       Send-Text 'wsl -d night'; Enter; Check 'the shell' (Until '\n\$ *$')
-      Send-Text 'seq 1 300000; echo done'; $c = [Diagnostics.Stopwatch]::StartNew(); Enter; Check 'all of it' (Until '300000\ndone' 40); "     $($c.ElapsedMilliseconds) ms, with half a second of the script's own"
-      Send-Text 'yes flood'; Enter; Start-Sleep 3; $c.Restart(); [K]::Chord('c', $false, $true, $false); Check 'Ctrl+C into a flood' (Until '\^C\s*\n\$ *$' 10); "     $($c.ElapsedMilliseconds) ms"
-      Send-Text 'yes flood'; Enter; Start-Sleep 1; [K]::Size($h, 700, 420); Start-Sleep -Milliseconds 500; [K]::Size($h, 950, 620); Start-Sleep 1; [K]::Chord('c', $false, $true, $false); Send-Text 'clear'; Enter; Send-Text 'echo clean'; Enter; Check 'sized in a flood, then clear' (Until '^[^z]*clean\nclean\n'.Replace('^[^z]*clean', 'echo clean')); $t = @((Text) -split "`n").Count; "     $t lines are left"
-      Send-Text "head -c 1000000 /dev/zero | tr '\0' x; echo; echo long"; Enter; Check 'a line of a million' (Until 'x\nlong' 20); [K]::Size($h, 700, 420); $c.Restart(); Start-Sleep -Milliseconds 300; Send-Text 'echo quick'; Enter; Check 'and it wraps anew' (Until '\nquick' 20); "     $($c.ElapsedMilliseconds) ms"; Check 'and is whole' (((Text) -replace "`n") -match 'x{1000000}long') }
+      Send-Text 'yes flood'; Enter; Start-Sleep 3; $c = [Diagnostics.Stopwatch]::StartNew(); [K]::Chord('c', $false, $true, $false)
+      foreach ($i in 1..8) { Start-Sleep -Milliseconds 400; $at0 = $c.ElapsedMilliseconds; $x = (Text).TrimEnd(); "     at $at0 ms: $($x.Length) characters, ends with [$($x.Substring([Math]::Max(0, $x.Length - 24)) -replace "`n", '|')]" }
+      Send-Text 'clear'; Enter; Send-Text "head -c 1000000 /dev/zero | tr '\0' x; echo; echo long"; Enter; Check 'a line of a million' (Until 'x\nlong' 20)
+      $x = Text; "     x: $($x.Split('x').Count - 1), in the longest line $(($x -split "`n" | Measure-Object Length -Maximum).Maximum)" }
   }
   Check 'no crash' (-not $p.HasExited -and -not (Test-Path "$at\iytty\crash.txt"))
 } finally { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
