@@ -14,7 +14,7 @@ module test/tabs_test
   @[Link("kernel32")]
   lib ::LibCount
     fun GetProcessHandleCount(process : Void*, count : UInt32*) : Int32
-    fun WaitForMultipleObjects(count : UInt32, handles : Void*, all : Int32, ms : Int32) : UInt32
+    fun WaitForMultipleObjects(count : Int32, handles : Void*, all : Int32, ms : Int32) : Int32
   end
 
   def start(command : String, folder : String? = nil) : Host
@@ -231,7 +231,7 @@ module test/tabs_test
     handles = tabs.waits(timer)
     # Without the timer, the first of them.
     return false if tabs.rung?
-    LibCount.WaitForMultipleObjects((handles.size - 1).to_u32, (handles.to_unsafe + 1).as(Void*), 0, 5000) == 258_u32
+    LibCount.WaitForMultipleObjects(handles.size - 1, (handles.to_unsafe + 1).as(Void*), 0, 5000) == 258
   end
   def woken(tabs : Tabs, timer : Void*, what : String, done : -> Bool) : Nil
     t0 = Time.monotonic
