@@ -1,0 +1,38 @@
+name: try gpu
+on: { push: { branches: [try/sw-gpu] } }
+permissions: { contents: read }
+jobs:
+  gpu:
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - shell: pwsh
+        run: |
+          foreach ($i in 1..5) { try { irm -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/iyilang/iyi/v0.22.0/install.ps1 | iex; break } catch { if ($i -eq 5) { throw }; Start-Sleep 20 } }
+          "$env:LOCALAPPDATA\Programs\iyi\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - shell: pwsh
+        run: |
+          iyi build --release bench/d3d.iyi -o d3d.exe
+          if ($LASTEXITCODE) { throw 'build' }
+      - shell: powershell
+        run: |
+          try { Set-DisplayResolution -Width 3840 -Height 2160 -Force } catch { "no 3840x2160: $_" }
+          Get-CimInstance Win32_VideoController | ForEach-Object { "VIDEO $($_.Name) $($_.CurrentHorizontalResolution)x$($_.CurrentVerticalResolution)" }
+      - shell: pwsh
+        run: |
+          foreach ($size in 'small', '4k') {
+            foreach ($i in 1..3) {
+              foreach ($mode in 'blt', 'dxgi') {
+                "RUN $mode $size $i"
+                $d0 = (Get-Process dwm | Measure-Object CPU -Sum).Sum
+                & ./d3d.exe $mode $size
+                "EXIT $LASTEXITCODE"
+                $d1 = (Get-Process dwm | Measure-Object CPU -Sum).Sum
+                "DWM CPU $mode $size $([math]::Round($d1 - $d0, 2)) s"
+              }
+            }
+          }
+          'RUN dxgi small warp'
+          & ./d3d.exe dxgi small warp

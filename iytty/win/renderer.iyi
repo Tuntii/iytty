@@ -84,6 +84,8 @@ pub class Renderer
   getter pad_low : Int32 = 0
   # The frame.
   getter sheet : Sheet
+  # Trial: what copy() would have put into the window goes here instead.
+  property copies : Array(Rect)? = nil
   # The bar above the text, and that below it. There is none until it has a tab's label.
   getter bar : Bar
   # The room between panes.
@@ -618,6 +620,11 @@ pub class Renderer
   end
 
   def copy(x : Int32, y : Int32, w : Int32, h : Int32) : Nil
+    list = @copies
+    if list
+      list << Rect.new(x, y, w, h)
+      return
+    end
     e = @edge_size
     edged = @edges > 0 && (x < e || y < e || x + w > @sheet.w - e || y + h > @sheet.h - e)
     # The window's line and corners are in the frame only for this, or they would be drawn on

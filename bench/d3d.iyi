@@ -1,0 +1,289 @@
+# Trial: the frame the CPU draws, put into the window by BitBlt or by a Direct3D 11 flip
+# swap chain. Run: d3d <blt|dxgi> <small|4k> [hardware|warp]. Windows only.
+
+@[Unsafe("opens a window and calls Direct3D through raw pointers")]
+module bench/d3d
+
+import std/float
+import std/math::{Math}
+import std/slice::{Bytes}
+import std/time::{Time}
+import github.com/tuntii/kilim/kilim/win32::*
+import iytty/panes::{Rect}
+import iytty/term::{Term}
+import iytty/win/font::{Sheet}
+import iytty/win/renderer::{Renderer}
+
+@[Link("gdi32")]
+@[Link("user32")]
+@[Link("kernel32")]
+lib ::LibBench
+  fun BitBlt(to : Void*, x : Int32, y : Int32, w : Int32, h : Int32, from : Void*, from_x : Int32, from_y : Int32, how : UInt32) : Int32
+  fun GdiFlush : Int32
+  fun GetClipBox(dc : Void*, r : LibWin::RectI*) : Int32
+  fun GetSystemMetrics(index : Int32) : Int32
+  fun Sleep(ms : UInt32) : Nil
+  fun K32GetProcessMemoryInfo(process : Void*, counters : UInt64*, size : UInt32) : Int32
+  fun GetProcessTimes(process : Void*, created : UInt64*, exited : UInt64*, kernel : UInt64*, user : UInt64*) : Int32
+end
+
+def me : Void*
+  Pointer(Void).new(0xFFFF_FFFF_FFFF_FFFF_u64)
+end
+
+def memory(at : String) : Nil
+  m = StaticArray(UInt64, 10).new(0_u64)
+  m[0] = 80_u64
+  LibBench.K32GetProcessMemoryInfo(me, m.to_unsafe, 80_u32)
+  puts "MEM #{at}: private #{m[9] // 1024} KB, working set #{m[2] // 1024} KB"
+end
+
+# The process's CPU time so far, ms.
+def cpu : Float64
+  a = b = k = u = 0_u64
+  LibBench.GetProcessTimes(me, pointerof(a), pointerof(b), pointerof(k), pointerof(u))
+  (k + u).to_f64 / 10_000
+end
+
+def ok(hr : Int32, what : String) : Nil
+  raise "#{what}: #{hr}" if hr < 0
+end
+
+class Gpu
+  getter driver : String
+  @device : Void*
+  @context : Void*
+  @chain : Void*
+  @back : Void*
+
+  def initialize(hwnd : Void*, w : Int32, h : Int32, warp : Bool)
+    @device = @context = @chain = @back = null
+    level = 0_u32
+    # D3D11_CREATE_DEVICE_SINGLETHREADED | PREVENT_INTERNAL_THREADING_OPTIMIZATIONS | BGRA_SUPPORT
+    flags = 0x29_u32
+    hr = warp ? -1 : LibD3D11.D3D11CreateDevice(null, 1_u32, null, flags, Pointer(UInt32).new(0_u64), 0_u32, 7_u32, pointerof(@device), pointerof(level), pointerof(@context))
+    @driver = "hardware"
+    if hr < 0
+      ok(LibD3D11.D3D11CreateDevice(null, 5_u32, null, flags, Pointer(UInt32).new(0_u64), 0_u32, 7_u32, pointerof(@device), pointerof(level), pointerof(@context)), "D3D11CreateDevice")
+      @driver = "WARP"
+    end
+    @driver += " level #{level}"
+    iid = guid(0x54ec77fa_u32, 0x1377_u16, 0x44e6_u16, StaticArray[0x8c_u8, 0x32_u8, 0x88_u8, 0xfd_u8, 0x5f_u8, 0x44_u8, 0xc8_u8, 0x4c_u8])
+    dxgi = adapter = factory = null
+    # IUnknown::QueryInterface, IDXGIDevice::GetAdapter, IDXGIObject::GetParent
+    ok(com(Proc(Void*, LibD2D::Guid*, Void**, Int32), slot(@device, 0)).call(@device, pointerof(iid), pointerof(dxgi)), "IDXGIDevice")
+    ok(com(Proc(Void*, Void**, Int32), slot(dxgi, 7)).call(dxgi, pointerof(adapter)), "GetAdapter")
+    iid2 = guid(0x50c83a1c_u32, 0xe072_u16, 0x4c48_u16, StaticArray[0x87_u8, 0xb0_u8, 0x36_u8, 0x30_u8, 0xfa_u8, 0x36_u8, 0xa6_u8, 0xd0_u8])
+    ok(com(Proc(Void*, LibD2D::Guid*, Void**, Int32), slot(adapter, 6)).call(adapter, pointerof(iid2), pointerof(factory)), "IDXGIFactory2")
+    d = LibD2D::SwapChainDesc1.new
+    d.width = w.to_u32
+    d.height = h.to_u32
+    d.format = 87_u32      # B8G8R8A8_UNORM, as the sheet
+    d.sample_count = 1_u32
+    d.usage = 0x20_u32     # DXGI_USAGE_RENDER_TARGET_OUTPUT
+    d.buffer_count = 2_u32
+    d.scaling = 1_u32      # DXGI_SCALING_NONE
+    d.swap_effect = 3_u32  # DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL
+    # IDXGIFactory2::CreateSwapChainForHwnd
+    ok(com(Proc(Void*, Void*, Void*, LibD2D::SwapChainDesc1*, Void*, Void*, Void**, Int32), slot(factory, 15)).call(factory, @device, hwnd, pointerof(d), null, null, pointerof(@chain)), "CreateSwapChainForHwnd")
+    tex = guid(0x6f15aaf2_u32, 0xd208_u16, 0x4e89_u16, StaticArray[0x9a_u8, 0xb4_u8, 0x48_u8, 0x95_u8, 0x35_u8, 0xd3_u8, 0x4f_u8, 0x9c_u8])
+    # IDXGISwapChain::GetBuffer: in Direct3D 11 buffer 0 is always the one to draw to.
+    ok(com(Proc(Void*, UInt32, LibD2D::Guid*, Void**, Int32), slot(@chain, 9)).call(@chain, 0_u32, pointerof(tex), pointerof(@back)), "GetBuffer")
+    release(factory)
+    release(adapter)
+    release(dxgi)
+  end
+
+  # That part of the sheet into the back buffer.
+  def put(sheet : Sheet, r : Rect) : Nil
+    box = StaticArray(UInt32, 6).new(0_u32)
+    box[0] = r.x.to_u32
+    box[1] = r.y.to_u32
+    box[3] = (r.x + r.w).to_u32
+    box[4] = (r.y + r.h).to_u32
+    box[5] = 1_u32
+    # ID3D11DeviceContext::UpdateSubresource
+    com(Proc(Void*, Void*, UInt32, UInt32*, Void*, UInt32, UInt32, Nil), slot(@context, 48)).call(@context, @back, 0_u32, box.to_unsafe, (sheet.pixels + r.y * sheet.w + r.x).as(Void*), (sheet.w * 4).to_u32, 0_u32)
+  end
+
+  # Shows the back buffer. Only dirty differs from the last frame, but for what moved by
+  # offset into scrolled. Nothing given: all of it differs.
+  def present(dirty : Array(Rect), scrolled : Rect? = nil, offset : Int32 = 0) : Nil
+    n = dirty.size
+    rects = Pointer(LibWin::RectI).malloc(Math.max(n, 1).to_u64)
+    dirty.each_with_index { |r, i| rects[i] = rect(r) }
+    p = LibD2D::PresentParams.new
+    p.dirty_count = n.to_u32
+    p.dirty = n == 0 ? null : rects.as(Void*)
+    sr = LibWin::RectI.new
+    by = LibWin::Point.new
+    if scrolled
+      sr = rect(scrolled)
+      by.y = offset
+      p.scroll = pointerof(sr).as(Void*)
+      p.offset = pointerof(by).as(Void*)
+    end
+    # IDXGISwapChain1::Present1, at once
+    ok(com(Proc(Void*, UInt32, UInt32, LibD2D::PresentParams*, Int32), slot(@chain, 22)).call(@chain, 0_u32, 0_u32, pointerof(p)), "Present1")
+  end
+
+  def rect(r : Rect) : LibWin::RectI
+    x = LibWin::RectI.new
+    x.left = r.x
+    x.top = r.y
+    x.right = r.x + r.w
+    x.bottom = r.y + r.h
+    x
+  end
+end
+
+def blit(hwnd : Void*, sheet : Sheet, rects : Array(Rect)) : Nil
+  dc = LibWin.GetDC(hwnd)
+  rects.each { |r| LibBench.BitBlt(dc, r.x, r.y, r.w, r.h, sheet.dc, r.x, r.y, 0x00CC0020_u32) }
+  LibWin.ReleaseDC(hwnd, dc)
+  LibBench.GdiFlush
+end
+
+def dense(cols : Int32, rows : Int32, shift : Int32) : String
+  String.build do |io|
+    io << "\e[H"
+    rows.times do |r|
+      io << "\r\n" if r > 0
+      cols.times do |c|
+        io << "\e[38;5;" << 17 + (c // 6 + r + shift) % 200 << 'm' if c % 6 == 0
+        io << (33 + (c * 7 + r * 3 + shift) % 90).chr
+      end
+    end
+  end
+end
+
+def middle(a : Array(Float64)) : Float64
+  (a.sorted[a.size // 2] * 1000).round / 1000
+end
+
+# Frames a display's time apart, so that no queue fills. Of each how long the sheet and how
+# long the window took.
+def scenario(name : String, hwnd : Void*, r : Renderer, t : Term, gpu : Gpu?, scroll : Bool, & : Int32 -> Nil) : Nil
+  list = [] of Rect
+  r.copies = list
+  draws = [] of Float64
+  shows = [] of Float64
+  last = [] of Rect
+  spent = 0.0
+  100.times do |i|
+    yield i
+    list.clear
+    t0 = Time.monotonic
+    r.draw(t, true)
+    t1 = Time.monotonic
+    before = cpu
+    if gpu
+      if scroll
+        # The text went up by a line: all but the last two rows of it is what was there.
+        x = r.pad_x
+        y = r.pad_y
+        wide = t.cols * r.cell_w
+        moved = Rect.new(x, y, wide, (t.rows - 1) * r.cell_h)
+        low = Rect.new(x, y + (t.rows - 2) * r.cell_h, wide, 2 * r.cell_h)
+        gpu.put(r.sheet, low)
+        gpu.present([low], moved, -r.cell_h)
+      else
+        # The back buffer is two frames old.
+        list.each { |c| gpu.put(r.sheet, c) }
+        last.each { |c| gpu.put(r.sheet, c) }
+        gpu.present(list.dup)
+        last = list.dup
+      end
+    else
+      blit(hwnd, r.sheet, list)
+    end
+    t2 = Time.monotonic
+    spent += cpu - before
+    draws << (t1 - t0).total_milliseconds
+    shows << (t2 - t1).total_milliseconds
+    msg = LibWin::Msg.new
+    LibWin.PeekMessageW(pointerof(msg), null, 0_u32, 0_u32, 0_u32)
+    LibBench.Sleep(17_u32)
+  end
+  # CPU: of all threads during the calls that show a frame, in 15.6 ms steps.
+  puts "TIME #{name}: draw #{middle(draws)} ms, show #{middle(shows)} ms, worst show #{(shows.max * 100).round / 100} ms, show CPU #{(spent).round / 100} ms"
+end
+
+# What of the screen differs from the sheet.
+def check(at : String, hwnd : Void*, r : Renderer) : Nil
+  LibBench.Sleep(500_u32)
+  w = Math.min(r.sheet.w, LibBench.GetSystemMetrics(0))
+  h = Math.min(r.sheet.h, LibBench.GetSystemMetrics(1))
+  seen = Sheet.new(w, h)
+  dc = LibWin.GetDC(null)
+  LibBench.BitBlt(seen.dc, 0, 0, w, h, dc, 0, 0, 0x40CC0020_u32)
+  LibWin.ReleaseDC(null, dc)
+  LibBench.GdiFlush
+  off = 0
+  h.times do |y|
+    w.times do |x|
+      off += 1 if seen.pixels[y * w + x] & 0xFFFFFF != r.sheet.pixels[y * r.sheet.w + x] & 0xFFFFFF
+    end
+  end
+  puts "CHECK #{at}: #{off} of #{w * h} pixels on the screen differ from the sheet"
+  seen.close
+end
+
+mode = ARGV[0]
+size = ARGV[1]
+warp = ARGV.size > 2 && ARGV[2] == "warp"
+memory("start")
+cls = wide("STATIC")
+# WS_EX_TOPMOST
+hwnd = LibWin.CreateWindowExW(8_u32, cls.to_unsafe, cls.to_unsafe, WS_POPUP, 0, 0, 100, 100, null, null, null, null)
+r = Renderer.new(hwnd, 96_u32)
+cols = size == "4k" ? (3840 - 2 * r.pad_x) // r.cell_w : 210
+rows = size == "4k" ? (2100 - r.pad_y - r.pad_low) // r.cell_h : 55
+w = cols * r.cell_w + 2 * r.pad_x
+h = rows * r.cell_h + r.pad_y + r.pad_low
+LibWin.SetWindowPos(hwnd, null, 0, 0, w, h, SWP_NOZORDER | SWP_NOACTIVATE)
+LibWin.ShowWindow(hwnd, 8)
+r.resize(w, h)
+clip = LibWin::RectI.new
+dc = LibWin.GetDC(hwnd)
+LibBench.GetClipBox(dc, pointerof(clip))
+LibWin.ReleaseDC(hwnd, dc)
+puts "SIZE #{cols}x#{rows}, #{w}x#{h} px; screen #{LibBench.GetSystemMetrics(0)}x#{LibBench.GetSystemMetrics(1)}; visible #{clip.right - clip.left}x#{clip.bottom - clip.top}"
+t = Term.new(cols, rows)
+frames = [dense(cols, rows, 0), dense(cols, rows, 1)]
+r.copies = [] of Rect
+t.feed(Bytes.of(frames[0]))
+r.draw(t, true)
+memory("drawn")
+gpu : Gpu? = nil
+if mode == "dxgi"
+  t0 = Time.monotonic
+  g = Gpu.new(hwnd, w, h, warp)
+  g.put(r.sheet, Rect.new(0, 0, w, h))
+  g.present([] of Rect)
+  puts "DEVICE #{g.driver}, ready and first frame in #{(Time.monotonic - t0).total_milliseconds.round} ms"
+  gpu = g
+else
+  blit(hwnd, r.sheet, [Rect.new(0, 0, w, h)])
+end
+memory("shown")
+scenario("every row", hwnd, r, t, gpu, false) { |i| t.feed(Bytes.of(frames[i % 2])) }
+check("every row", hwnd, r)
+t.feed(Bytes.of("\e[5;5H"))
+scenario("one row", hwnd, r, t, gpu, false) { |i| t.feed(Bytes.of(i.even? ? "a\b" : "b\b")) }
+check("one row", hwnd, r)
+t.feed(Bytes.of("\e[#{rows}H"))
+line = "\r\n\e[38;5;40m" + "a line of text " * (cols // 15)
+3.times { |i| t.feed(Bytes.of(line)); r.copies = [] of Rect; r.draw(t, true) }
+# Each buffer has the frame before the first move.
+if g = gpu
+  2.times { g.put(r.sheet, Rect.new(0, 0, w, h)); g.present([] of Rect) }
+end
+scenario("new line", hwnd, r, t, gpu, false) { |i| t.feed(Bytes.of("\r\n\e[38;5;#{20 + i % 200}m" + "a line of text " * (cols // 15))) }
+check("new line", hwnd, r)
+if gpu
+  scenario("new line, scroll rectangle", hwnd, r, t, gpu, true) { |i| t.feed(Bytes.of("\r\n\e[38;5;#{20 + i % 200}m" + "another line " * (cols // 13))) }
+  check("new line, scroll rectangle", hwnd, r)
+end
+LibBench.Sleep(2000_u32)
+memory("end")
