@@ -1,7 +1,134 @@
 name: try threads
 on: { push: { branches: [try/sw-threads] } }
 permissions: { contents: read }
+env:
+  IYI_VERSION: 0.22.0
 jobs:
+  test:
+    # Two builds of Windows: iytty talks to the console driver, which belongs to Windows.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      # The installer downloads without retrying, and GitHub answers a 5xx now and then.
+      - name: Install iyi
+        shell: pwsh
+        run: |
+          foreach ($i in 1..5) {
+            try {
+              irm -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/iyilang/iyi/v$env:IYI_VERSION/install.ps1 | iex
+              break
+            } catch {
+              if ($i -eq 5) { throw }
+              Write-Host "install failed ($_), retrying in 20 s"
+              Start-Sleep 20
+            }
+          }
+          "$env:LOCALAPPDATA\Programs\iyi\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      # Before the tests: they run in parallel and must not all fetch kilim at once.
+      - name: Build
+        run: iyi build --release iytty.iyi -o iytty.exe
+      # Once a week there is more noise for the terminal, and other noise each time. `iyi test`
+      # ends a test after 60 seconds, and a slow machine needs that for programs alone.
+      - name: Test
+        if: runner.arch != 'ARM64'
+        env:
+          IYTTY_STORM: ${{ github.event_name == 'schedule' && '40' || '0' }}
+          IYTTY_SEED: ${{ github.event_name == 'schedule' && format('{0}000', github.run_number) || '0' }}
+        run: iyi test --timeout 180 test
+      # On arm64 Windows still holds a program that has ended, and `iyi test` cannot delete it.
+      - name: Test one by one
+        if: runner.arch == 'ARM64'
+        shell: pwsh
+        run: |
+          $bad = 0
+          foreach ($t in Get-ChildItem test/*_test.iyi) {
+            iyi build $t.FullName -o "$($t.BaseName).exe"
+            & "./$($t.BaseName).exe"
+            if ($LASTEXITCODE) { "FAILED: $($t.BaseName)"; $bad++ }
+          }
+          exit $bad
+      # What people download: it needs nothing but Windows' own DLLs, opens its window, runs a
+      # program and closes with it.
+      - name: Try it alone
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dumpbin = Get-Item "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          $needs = & $dumpbin /nologo /dependents iytty.exe | Select-String '^\s+(\S+\.dll)$' | ForEach-Object { $_.Matches[0].Groups[1].Value }
+          "needs $needs"
+          if (-not $needs -or $needs -match 'vcruntime|msvcp') { throw 'needs a DLL that Windows does not have' }
+          New-Item -ItemType Directory try | Out-Null
+          Copy-Item iytty.exe try
+          # It would not start if it took these.
+          'dwmapi', 'dwrite' | ForEach-Object { 'not a library' | Out-File "try\$_.dll" }
+          '@echo it ran> "%~dp0ran.txt"' | Out-File -Encoding ascii try\try.cmd
+          $p = Start-Process try\iytty.exe -ArgumentList 'cmd.exe /c try.cmd' -WorkingDirectory try -PassThru
+          if (-not $p.WaitForExit(30000)) { $p.Kill(); throw 'iytty did not close' }
+          Get-Content try\ran.txt
+      - name: Close it
+        if: runner.arch != 'ARM64'
+        shell: powershell
+        run: ./tools/close.ps1 -Exe "$PWD\iytty.exe"
+      # Windows 10, which is Server 2022, keeps it away from a window that has all of the display inside.
+      - name: Try it with a taskbar that hides
+        if: runner.arch != 'ARM64'
+        shell: powershell
+        run: ./tools/taskbar.ps1 -Exe "$PWD\iytty.exe"
+      # As a program that reads the screen sees it, and as NVDA says it: never a password.
+      - name: Read it as a screen reader does
+        if: runner.arch != 'ARM64'
+        shell: powershell
+        run: |
+          ./tools/reader.ps1 -Exe "$PWD\iytty.exe"
+          if ($LASTEXITCODE) { exit 1 }
+          ./tools/nvda.ps1 -Exe "$PWD\iytty.exe"
+      - name: Copy and paste while another program has the clipboard
+        if: runner.arch != 'ARM64'
+        shell: powershell
+        run: ./tools/clipboard.ps1 -Exe "$PWD\iytty.exe"
+      - name: Click beside a question and the menu
+        if: runner.arch != 'ARM64'
+        shell: powershell
+        run: ./tools/mouse.ps1 -Exe "$PWD\iytty.exe"
+      - name: Try it with Linux
+        if: runner.arch != 'ARM64'
+        shell: powershell
+        run: ./tools/wsl.ps1 -Exe "$PWD\iytty.exe"
+      - name: Try it at other scales
+        if: runner.arch != 'ARM64'
+        shell: powershell
+        run: ./tools/scale.ps1 -Exe "$PWD\iytty.exe"
+      - name: Update it
+        if: runner.arch != 'ARM64'
+        shell: powershell
+        run: ./tools/update.ps1 -Exe "$PWD\iytty.exe"
+      # As the release job does it, with a version nobody could take for a real one.
+      - name: Give it a version
+        shell: pwsh
+        run: |
+          node tools/stamp.mjs try\iytty.exe 1234.5.6-try
+          $said = "$(try\iytty.exe --version | Out-String)".Trim()
+          $said
+          if ($said -ne 'iytty 1234.5.6-try') { throw 'not its version' }
+          $v = (Get-Item try\iytty.exe).VersionInfo
+          $shown = "$($v.ProductName) $($v.ProductVersion) $($v.FileVersion) $($v.FileVersionRaw) $($v.ProductVersionRaw), $($v.FileDescription), $($v.CompanyName), $($v.LegalCopyright)"
+          $shown
+          if ($shown -cne 'iytty 1234.5.6-try 1234.5.6-try 1234.5.6.0 1234.5.6.0, iytty, Tuntii, Copyright 2026 Tuntii. Apache License 2.0') { throw 'not its properties' }
+      - name: Panes again and again
+        shell: pwsh
+        run: |
+          $bad = 0
+          foreach ($i in 1..5) { iyi test --timeout 180 test/tabs_test.iyi test/host_test.iyi; if ($LASTEXITCODE) { $bad++ } }
+          "REP failed $bad of 5"
+          exit $bad
+      - name: Hard use
+        shell: powershell
+        run: ./tools/long.ps1 -Exe "$PWD\iytty.exe" -Minutes 6
   measure:
     strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025] } }
     runs-on: ${{ matrix.os }}
@@ -15,13 +142,18 @@ jobs:
           "$env:LOCALAPPDATA\Programs\iyi\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
       - shell: pwsh
         run: |
-          iyi build --release iytty.iyi -o iytty.exe
-          if ($LASTEXITCODE) { throw 'iytty' }
+          iyi build --release iytty.iyi -o after.exe
+          if ($LASTEXITCODE) { throw 'after' }
+          git checkout -q dd686ce -- iytty
+          if ($LASTEXITCODE) { throw 'base' }
+          iyi build --release iytty.iyi -o before.exe
+          if ($LASTEXITCODE) { throw 'before' }
           iyi build --release trial/flood.iyi -o flood.exe
           if ($LASTEXITCODE) { throw 'flood' }
-          iyi run --release bench/write.iyi 100
+          iyi build --release bench/write.iyi -o write.exe
+          ./write.exe 100
           iyi build --release bench/stream.iyi -o stream.exe
           foreach ($t in 'log', 'colour') { $f = Get-ChildItem "$t.txt" -ErrorAction SilentlyContinue; if ($f) { foreach ($i in 1..3) { "RES | parse only | $t | $(./stream.exe $f.Name)" } } }
           Get-ChildItem *.txt | ForEach-Object Name
       - shell: powershell
-        run: ./trial/measure.ps1 -Exe "$PWD\iytty.exe" -Flood "$PWD\flood.exe"
+        run: ./trial/measure.ps1 -Exe "$PWD\before.exe" -After "$PWD\after.exe" -Flood "$PWD\flood.exe"
