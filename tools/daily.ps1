@@ -1,4 +1,4 @@
-# Not to be merged. Programs that developers open every day, with real keys: python, node, nvim, edit, git add -p.
+# Not to be merged. Programs that developers open every day, with real keys: cmd, powershell, far.
 param([string]$Exe, [string]$Program)
 $ErrorActionPreference = 'Stop'; Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
 Add-Type @'
@@ -57,33 +57,36 @@ try {
   function Key([int]$scan, [switch]$Ctrl, [switch]$Ext) { if ($Ext) { [K]::Far($scan) } else { [K]::Scan($scan, $false, $Ctrl, $false, $false) }; Start-Sleep -Milliseconds 250 }
   function Enter { Key 0x1C; Start-Sleep -Milliseconds 500 }
   function Until([string]$re, [int]$s = 15) { foreach ($i in 1..($s * 4)) { if ((Text) -match $re) { return $true }; Start-Sleep -Milliseconds 250 }; $false }
+  function Last { @((Text).TrimEnd() -split "`n")[-1] }
   switch ($Program) {
-    'python' {
-      Send-Text 'python'; Enter; Check 'it starts' (Until '>>> *$')
-      Send-Text "a = '$tr'"; Enter; Send-Text 'print(a, len(a))'; Enter; Check 'letters go in and out' (Until "\n$tr 3\n")
-      Key 0x48 -Ext; Start-Sleep -Milliseconds 300; Check 'Up brings the line before' ((Text).TrimEnd() -match 'print\(a, len\(a\)\)$'); Enter
-      Send-Text 'import time; time.sleep(60)'; Enter; Start-Sleep 1; [K]::Chord('c', $false, $true, $false); Check 'Ctrl+C stops it' (Until 'KeyboardInterrupt')
-      Send-Text 'exit()'; Enter; Check 'and out' (Until '\n>\s*$'); Show }
-    'node' {
-      Send-Text 'node'; Enter; Check 'it starts' (Until 'Welcome to Node[^$]*\n> *$')
-      Send-Text "a = '$tr'; a + a.length"; Enter; Check 'letters go in and out' (Until "'${tr}3'")
-      Key 0x48 -Ext; Start-Sleep -Milliseconds 300; Check 'Up brings the line before' ((Text).TrimEnd() -match "a \+ a\.length(\n.*)?$"); Enter
-      Send-Text 'while (true) {}'; Enter; Start-Sleep 1; [K]::Chord('c', $false, $true, $false); Check 'Ctrl+C stops it' (Until 'interrupted|ERR_SCRIPT')
-      Send-Text '.exit'; Enter; Check 'and out' (Until '\n>\s*$'); Show }
-    'nvim' {
-      Send-Text 'echo before'; Enter; Send-Text 'nvim -u NONE n.txt'; Enter; Check 'it starts' (Until '~\n~'); Start-Sleep 1
-      Send-Text "i$tr 1"; Enter; Send-Text 'two'; Key 1; Send-Text ':set number'; Enter; Check 'text and numbers' (Until "1 $tr 1\s*\n\s*2 two")
-      Send-Text ':vsplit'; Enter; Check 'a split' (Until "$tr 1 .*1 $tr 1"); Show
-      [K]::Size($h, 700, 420); Start-Sleep 2; Check 'and in a smaller window' (Until "$tr 1 .*1 $tr 1"); Show
-      Send-Text ':wqa'; Enter; Check 'the screen before is back' (Until 'before[^~]*\n>\s*$'); Check 'and the file is right' ((Get-Content -Raw -Encoding UTF8 n.txt) -match "^$tr 1\r?\ntwo\r?\n$"); Show }
-    'edit' {
-      Send-Text 'echo before'; Enter; Send-Text 'edit e.txt'; Enter; Check 'it starts' (Until 'File'); Start-Sleep 1
-      Send-Text "$tr 1"; Enter; Send-Text 'two'; Check 'text' (Until "$tr 1"); Show
-      Key 0x1F -Ctrl; Start-Sleep 1; Key 0x10 -Ctrl; Check 'the screen before is back' (Until 'before[^~]*\n>\s*$'); Check 'and the file is right' ((Test-Path e.txt) -and (Get-Content -Raw -Encoding UTF8 e.txt) -match "^$tr 1\r?\ntwo"); Show }
-    'git' {
-      Send-Text 'git add -p'; Enter; Check 'it asks' (Until '\(1/2\) Stage this hunk'); Send-Text 'y'; Enter; Check 'and again' (Until '\(2/2\) Stage this hunk'); Show; Send-Text 'n'; Enter
-      Start-Sleep 1; $got = git diff --cached --numstat; Check "one is taken: $got" ($got -match '^1\s+1\s+a.txt')
-      Send-Text 'git log -p'; Enter; Start-Sleep 1; Send-Text 'q'; Start-Sleep -Milliseconds 600; Send-Text 'git -c core.pager=less diff'; Enter; Start-Sleep 1; Check 'letters in less' (Until $tr); Send-Text 'q'; Check 'and out' (Until '\n>\s*$'); Show }
+    'cmd' {
+      foreach ($c in 'echo one', 'echo two', 'echo three') { Send-Text $c; Enter }
+      Key 0x48 -Ext; Key 0x48 -Ext; Check 'Up twice' ((Last) -match '> ?echo two$'); Key 0x50 -Ext; Check 'Down' ((Last) -match 'echo three$'); Key 1; Check 'Esc empties the line' ((Last) -match '^>\s*$')
+      Send-Text 'echo o'; Key 0x42; Check 'F8 finds by its beginning' ((Last) -match 'echo one$'); Key 1
+      Key 0x3D; Check 'F3 brings the last line' ((Last) -match 'echo (one|three)$'); Key 1
+      Key 0x41; Start-Sleep -Milliseconds 500; '     F7:'; Show; Key 1; Key 1
+      Send-Text 'cd \win'; Key 0x0F; Start-Sleep -Milliseconds 500; Check 'Tab completes' ((Last) -match 'cd (\\|C:\\|")*\\?Windows"?$'); Key 0x0E; Key 0x0E; Key 1
+      Send-Text "set /p a=${tr}? "; Enter; Send-Text "${tr}x"; Enter; Send-Text 'echo [%a%]'; Enter; Check 'set /p' (Until "\n\[${tr}x\]")
+      Send-Text 'choice /c eh /m Sure'; Enter; Check 'choice asks' (Until 'Sure \[E,H\]\?'); Send-Text 'h'; Start-Sleep -Milliseconds 500; Send-Text 'echo [%errorlevel%]'; Enter; Check 'and is answered' (Until '\n\[2\]')
+      Send-Text 'pause'; Enter; Send-Text 'x'; Start-Sleep -Milliseconds 400; Send-Text 'title my title'; Enter; Check 'a title' ($w.Current.Name -match 'my title')
+      Send-Text 'mode con cols=70 lines=20'; Enter; Start-Sleep 1; Send-Text 'mode con'; Enter; Check 'mode con' (Until '(?s)Lines:\s+20.*Columns:\s+70'); Show
+      Send-Text 'more C:\Windows\System32\drivers\etc\services'; Enter; Check 'more waits' (Until '-- More'); Send-Text ' '; Start-Sleep -Milliseconds 400; Send-Text 'q'; Check 'and out' (Until '\n>\s*$')
+      Send-Text 'cls'; Enter; Send-Text 'color 1f'; Enter; Send-Text 'echo end'; Enter; Check 'cls and color' (Until '^[^z]*> ?echo end\nend\n'); Show }
+    'powershell' {
+      Send-Text 'powershell -NoLogo -NoProfile'; Enter; Check 'it starts' (Until 'PS [^\n]*> *$'); Start-Sleep 1
+      Send-Text '1..8 | % { Write-Progress Busy "step $_" -PercentComplete ($_*12); sleep -m 300 }; echo ready'; Enter; Check 'a bar of progress' (Until '(?s)Busy.*step \d.*\[o+' 8); Show; Check 'and it goes' (Until '\nready\n'); Start-Sleep -Milliseconds 500; Check 'without a trace' ((Text) -notmatch '\[o+'); Show
+      Send-Text '$s = Read-Host Word -AsSecureString; $s.Length'; Enter; Send-Text 'abc'; Start-Sleep -Milliseconds 300; Check 'a password shows stars' (Until 'Word: \*\*\*\s*$'); Enter; Check 'and is three long' (Until '\n3\n')
+      Send-Text 'Remove-Item C:\nothing -Confirm; New-Item x.txt -Confirm'; Enter; Check 'a question' (Until 'Are you sure'); Send-Text 'n'; Enter; Start-Sleep -Milliseconds 500; Check 'no is no' (-not (Test-Path x.txt))
+      Send-Text 'cls'; Enter; Send-Text '$Host.UI.RawUI.WindowSize.ToString() + $Host.UI.RawUI.CursorPosition'; Enter; Check 'the size' (Until '\n90,24\d+,\d+'); Show
+      Send-Text '$r = $Host.UI.RawUI.GetBufferContents((New-Object Management.Automation.Host.Rectangle 0,0,1,0)); [string]$r[0,0].Character + $r[0,1].Character'; Enter; Check 'the screen read back' (Until '\nPS\n')
+      Send-Text 'Get-Proc'; Key 0x0F; Start-Sleep -Milliseconds 800; Check 'Tab completes' ((Last) -match 'Get-Process$'); [K]::Chord('c', $false, $true, $false); Start-Sleep -Milliseconds 500
+      [K]::Chord('r', $false, $true, $false); Start-Sleep -Milliseconds 400; Send-Text 'RawUI'; Start-Sleep -Milliseconds 500; Check 'Ctrl+R looks back' (Until 'bck-i-search: RawUI'); Show; Key 1; Send-Text 'exit'; Enter; Check 'and out' (Until '\n>\s*$') }
+    'far' {
+      curl.exe -fsSL --retry 5 -o f.7z ; 7z x -y -ofar f.7z | Out-Null; 'aaa', 'bbb' | ForEach-Object { New-Item "$_$tr.txt" -Value "one$_" | Out-Null }
+      Send-Text 'echo before'; Enter; Send-Text 'far\far.exe -s . .'.Replace(' -s . .', ''); Enter; Check 'it starts' (Until '1\S* *(Help|Left)' 20); Start-Sleep 2; Show
+      Send-Text "echo $tr"; Start-Sleep -Milliseconds 400; Check 'its command line' (Until "echo $tr"); Enter; Start-Sleep 1; Check 'a command runs' (Until 'Help'); [K]::Chord('o', $false, $true, $false); Start-Sleep 1; Show; [K]::Chord('o', $false, $true, $false); Start-Sleep 1
+      [K]::Size($h, 700, 420); Start-Sleep 2; Show; Check 'a smaller window' (Until 'Help'); [K]::Size($h, 950, 620); Start-Sleep 2; Show
+      Key 0x44; Start-Sleep 1; Enter; Check 'and out' (Until '\n>\s*$'); Show }
   }
   Check 'no crash' (-not $p.HasExited -and -not (Test-Path "$at\iytty\crash.txt"))
 } finally { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
