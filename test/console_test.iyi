@@ -159,6 +159,14 @@ m = packed("2 2 4 4", 0, 0, 2, 0)
 expect_eq from16(call(marks, 0x200000F, m, NONE, 6).data), "axb", "a letter read back without its marks"
 call(c, 0x2000000, packed("2 2 4 2 2 4", 5, 1, 2, 'x'.ord, 0, 3))
 expect_eq text(c.term), " abc| def x|xx", "filled"
+# A program clears the screen by filling it: what it writes then are lines of their own.
+clear = new_console(6, 3)
+say(clear, "abcdefgh")
+call(clear, 0x2000000, packed("2 2 4 2 2 4", 0, 0, 2, 32, 0, 18))
+call(clear, 0x200000A, packed("2 2", 0, 0))
+say(clear, "one\r\ntwo")
+clear.resize(12, 3)
+expect_eq text(clear.term), "one|two|", "lines after a screen that was filled"
 # One row up inside a clip, then all of it: cmd's cls.
 call(c, 0x200000C, packed("2 2 2 2 2 2 2 2 1 1 2 2 2 2", 0, 1, 5, 2, 0, 0, 3, 2, 1, 1, 0, 0, '.'.ord, 7))
 expect_eq text(c.term), " def|xx   x|....", "a rectangle moved inside a clip"
