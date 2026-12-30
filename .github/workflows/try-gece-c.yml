@@ -1,10 +1,10 @@
-# Not to be merged. A Turkish keyboard with the released v0.27.0.
+# Not to be merged. Programs of every day in the released v0.27.0.
 name: try gece c
 on: { push: { branches: [try/gece-c] } }
 permissions: { contents: read }
 jobs:
-  turkish:
-    strategy: { fail-fast: false, matrix: { layout: ['0000041F', '0001041F'], shell: [cmd, powershell, pwsh, bash] } }
+  daily:
+    strategy: { fail-fast: false, matrix: { program: [python, node, nvim, edit, git] } }
     runs-on: windows-2025
     timeout-minutes: 6
     steps:
@@ -12,4 +12,4 @@ jobs:
       - shell: powershell
         run: |
           curl.exe -fsSL --retry 5 -o iytty.exe https://github.com/Tuntii/iytty/releases/download/v0.27.0/iytty.exe
-          ./tools/turkish.ps1 -Exe "$PWD\iytty.exe" -Layout ${{ matrix.layout }} -Shell ${{ matrix.shell }}
+          ./tools/daily.ps1 -Exe "$PWD\iytty.exe" -Program ${{ matrix.program }}
