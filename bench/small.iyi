@@ -1,0 +1,46 @@
+# What the parts of issue 122 cost. Windows only.
+
+@[Unsafe("opens a window through Win32")]
+module bench/small
+
+import std/float
+import std/time::{Time}
+import github.com/tuntii/kilim/kilim/win32::*
+import iytty/bar::{Label}
+import iytty/cell::{WIDE}
+import iytty/clusters::{Clusters}
+import iytty/term::{Term}
+import iytty/win/font::{Font, Sheet}
+import iytty/win/renderer::{Renderer}
+import iytty/win/shadow::{Shadow}
+
+def cost(name : String, n : Int32, & : Int32 -> Nil) : Nil
+  all = Array(Float64).new(n) do |i|
+    t0 = Time.monotonic
+    yield i
+    (Time.monotonic - t0).total_nanoseconds / 1000
+  end
+  s = all.sorted
+  puts "SMALL | #{name} | #{s[n // 2].round.to_i} us | most #{s[n - 1].round.to_i} us"
+end
+
+cls = wide("STATIC")
+hwnd = LibWin.CreateWindowExW(0_u32, cls.to_unsafe, cls.to_unsafe, WS_POPUP, 0, 0, 1600, 900, null, null, null, null)
+LibWin.ShowWindow(hwnd, 8)
+r = Renderer.new(hwnd, 96_u32)
+r.bar.labels = Array(Label).new(6) { |i| l = Label.new; l.name = "a tab with a name #{i}"; l.folder = "poise"; l }
+r.lay
+r.resize(1600, 900)
+r.lay
+t = Term.new(200, 45)
+r.draw(t, true)
+cost("the bar with six tabs", 300) { |_| r.show_bar }
+s = Shadow.new(hwnd)
+cost("the shadow after a change of size", 100) { |i| s.show(100, 100, 1200 + i % 7 * 10, 800, 8.0, 1.0) }
+cost("four sheets as the shadow's", 100) { |_| [{1272, 44}, {1272, 44}, {36, 784}, {36, 784}].each { |w, h| Sheet.new(w, h).close } }
+f = Font.new(96_u32)
+c = Clusters.new
+f.ink(0x1F600_u32, WIDE, c)
+cost("an emoji's first time", 300) { |i| f.ink(0x1F601_u32 + i.to_u32, WIDE, c) }
+cost("a sheet of an emoji's size", 300) { |_| Sheet.new(2 * f.cell_w, f.cell_h).close }
+cost("an ideograph's first time", 1000) { |i| f.ink(0x4E00_u32 + i.to_u32, WIDE, c) }

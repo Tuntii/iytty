@@ -1,0 +1,28 @@
+name: try ink
+on: { push: { branches: [try/ink] } }
+permissions: { contents: read }
+jobs:
+  ink:
+    strategy: { fail-fast: false, matrix: { v: [G, H, I, small] } }
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - shell: pwsh
+        run: |
+          foreach ($i in 1..5) { try { irm -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/iyilang/iyi/v0.22.0/install.ps1 | iex; break } catch { if ($i -eq 5) { throw }; Start-Sleep 20 } }
+          "$env:LOCALAPPDATA\Programs\iyi\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - shell: pwsh
+        if: matrix.v == 'small'
+        run: |
+          iyi build --release bench/small.iyi -o small.exe
+          ./small.exe; ./small.exe
+      - shell: pwsh
+        if: matrix.v != 'small'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          iyi build --release bench/render.iyi -o before.exe
+          if ($LASTEXITCODE) { throw 'before' }
+          Copy-Item variants/${{ matrix.v }}.iyi iytty/ink.iyi -Force
+          iyi build --release bench/render.iyi -o after.exe
+          if ($LASTEXITCODE) { throw 'after' }
+          foreach ($i in 1..3) { foreach ($w in 'before', 'after') { & "./$w.exe" | Select-String '^\| \d' | ForEach-Object { "RES ${{ matrix.v }} $w $_" } } }
