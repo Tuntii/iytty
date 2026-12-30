@@ -27,7 +27,7 @@ jobs:
               foreach ($mode in 'blt', 'dxgi') {
                 "RUN $mode $size $i"
                 $d0 = (Get-Process dwm | Measure-Object CPU -Sum).Sum
-                & ./d3d.exe $mode $size
+                $env:MODE = $mode; $env:SIZE = $size; & ./d3d.exe
                 "EXIT $LASTEXITCODE"
                 $d1 = (Get-Process dwm | Measure-Object CPU -Sum).Sum
                 "DWM CPU $mode $size $([math]::Round($d1 - $d0, 2)) s"
@@ -35,4 +35,4 @@ jobs:
             }
           }
           'RUN dxgi small warp'
-          & ./d3d.exe dxgi small warp
+          $env:MODE = 'dxgi'; $env:SIZE = 'small'; $env:WARP = '1'; & ./d3d.exe

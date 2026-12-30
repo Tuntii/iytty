@@ -1,5 +1,5 @@
 # Trial: the frame the CPU draws, put into the window by BitBlt or by a Direct3D 11 flip
-# swap chain. Run: d3d <blt|dxgi> <small|4k> [hardware|warp]. Windows only.
+# swap chain. MODE=blt|dxgi, SIZE=small|4k, WARP=1. Windows only.
 
 @[Unsafe("opens a window and calls Direct3D through raw pointers")]
 module bench/d3d
@@ -229,9 +229,9 @@ def check(at : String, hwnd : Void*, r : Renderer) : Nil
   seen.close
 end
 
-mode = ARGV[0]
-size = ARGV[1]
-warp = ARGV.size > 2 && ARGV[2] == "warp"
+mode = Program.env("MODE") || "blt"
+size = Program.env("SIZE") || "small"
+warp = Program.env("WARP") == "1"
 memory("start")
 cls = wide("STATIC")
 # WS_EX_TOPMOST
