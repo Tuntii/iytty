@@ -24,6 +24,8 @@ window says what the new one is.
 | `%APPDATA%\iytty\settings.txt` | The settings. iytty makes it when you first open it or change something on the settings screen. After that it writes only what you change there, and leaves your comments, the order and lines it does not know as they are. |
 | `%APPDATA%\iytty\themes\`*name*`.txt` | Your own themes. |
 | `%APPDATA%\iytty\crash.txt` | What went wrong when iytty itself did, the last time. What it says and how may change. |
+| `%APPDATA%\iytty\update.txt` | What came of the last look for a new version. |
+| `iytty.exe.`*version*`.old` | Beside `iytty.exe` after an update, the one before. The next look for a new version deletes it. |
 
 iytty keeps nothing anywhere else, nor in the registry.
 
@@ -35,6 +37,7 @@ iytty keeps nothing anywhere else, nor in the registry.
   there may be more for `wsl.exe`: its options, as in `iytty --wsl --cd /tmp`, or after a name a
   command, as in `iytty --wsl Debian htop`.
 - `iytty --version` writes `iytty` and the version, as `iytty 1.2.3`.
+- `iytty --update` gets the newest version, if this one is older, and says what it did.
 - An option that is new begins with `--`.
 
 ## What does not

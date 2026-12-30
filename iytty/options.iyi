@@ -146,6 +146,7 @@ pub def pages : Array(Tuple(String, Array(Row)))
       switch("Notifications", "notifications", "when a program tells you something"),
       switch("Ask before closing", "confirm-close", "if a program runs there"),
       switch("Ask before pasting", "confirm-paste", "if it is several lines"),
+      switch("Updates", "updates", "a new iytty comes by itself"),
     ]},
     {"Keys", ACTIONS.map_with_index { |a, i| Row.new(Kind::Keys, DOES[i], [a[0]]) }},
   ]

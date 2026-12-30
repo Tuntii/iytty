@@ -1,0 +1,320 @@
+# A new iytty takes the place of this one. A second iytty without a window does it, `iytty --update`:
+# the window goes on meanwhile, and only tells what came of it.
+
+@[Unsafe("asks GitHub through WinHTTP, and changes iytty's own file")]
+module iytty/win/update
+
+import std/math::{Math}
+import std/slice::{Slice}
+import std/static_array
+import std/text
+import std/time::{Time}
+import github.com/tuntii/kilim/kilim/win32::{com, from_wide, null, wide}
+import iytty/update::{newer?, rank, released, sum}
+import iytty/win/store::{SYSTEM}
+import iytty/win/version::{say, version}
+
+@[Link("kernel32")]
+lib ::LibUpdate
+  fun CreateMutexW(security : Void*, own : Int32, name : UInt16*) : Void*
+  fun GetFileAttributesExW(path : UInt16*, level : Int32, data : UInt32*) : Int32
+  fun GetSystemTimeAsFileTime(time : UInt64*) : Void
+end
+
+# Where releases are. tools/update.ps1 writes another address of this length over it.
+FROM = "https://github.com/Tuntii/iytty/releases/"
+
+# How it went, as the exit code.
+NOTHING = 0
+# Not remembered: it is tried again in an hour.
+OFFLINE = 1
+READY   = 2
+# There is one, but this one's folder cannot be written into.
+THERE  = 3
+FAILED = 4
+
+# After the window opened, between two looks at whether it is time, and at whether it is done, in ms.
+FIRST_MS =    10_000.0
+HOUR_MS  = 3_600_000.0
+DONE_MS  =     1_000.0
+# In 100 ns, as files have their time.
+DAY = 864_000_000_000_u64
+# A larger file is no iytty, in bytes; and the longest that one may take, in ms.
+LARGEST = 32_000_000
+LONGEST = 600_000.0
+# CreateFileW's and FindFirstFileW's answer when they have none.
+NO_FILE = 0xFFFFFFFFFFFFFFFF_u64
+
+# What it said last, whose time is that of the last look; nil without a folder for it.
+def notes : String?
+  home = Program.env("APPDATA")
+  home && !home.empty? ? "#{home}\\iytty\\update.txt" : nil
+end
+
+# iytty's own file. After an update it is the new one, also for a window of the old one.
+def own : String
+  room = StaticArray(UInt16, 1024).new(0_u16)
+  LibDriver.GetModuleFileNameW(null, room.to_unsafe, 1023_u32)
+  from_wide(room.to_unsafe)
+end
+
+def write(path : String, all : Slice(UInt8)) : Bool
+  # GENERIC_WRITE, CREATE_ALWAYS
+  f = LibC.CreateFileW(wide(path).to_unsafe, 1073741824, 0, nil, 2, 0, null)
+  return false if f.address == NO_FILE
+  n = 0
+  ok = LibC.WriteFile(f, all.to_unsafe.as(Void*), all.size, pointerof(n), null) != 0 && n == all.size
+  ok = LibStore.FlushFileBuffers(f) != 0 && ok
+  LibC.CloseHandle(f)
+  ok
+end
+
+def start(line : String, flags : Int32) : Void*?
+  it = wide(line)
+  startup = LibDriver::StartupInfoEx.new
+  # As `Driver#lend`: the mouse pointer stays as it is.
+  startup.size = 104_u32
+  startup.flags = 0x80_u32
+  info = LibDriver::ProcessInfo.new
+  none = Pointer(UInt16).new(0_u64)
+  return nil if LibDriver.CreateProcessW(none, it.to_unsafe, null, null, 0, flags, null, none, pointerof(startup).as(Void*), pointerof(info).as(Void*)) == 0
+  LibDriver.CloseHandle(info.thread)
+  info.process
+end
+
+# ---- In the window ----
+
+# When to look, and what to tell of it.
+pub class Updates
+  # When `look` is to be called next.
+  getter due : Float64
+
+  def initialize(now : Float64)
+    @due = now + FIRST_MS
+  end
+
+  # Starts the second iytty once a day; what it has to tell once it is done.
+  pub def look(now : Float64, on : Bool) : String?
+    @due = now + HOUR_MS
+    child = @child
+    if child
+      if LibDriver.WaitForSingleObject(child, 0) != 0
+        @due = now + DONE_MS
+        return nil
+      end
+      code = 0
+      LibDriver.GetExitCodeProcess(child, pointerof(code))
+      LibDriver.CloseHandle(child)
+      @child = nil
+      return code == READY || code == THERE ? told : nil
+    end
+    return nil unless on && rank(version) && time?
+    # BELOW_NORMAL_PRIORITY_CLASS
+    @child = start("\"#{own}\" --update", 0x4000)
+    @due = now + DONE_MS if @child
+    nil
+  end
+
+  # Whether the last look, of whichever window, is a day ago.
+  def time? : Bool
+    path = notes
+    return false unless path
+    # WIN32_FILE_ATTRIBUTE_DATA: the sixth and seventh are when it was written.
+    data = StaticArray(UInt32, 9).new(0_u32)
+    return true if LibUpdate.GetFileAttributesExW(wide(path).to_unsafe, 0, data.to_unsafe) == 0
+    then_ = data[5].to_u64 | data[6].to_u64 << 32
+    today = 0_u64
+    LibUpdate.GetSystemTimeAsFileTime(pointerof(today))
+    # The clock may have been wrong.
+    today < then_ || today - then_ >= DAY
+  end
+
+  def told : String?
+    path = notes
+    return nil unless path
+    # GENERIC_READ, OPEN_EXISTING
+    f = LibC.CreateFileW(wide(path).to_unsafe, -2147483648, 7, nil, 3, 0, null)
+    return nil if f.address == NO_FILE
+    b = Slice(UInt8).new(500, 0_u8)
+    n = 0
+    LibC.ReadFile(f, b.to_unsafe.as(Void*), b.size, pointerof(n), null)
+    LibC.CloseHandle(f)
+    text = String.new(b[0, n]).strip
+    text.empty? ? nil : text
+  end
+
+  @child : Void*? = nil
+end
+
+# ---- The second iytty ----
+
+# What came: the status, or 0 without an answer, the address it leads to and what is there.
+class Web
+  def initialize
+    # Loaded only here: they would make every start slower.
+    @http = LibStore.LoadLibraryExA("winhttp.dll".to_unsafe, null, SYSTEM)
+    none = Pointer(UInt16).new(0_u64)
+    # WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
+    @session = com(Proc(UInt16*, UInt32, UInt16*, UInt16*, UInt32, Void*), at("WinHttpOpen")).call(wide("iytty").to_unsafe, 4_u32, none, none, 0_u32)
+    com(Proc(Void*, Int32, Int32, Int32, Int32, Int32), at("WinHttpSetTimeouts")).call(@session, 10_000, 10_000, 30_000, 30_000)
+  end
+
+  def at(name : String) : Void*
+    LibStore.GetProcAddress(@http, name.to_unsafe)
+  end
+
+  # follow: goes where the answer leads. nil: `most` bytes or more came, or none. WinHTTP does not
+  # tell of an answer that ends too soon.
+  pub def get(url : String, follow : Bool, most : Int32) : Tuple(Int32, String, Slice(UInt8)?)
+    secure = url.starts_with?("https://")
+    host, _, path = url.partition("://")[2].partition("/")
+    host, _, port = host.partition(":")
+    none = Pointer(UInt16).new(0_u64)
+    close = com(Proc(Void*, Int32), at("WinHttpCloseHandle"))
+    connection = com(Proc(Void*, UInt16*, UInt16, UInt32, Void*), at("WinHttpConnect")).call(@session, wide(host).to_unsafe, (port.to_i? || (secure ? 443 : 80)).to_u16, 0_u32)
+    # WINHTTP_FLAG_SECURE. It never goes from such an address to one that is not.
+    request = com(Proc(Void*, UInt16*, UInt16*, UInt16*, UInt16*, Void*, UInt32, Void*), at("WinHttpOpenRequest")).call(connection, wide("GET").to_unsafe, wide("/#{path}").to_unsafe, none, none, null, secure ? 0x800000_u32 : 0_u32)
+    unless follow
+      # WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_DISABLE_REDIRECTS
+      off = 2_u32
+      com(Proc(Void*, UInt32, Void*, UInt32, Int32), at("WinHttpSetOption")).call(request, 63_u32, pointerof(off).as(Void*), 4_u32)
+    end
+    status = 0_u32
+    to = ""
+    all = nil.as(Slice(UInt8)?)
+    if com(Proc(Void*, UInt16*, UInt32, Void*, UInt32, UInt32, UInt64, Int32), at("WinHttpSendRequest")).call(request, none, 0_u32, null, 0_u32, 0_u32, 0_u64) != 0 &&
+       com(Proc(Void*, Void*, Int32), at("WinHttpReceiveResponse")).call(request, null) != 0
+      headers = com(Proc(Void*, UInt32, UInt16*, Void*, UInt32*, UInt32*, Int32), at("WinHttpQueryHeaders"))
+      index = Pointer(UInt32).new(0_u64)
+      size = 4_u32
+      # WINHTTP_QUERY_STATUS_CODE as a number
+      headers.call(request, 0x20000013_u32, none, pointerof(status).as(Void*), pointerof(size), index)
+      room = StaticArray(UInt16, 1024).new(0_u16)
+      size = 2046_u32
+      # WINHTTP_QUERY_LOCATION
+      to = from_wide(room.to_unsafe) if headers.call(request, 33_u32, none, room.to_unsafe.as(Void*), pointerof(size), index) != 0
+      all = body(request, most)
+    end
+    {request, connection}.each { |h| close.call(h) }
+    {status.to_i, to, all}
+  end
+
+  def body(request : Void*, most : Int32) : Slice(UInt8)?
+    read = com(Proc(Void*, Void*, UInt32, UInt32*, Int32), at("WinHttpReadData"))
+    all = Slice(UInt8).new(most, 0_u8)
+    from = Time.monotonic
+    n = 0
+    while n < most
+      got = 0_u32
+      return nil if read.call(request, (all.to_unsafe + n).as(Void*), Math.min(most - n, 65_536).to_u32, pointerof(got)) == 0
+      return all[0, n] if got == 0
+      return nil if (Time.monotonic - from).total_milliseconds > LONGEST
+      n += got.to_i
+    end
+    nil
+  end
+
+  @http : Void*
+  @session : Void*
+end
+
+# The SHA-256, as `sum` reads it.
+def hash(all : Slice(UInt8)) : String
+  dll = LibStore.LoadLibraryExA("bcrypt.dll".to_unsafe, null, SYSTEM)
+  into = StaticArray(UInt8, 32).new(0_u8)
+  nothing = Pointer(UInt8).new(0_u64)
+  # BCRYPT_SHA256_ALG_HANDLE
+  bad = com(Proc(Void*, UInt8*, UInt32, UInt8*, UInt32, UInt8*, UInt32, Int32), LibStore.GetProcAddress(dll, "BCryptHash".to_unsafe)).call(Pointer(Void).new(0x41_u64), nothing, 0_u32, all.to_unsafe, all.size.to_u32, into.to_unsafe, 32_u32)
+  return "" if bad != 0
+  String.build { |io| 32.times { |i| io << "0123456789abcdef"[(into[i] >> 4).to_i] << "0123456789abcdef"[(into[i] & 15).to_i] } }
+end
+
+# Takes away what earlier updates left. That of a window which still runs stays.
+def sweep(path : String) : Nil
+  folder = path[0, path.bytesize - path.split("\\")[-1].bytesize]
+  # As `Store#themes`.
+  entry = Slice(UInt16).new(296, 0_u16)
+  f = LibC.FindFirstFileW(wide("#{path}.*.old").to_unsafe, entry.to_unsafe.as(Void*))
+  return if f.address == NO_FILE
+  loop do
+    LibC.DeleteFileW(wide("#{folder}#{from_wide(entry.to_unsafe + 22)}").to_unsafe)
+    break if LibStore.FindNextFileW(f, entry.to_unsafe.as(Void*)) == 0
+  end
+  LibC.FindClose(f)
+end
+
+# Whether it runs here at all: something may keep it from that, and then the old one is better.
+def runs?(path : String) : Bool
+  p = start("\"#{path}\" --version", 0)
+  return false unless p
+  code = 1
+  LibDriver.GetExitCodeProcess(p, pointerof(code)) if LibDriver.WaitForSingleObject(p, 30_000) == 0
+  LibDriver.CloseHandle(p)
+  code == 0
+end
+
+# Windows writes over no program that runs, but gives it another name.
+def swap(path : String, fresh : String, mine : String) : Bool
+  now = wide(path)
+  old = wide("#{path}.#{mine}.old")
+  return false if LibStore.MoveFileExW(now.to_unsafe, old.to_unsafe, 1_u32) == 0
+  # MOVEFILE_WRITE_THROUGH
+  return true if LibStore.MoveFileExW(wide(fresh).to_unsafe, now.to_unsafe, 8_u32) != 0
+  LibStore.MoveFileExW(old.to_unsafe, now.to_unsafe, 8_u32)
+  false
+end
+
+# Does it all, and answers how it went and what to say.
+def renew : Tuple(Int32, String)
+  mine = version
+  return {FAILED, "iytty #{mine} is no release, so there is no newer one"} unless rank(mine)
+  # One at a time; it goes with this process.
+  LibUpdate.CreateMutexW(null, 0, wide("Local\\iytty-update").to_unsafe)
+  # ERROR_ALREADY_EXISTS
+  return {OFFLINE, "Another iytty looks for a new one just now"} if LibC.GetLastError == 183
+  path = own
+  sweep(path)
+  web = Web.new
+  status, to, _ = web.get("#{FROM}latest", false, 1_000_000)
+  return {OFFLINE, "GitHub does not answer"} if status == 0
+  there = released(to)
+  return {FAILED, "GitHub does not say which iytty is the newest"} unless there
+  return {NOTHING, "iytty #{mine} is the newest"} unless newer?(mine, there)
+  fresh = "#{path}.new"
+  unless write(fresh, Slice(UInt8).new(0, 0_u8))
+    return {THERE, "iytty #{there} is out, but iytty cannot change its own file here: github.com/Tuntii/iytty/releases"}
+  end
+  wrong = nil.as(String?)
+  _, _, line = web.get("#{FROM}download/v#{there}/iytty.exe.sha256", true, 4096)
+  _, _, all = web.get("#{FROM}download/v#{there}/iytty.exe", true, LARGEST)
+  want = line ? sum(String.new(line)) : nil
+  if want.nil? || all.nil?
+    wrong = "iytty #{there} is out, but could not be downloaded"
+  elsif hash(all) != want
+    wrong = "iytty #{there} is out, but the download was damaged"
+  elsif !write(fresh, all)
+    wrong = "iytty #{there} is out, but there is no room for it"
+  elsif !runs?(fresh)
+    wrong = "iytty #{there} is out, but Windows does not run it"
+  elsif !swap(path, fresh, mine)
+    wrong = "iytty #{there} is out, but iytty.exe is in use"
+  end
+  if wrong
+    LibC.DeleteFileW(wide(fresh).to_unsafe)
+    return {FAILED, wrong}
+  end
+  {READY, "iytty #{there} is here: the next window you open is the new one"}
+end
+
+# `iytty --update`. The exit code says how it went.
+pub def update : Int32
+  code, said = renew
+  path = notes
+  if path && code != OFFLINE
+    LibStore.CreateDirectoryW(wide(path[0, path.bytesize - "\\update.txt".bytesize]).to_unsafe, null)
+    text = "#{said}\r\n"
+    write(path, Slice(UInt8).new(text.bytesize) { |i| text.byte_at(i) })
+  end
+  say("#{said}\r\n")
+  code
+end

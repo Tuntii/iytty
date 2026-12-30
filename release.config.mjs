@@ -31,8 +31,9 @@ export default {
     [
       "@semantic-release/github",
       {
-        // The second says which function an address in a crash.txt is in.
-        assets: [{ path: "iytty.exe" }, { path: "iytty.pdb", label: "iytty.pdb, only for reading a crash.txt" }],
+        // The second is for `iytty --update`, and the third says which function an address in a
+        // crash.txt is in.
+        assets: [{ path: "iytty.exe" }, { path: "iytty.exe.sha256", label: "iytty.exe.sha256, read by updates" }, { path: "iytty.pdb", label: "iytty.pdb, only for reading a crash.txt" }],
         successComment: false,
         failTitle: false,
         // No commit means a person by `@word`. An invisible character after the @ keeps GitHub from

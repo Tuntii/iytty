@@ -2,7 +2,9 @@
 // and the one in its properties (iytty/win/iytty.rc):
 // `node tools/stamp.mjs iytty.exe 1.2.3`. semantic-release knows the version only after the
 // build, and calls `prepare` with it before the program is uploaded.
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
+import { basename } from "node:path";
 
 const MARK = "iytty-version:";
 const ROOM = 24;
@@ -29,6 +31,8 @@ export function stamp(file, version) {
   // Of each four numbers Windows has the second first, and the last before the third.
   for (const at of [numbers + 8, numbers + 16]) [minor, major, 0, patch].forEach((n, i) => exe.writeUInt16LE(Number(n), at + 2 * i));
   writeFileSync(file, exe);
+  // Beside it what iytty/win/update.iyi compares a download with.
+  writeFileSync(`${file}.sha256`, `${createHash("sha256").update(exe).digest("hex")}  ${basename(file)}\n`);
 }
 
 export function prepare({ path }, { nextRelease }) {
