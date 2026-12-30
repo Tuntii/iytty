@@ -2,8 +2,8 @@ name: try ink
 on: { push: { branches: [try/sw-ink] } }
 permissions: { contents: read }
 jobs:
-  ab:
-    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022], what: [test] } }
+  wide:
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022], what: [bench, test] } }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -21,17 +21,21 @@ jobs:
         if: matrix.what == 'bench'
         run: |
           $ErrorActionPreference = 'Stop'
-          git worktree add ../before dd686ce
-          Copy-Item bench/inkab.iyi ../before/bench/
+          git worktree add ../before 8edcf48
+          Copy-Item bench/widescreen.iyi ../before/bench/
           foreach ($w in @{n='before';d='../before'}, @{n='after';d='.'}) {
             Push-Location $w.d
-            foreach ($b in 'inkab', 'render') {
+            foreach ($b in 'widescreen', 'render') {
               iyi build --release bench/$b.iyi -o "$env:RUNNER_TEMP/$($w.n)-$b.exe"
               if ($LASTEXITCODE) { throw "$b $($w.n)" }
             }
             Pop-Location
           }
-          foreach ($i in 1..5) { foreach ($w in 'before', 'after') {
-            & "$env:RUNNER_TEMP/$w-inkab.exe" | ForEach-Object { "RES $w $_" }
-            & "$env:RUNNER_TEMP/$w-render.exe" | Select-String '^\| \d' | ForEach-Object { "RES $w $_" }
-          } }
+          foreach ($i in 1..4) { foreach ($t in 'all', 'zh', 'ja', 'ko') { foreach ($w in 'before', 'after') {
+            $env:WIDE_TEXT = $t
+            & "$env:RUNNER_TEMP/$w-widescreen.exe" | ForEach-Object { "RES $w $_" }
+          } } }
+          python probe.py
+          iyi build --release bench/probe.iyi -o probe.exe
+          if ($LASTEXITCODE) { throw 'probe' }
+          ./probe.exe; ./probe.exe

@@ -1,0 +1,26 @@
+# What the parts of a wide character's first time cost. Trial only.
+
+module bench/probe
+
+import std/float
+import std/time::{Time}
+import github.com/tuntii/kilim/kilim/win32::{release}
+import iytty/cell::{WIDE}
+import iytty/clusters::{Clusters}
+import iytty/win/font::{Font}
+
+def cost(name : String, n : Int32, & : Int32 -> Nil) : Nil
+  t0 = Time.monotonic
+  n.times { |i| yield i }
+  puts "PROBE | #{name} | #{((Time.monotonic - t0).total_nanoseconds / n / 100).round / 10} us"
+end
+
+f = Font.new(96_u32)
+c = Clusters.new
+cost("warm up", 200) { |i| f.ink(0x9000_u32 + i.to_u32, WIDE, c) }
+was = f.spent
+cost("a layout", 3000) { |i| f.lay_out(c.text(0x4E00_u32 + i.to_u32), WIDE) }
+puts "PROBE | of which TranslateColorGlyphRun | #{(f.spent - was).to_f / 3000 / 10} us"
+cost("fallback's face alone", 3000) { |i| face, _ = f.fallen_face(0x4E00_u32 + i.to_u32, WIDE); release(face) }
+cost("a new character without a layout", 3000) { |i| f.ink(0x4E00_u32 + i.to_u32, WIDE, c) }
+puts "PROBE | without a layout: #{f.quick}"

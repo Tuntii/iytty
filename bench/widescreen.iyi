@@ -1,0 +1,50 @@
+# The first draw of a screen of CJK never seen before. Trial only.
+
+@[Unsafe("opens a window through Win32")]
+module bench/widescreen
+
+import std/env::{ENV}
+import std/float
+import std/slice::{Bytes}
+import std/time::{Time}
+import github.com/tuntii/kilim/kilim/win32::*
+import iytty/term::{Term}
+import iytty/win/renderer::{Renderer}
+
+ZH = "终端模拟器是一种在图形界面中运行命令行程序的软件。它接收键盘输入，把字符发送给外壳程序，再把返回的文字显示在窗口里。现代终端支持多种颜色、字体样式和表情符号，还能分割窗格、查找历史记录。天气很好的时候，我们喜欢到公园散步，看孩子们放风筝，听老人们下棋聊天。经济发展需要稳定的环境，科学研究需要长期的投入。"
+JA = "端末エミュレータは、グラフィカルな画面でコマンドラインのプログラムを動かすソフトウェアです。キーボードの入力をシェルに送り、返ってきた文字をウィンドウに表示します。最近の端末はたくさんの色や書体に対応していて、画面を分割したり、過去の出力を検索したりできます。春になると桜の花が咲き、多くの人々が公園でお弁当を食べながら楽しい時間を過ごします。"
+KO = "터미널 에뮬레이터는 그래픽 화면에서 명령줄 프로그램을 실행하는 소프트웨어입니다. 키보드 입력을 셸에 보내고 돌아온 글자를 창에 표시합니다. 요즘 터미널은 다양한 색상과 글꼴을 지원하며 화면을 나누거나 지난 출력을 검색할 수 있습니다. 날씨가 좋은 날에는 공원에서 산책하며 아이들이 연을 날리는 모습을 바라봅니다."
+
+# 55 rows of 105 wide characters.
+def screen(which : String) : String
+  text = which == "zh" ? ZH : which == "ja" ? JA : KO
+  letters = [] of Char
+  text.each_char { |ch| letters << ch if ch.ord >= 0x2E80 }
+  String.build do |io|
+    io << "\e[H"
+    55.times do |row|
+      io << "\r\n" if row > 0
+      105.times do |col|
+        i = row * 105 + col
+        io << (which == "all" ? (0x4E00 + i).chr : letters[i % letters.size])
+      end
+    end
+  end
+end
+
+which = ENV["WIDE_TEXT"]? || "all"
+cls = wide("STATIC")
+hwnd = LibWin.CreateWindowExW(0_u32, cls.to_unsafe, cls.to_unsafe, WS_POPUP, 0, 0, 100, 100, null, null, null, null)
+r = Renderer.new(hwnd, 96_u32)
+w = 210 * r.cell_w + 2 * r.pad_x
+h = 55 * r.cell_h + r.pad_y + r.pad_low
+LibWin.SetWindowPos(hwnd, null, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
+LibWin.ShowWindow(hwnd, 8)
+r.resize(w, h)
+t = Term.new(210, 55)
+t.feed(Bytes.of("\e[?25labc"))
+r.draw(t, true)
+t.feed(Bytes.of(screen(which)))
+t0 = Time.monotonic
+r.draw(t, true)
+puts "WIDE | #{which} | #{(Time.monotonic - t0).total_milliseconds.round.to_i} ms"

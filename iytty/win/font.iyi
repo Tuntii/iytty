@@ -14,6 +14,7 @@ import iytty/clusters::{Clusters, cluster?}
 import iytty/ink::{Cover, Ink, Shades}
 import iytty/palette::{TEXT}
 import iytty/settings::{Settings, FONTS, MIN_POINTS, MAX_POINTS}
+import iytty/width::{picture?}
 
 # Of ASCII all but the space.
 LETTERS = 94
@@ -96,6 +97,26 @@ lib ::LibGlyphs
     inline : (Void*, Void*, Float32, Float32, Void*, Int32, Int32, Void*) -> Int32
   end
 
+  # The functions of an IDWriteTextAnalysisSource.
+  struct Reading
+    query : (Void*, Void*, Void**) -> Int32
+    add : Void* -> UInt32
+    release : Void* -> UInt32
+    at : (Void*, UInt32, UInt16**, UInt32*) -> Int32
+    before : (Void*, UInt32, UInt16**, UInt32*) -> Int32
+    direction : Void* -> Int32
+    locale : (Void*, UInt32, UInt32*, UInt16**) -> Int32
+    numbers : (Void*, UInt32, UInt32*, Void**) -> Int32
+  end
+
+  # One character for one to read, and no locale, as `format` has none.
+  struct Source
+    functions : Reading*
+    text : UInt16*
+    length : UInt32
+    none : UInt16*
+  end
+
   fun SystemParametersInfoW(what : UInt32, param : UInt32, value : Int32*, flags : UInt32) : Int32
   fun LoadLibraryExA(name : UInt8*, file : Void*, flags : UInt32) : Void*
   fun GetProcAddress(library : Void*, name : UInt8*) : Void*
@@ -148,6 +169,8 @@ pub class Font
   getter found : Bool = false
   # The font there is.
   getter family : String = ""
+  # How many wide characters were drawn without a layout.
+  getter quick : Int32 = 0
 
   # Smoothed as Windows is set to, unless told how, and how much of ClearType's colours to keep.
   def initialize(@dpi : UInt32, @told : Smoothing? = nil, @told_level : Float32? = nil, s : Settings = Settings.new)
@@ -155,6 +178,7 @@ pub class Font
     @faces = [] of Void*
     @letters = [] of Ink?
     @others = {} of UInt32 => Ink
+    @fallen = {} of UInt64 => Tuple(Float32, Float32)
     # IDWriteFactory2, since Windows 8.1
     iid = guid(0x0439fc60_u32, 0xca44_u16, 0x4994_u16, StaticArray[0x8d_u8, 0xee_u8, 0x3a_u8, 0x9a_u8, 0xf7_u8, 0xb7_u8, 0x32_u8, 0xec_u8])
     must(LibDWrite.DWriteCreateFactory(0_u32, pointerof(iid), pointerof(@dwrite)), "DWriteCreateFactory")
@@ -162,6 +186,42 @@ pub class Font
     must(com(Proc(Void*, Void**, Int32, Int32), slot(@dwrite, 3)).call(@dwrite, pointerof(@collection), 0), "GetSystemFontCollection")
     must(com(Proc(Void*, Void**, Int32), slot(@dwrite, 10)).call(@dwrite, pointerof(@params)), "CreateRenderingParams")
     @shades = smooth(s)
+    # IDWriteFactory2::GetSystemFontFallback
+    must(com(Proc(Void*, Void**, Int32), slot(@dwrite, 26)).call(@dwrite, pointerof(@fallback)), "GetSystemFontFallback")
+    @reading = LibGlyphs::Reading.new
+    @reading.query = ->(me : Void*, iid : Void*, to : Void**) { to.value = null; -2147467262 }
+    @reading.add = ->(me : Void*) { 1_u32 }
+    @reading.release = ->(me : Void*) { 1_u32 }
+    @reading.at = ->(me : Void*, at : UInt32, text : UInt16**, n : UInt32*) do
+      source = me.as(LibGlyphs::Source*).value
+      left = at < source.length
+      text.value = left ? source.text + at : Pointer(UInt16).new(0_u64)
+      n.value = left ? source.length - at : 0_u32
+      0
+    end
+    @reading.before = ->(me : Void*, at : UInt32, text : UInt16**, n : UInt32*) do
+      source = me.as(LibGlyphs::Source*).value
+      some = at > 0 && at <= source.length
+      text.value = some ? source.text : Pointer(UInt16).new(0_u64)
+      n.value = some ? at : 0_u32
+      0
+    end
+    @reading.direction = ->(me : Void*) { 0 }
+    @reading.locale = ->(me : Void*, at : UInt32, n : UInt32*, name : UInt16**) do
+      source = me.as(LibGlyphs::Source*).value
+      n.value = at < source.length ? source.length - at : 0_u32
+      name.value = source.none
+      0
+    end
+    @reading.numbers = ->(me : Void*, at : UInt32, n : UInt32*, to : Void**) do
+      source = me.as(LibGlyphs::Source*).value
+      n.value = at < source.length ? source.length - at : 0_u32
+      to.value = null
+      0
+    end
+    @source = LibGlyphs::Source.new
+    @source.text = Pointer(UInt16).malloc(2_u64)
+    @source.none = Pointer(UInt16).malloc(1_u64)
     @drawer = LibGlyphs::Drawer.new
     # E_NOINTERFACE: it is asked whether it is one of the later kinds.
     @drawer.query = ->(me : Void*, iid : Void*, to : Void**) { to.value = null; -2147467262 }
@@ -198,6 +258,7 @@ pub class Font
   pub def use(s : Settings) : Nil
     @shades = smooth(s) unless @faces.empty?
     @family = pick_family(s.fonts)
+    @base = wide(@family)
     @weight = s.weight.to_u32
     @bold = s.bold_weight.to_u32
     @faces.each { |f| release(f) }
@@ -293,6 +354,8 @@ pub class Font
     @strike_y = (@baseline - (m.strike_at * unit).round).to_i
     @letters = Array(Ink?).new(4 * LETTERS, nil)
     forget
+    @fallen.each_key { |face| release(Pointer(Void).new(face)) }
+    @fallen.clear
     release(@format)
     @format = null
     family = wide(@family)
@@ -341,7 +404,8 @@ pub class Font
                cover(pointerof(run), 0_f32, @baseline).ink(-@cell_w, 2 * @cell_w, 0, @cell_w, @cell_h)
              end
            else
-             lay_out(clusters.text(cp), attr)
+             plain = attr & WIDE != 0 && !cluster?(cp) && !picture?(cp.to_i)
+             (plain ? wide_ink(cp, attr) : nil) || lay_out(clusters.text(cp), attr)
            end
     @others[key] = made
     @kept += made.w * made.h * (made.coloured ? 4 : 3)
@@ -427,9 +491,90 @@ pub class Font
     c
   end
 
+  # A layout takes 0.2 ms, so of a wide character that is no picture only the first of a font
+  # gets one. Windows says which font the layout would take, the same way the layout asks, and
+  # the first layout where on the line it puts that font's letters. nil: lay it out.
+  def wide_ink(cp : UInt32, attr : UInt32) : Ink?
+    face, scale = fallen_face(cp, attr)
+    return nil if face.address == 0
+    width = 2 * @cell_w
+    size = @size * scale
+    glyph = 0_u16
+    glyphs(face, pointerof(cp), 1, pointerof(glyph))
+    adv = glyph == 0 ? 0_f32 : advance(face, glyph, size)
+    # One much wider than its cells is made smaller by `fit`.
+    if adv <= 0 || adv > width * 1.5_f32
+      release(face)
+      return nil
+    end
+    x = (width - adv) / 2
+    known = @fallen[face.address]?
+    unless known
+      # The face is kept, so no other can come to its address.
+      @runs = 0
+      made = lay_out(cp.to_i.chr.to_s, attr)
+      # Taken for the others only if the layout did just what would be done for them.
+      same = @runs == 1 && !@emoji && @run_face == face && @run_glyph == glyph && @run_size == size && @run_x == x && !colour_font?(face)
+      @fallen[face.address] = same ? {size, @run_y} : {0_f32, 0_f32}
+      return made
+    end
+    release(face)
+    return nil unless known[0] == size
+    run = LibGlyphs::Run.new
+    run.face = face
+    run.size = size
+    run.count = 1_u32
+    run.glyphs = pointerof(glyph)
+    run.advances = pointerof(adv)
+    @quick += 1
+    cover(pointerof(run), x, known[1]).ink(-@cell_w, width + @cell_w, 0, width, @cell_h)
+  end
+
+  # The face, to be released, that system font fallback gives a character, and how much larger
+  # or smaller it is to be.
+  def fallen_face(cp : UInt32, attr : UInt32) : Tuple(Void*, Float32)
+    text = @source.text
+    if cp >= 0x10000
+      text[0] = (0xD800 + (cp - 0x10000 >> 10)).to_u16
+      text[1] = (0xDC00 + (cp - 0x10000 & 0x3FF)).to_u16
+      @source.length = 2_u32
+    else
+      text[0] = cp.to_u16
+      @source.length = 1_u32
+    end
+    @source.functions = pointerof(@reading)
+    mapped = 0_u32
+    font = face = null
+    scale = 1_f32
+    weight = attr & BOLD != 0 ? @bold : @weight
+    style = attr & ITALIC != 0 ? 2_u32 : 0_u32
+    # IDWriteFontFallback::MapCharacters, IDWriteFont::CreateFontFace
+    map = com(Proc(Void*, LibGlyphs::Source*, UInt32, UInt32, Void*, UInt16*, UInt32, UInt32, UInt32, UInt32*, Void**, Float32*, Int32), slot(@fallback, 3))
+    map.call(@fallback, pointerof(@source), 0_u32, @source.length, @collection, @base.to_unsafe, weight, style, 5_u32, pointerof(mapped), pointerof(font), pointerof(scale))
+    return {null, scale} if font.address == 0
+    com(Proc(Void*, Void**, Int32), slot(font, 13)).call(font, pointerof(face)) if mapped == @source.length
+    release(font)
+    {face, scale}
+  end
+
+  # How far a glyph goes on, in pixels.
+  def advance(face : Void*, glyph : UInt16, size : Float32) : Float32
+    m = LibGlyphs::FontMetrics.new
+    # IDWriteFontFace::GetMetrics, ::GetDesignGlyphMetrics
+    com(Proc(Void*, LibGlyphs::FontMetrics*, Nil), slot(face, 8)).call(face, pointerof(m))
+    g = LibGlyphs::GlyphMetrics.new
+    com(Proc(Void*, UInt16*, UInt32, LibGlyphs::GlyphMetrics*, Int32, Int32), slot(face, 10)).call(face, pointerof(glyph), 1_u32, pointerof(g), 0)
+    g.advance.to_f32 * size / m.units
+  end
+
+  # IDWriteFontFace2::IsColorFont
+  def colour_font?(face : Void*) : Bool
+    com(Proc(Void*, Int32), slot(face, 30)).call(face) != 0
+  end
+
   # What the font lacks, and marks on letters. The layout is as high as a cell, its line
   # centred, so tall fonts fit.
-  def lay_out(text : String, attr : UInt32) : Ink
+  pub def lay_out(text : String, attr : UInt32) : Ink
     w = wide(text)
     n = w.size - 1
     width = (attr & WIDE != 0 ? 2 : 1) * @cell_w
@@ -471,6 +616,15 @@ pub class Font
 
   # One font's part of a layout.
   def laid(run : LibGlyphs::Run*, x : Float32, y : Float32) : Nil
+    @runs += 1
+    r = run.value
+    if r.count == 1
+      @run_face = r.face
+      @run_glyph = r.glyphs.value
+      @run_size = r.size
+      @run_x = x
+      @run_y = y
+    end
     if @wide
       layers = null
       # IDWriteFactory2::TranslateColorGlyphRun
@@ -563,6 +717,20 @@ pub class Font
   # For what is laid out.
   @format : Void*
   @drawer : LibGlyphs::Drawer
+  # For system font fallback, and by face what the first layout with it told: the size and
+  # the baseline; size 0 where it cannot be done without a layout.
+  @fallback : Void* = Pointer(Void).new(0_u64)
+  @reading : LibGlyphs::Reading
+  @source : LibGlyphs::Source
+  @base : Array(UInt16) = [] of UInt16
+  @fallen : Hash(UInt64, Tuple(Float32, Float32))
+  # The last run a layout gave, if of one glyph, and how many it gave.
+  @runs : Int32 = 0
+  @run_face : Void* = Pointer(Void).new(0_u64)
+  @run_glyph : UInt16 = 0_u16
+  @run_size : Float32 = 0_f32
+  @run_x : Float32 = 0_f32
+  @run_y : Float32 = 0_f32
   @laid : Cover = Cover.new(0, 0, 0, 0, Pointer(UInt8).new(0_u64))
   @wide : Bool = false
   @emoji : Bool = false
