@@ -1,0 +1,52 @@
+# What the three faces cost that are no longer made at start.
+@[Unsafe("reads the process's own memory counters")]
+module try/probe
+
+import github.com/tuntii/kilim/kilim/win32::{wide}
+import iytty/win/font::{Font}
+
+@[Link("kernel32")]
+lib ::LibProbe
+  struct Counters
+    cb : UInt32
+    faults : UInt32
+    peak_ws : UInt64
+    ws : UInt64
+    a : UInt64
+    b : UInt64
+    c : UInt64
+    d : UInt64
+    pagefile : UInt64
+    peak_pagefile : UInt64
+    own : UInt64
+  end
+
+  fun K32GetProcessMemoryInfo(process : Void*, out : Counters*, cb : UInt32) : Int32
+  fun GetCurrentProcess : Void*
+  fun QueryPerformanceCounter(t : Int64*) : Int32
+  fun QueryPerformanceFrequency(t : Int64*) : Int32
+end
+
+def own : Int64
+  c = LibProbe::Counters.new
+  LibProbe.K32GetProcessMemoryInfo(LibProbe.GetCurrentProcess, pointerof(c), sizeof(LibProbe::Counters).to_u32)
+  c.own.to_i64
+end
+
+def us : Int64
+  t = f = 0_i64
+  LibProbe.QueryPerformanceCounter(pointerof(t))
+  LibProbe.QueryPerformanceFrequency(pointerof(f))
+  t * 1_000_000 // f
+end
+
+a = us
+font = Font.new(96_u32)
+puts "PROBE Font.new with the regular face: #{us - a} us"
+[{700_u32, 0_u32}, {400_u32, 2_u32}, {700_u32, 2_u32}].each do |w, style|
+  m = own
+  a = us
+  font.face(w, style)
+  t = us - a
+  puts "PROBE face #{w}/#{style}: #{t} us, #{(own - m) // 1024} KB private"
+end
