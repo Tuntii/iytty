@@ -1,0 +1,32 @@
+name: try core
+on: { push: { branches: [try/core] } }
+permissions: { contents: read }
+jobs:
+  core:
+    strategy: { fail-fast: false, matrix: { v: [A, B, C, D, E, F] } }
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - shell: pwsh
+        run: |
+          foreach ($i in 1..5) { try { irm -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/iyilang/iyi/v0.22.0/install.ps1 | iex; break } catch { if ($i -eq 5) { throw }; Start-Sleep 20 } }
+          "$env:LOCALAPPDATA\Programs\iyi\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          iyi build --release bench/core.iyi -o before.exe
+          if ($LASTEXITCODE) { throw 'before' }
+          git apply --ignore-whitespace variants/${{ matrix.v }}.patch
+          if ($LASTEXITCODE) { throw 'patch' }
+          iyi build --release bench/core.iyi -o after.exe
+          if ($LASTEXITCODE) { throw 'after' }
+          $all = @{}
+          foreach ($i in 1..4) { foreach ($w in 'before', 'after') {
+            & "./$w.exe" | Select-String '^\| (.+) \| (\d+) \|$' | ForEach-Object { $k = $_.Matches[0].Groups[1].Value; $all["$k/$w"] = [Math]::Max([int]$_.Matches[0].Groups[2].Value, [int]$all["$k/$w"]) }
+          } }
+          $all.Keys | Where-Object { $_ -match '/before$' } | Sort-Object | ForEach-Object { $k = $_ -replace '/before$'; $b = $all["$k/before"]; $a = $all["$k/after"]; "RES ${{ matrix.v }} | $k | $b | $a | $([Math]::Round(100.0 * $a / $b - 100, 1)) %" }
+      - shell: pwsh
+        if: matrix.v == 'A' || matrix.v == 'B' || matrix.v == 'F'
+        run: |
+          foreach ($t in 'links', 'fuzz', 'term', 'unicode', 'history') { iyi build "test/${t}_test.iyi" -o "$t.exe"; & "./$t.exe"; if ($LASTEXITCODE) { "FAILED $t"; $bad = 1 } }
+          exit $bad

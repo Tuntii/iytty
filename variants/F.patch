@@ -1,0 +1,24 @@
+diff --git a/iytty/scrollback.iyi b/iytty/scrollback.iyi
+index 1f3b84a..ca6a449 100644
+--- a/iytty/scrollback.iyi
++++ b/iytty/scrollback.iyi
+@@ -284,10 +284,15 @@ pub class Scrollback
+   end
+ 
+   def put_marks(text : UInt8*, at : Int32, cp : UInt32) : Int32
+-    first = true
+-    @clusters.text(cp).each_char do |ch|
+-      at = put_char(text, at, ch.ord.to_u32) unless first
+-      first = false
++    s = @clusters.text(cp)
++    k = 1
++    while k < s.bytesize && s.byte_at(k) & 0xC0 == 0x80
++      k &+= 1
++    end
++    while k < s.bytesize
++      text[at] = s.byte_at(k)
++      at &+= 1
++      k &+= 1
+     end
+     at
+   end

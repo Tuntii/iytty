@@ -1,0 +1,86 @@
+diff --git a/iytty/links.iyi b/iytty/links.iyi
+index 24e1b49..c411cc2 100644
+--- a/iytty/links.iyi
++++ b/iytty/links.iyi
+@@ -4,6 +4,7 @@
+ 
+ module iytty/links
+ 
++import std/slice::{Slice}
+ import iytty/cell::{LINK, LINK_AT}
+ 
+ # The longest that browsers and Windows take, in bytes.
+@@ -114,9 +115,12 @@ end
+ 
+ # Whether an address may have that byte as it is (RFC 3986).
+ def own?(b : UInt8) : Bool
+-  letter?(b.to_u32) || one_of?("-._~:/?#[]@!$&'()*+,;=%", b.to_u32)
++  OWN[b.to_i]
+ end
+ 
++@[SafeReach("filled before the first call, then only read")]
++OWN = Slice(Bool).new(256) { |b| letter?(b.to_u32) || one_of?("-._~:/?#[]@!$&'()*+,;=%", b.to_u32) }
++
+ def one_of?(ascii : String, cp : UInt32) : Bool
+   ascii.bytesize.times { |i| return true if ascii.byte_at(i) == cp }
+   false
+diff --git a/iytty/term.iyi b/iytty/term.iyi
+index 5b1e40a..75273e5 100644
+--- a/iytty/term.iyi
++++ b/iytty/term.iyi
+@@ -946,7 +946,14 @@ pub class Term
+         return j &+ 1
+       when 0x1B
+         j = scan(p, i, n)
+-        break if j < 0 || @mark != 0
++        if j < 0
++          j = linked(p, i, n)
++          break if j == i
++          s.look(x, @attr, @fg, @bg)
++          i = j
++          next
++        end
++        break if @mark != 0
+         if p[j] == 'm'.ord
+           sgr
+           s.look(x, @attr, @fg, @bg)
+@@ -1586,7 +1593,29 @@ pub class Term
+     while at < @text.size && @text[at] != 0x3B
+       at += 1
+     end
+-    raw = at + 1 < @text.size ? String.new(@text, at + 1) : ""
++    leads(at + 1 < @text.size ? String.new(@text, at + 1) : "")
++  end
++
++  # The same for one that begins at i, if all of it is there. Answers where it ends, or i.
++  @[NoInline]
++  def linked(p : UInt8*, i : Int32, n : Int32) : Int32
++    at = i &+ 4
++    return i if at > n || p[i &+ 1] != 0x5D || p[i &+ 2] != 0x38 || p[i &+ 3] != 0x3B
++    while at < n && p[at] >= 0x20 && p[at] != 0x3B
++      at &+= 1
++    end
++    to = at
++    while to < n && p[to] >= 0x20
++      to &+= 1
++    end
++    return i if to == n || to &- i >= MAX_TEXT
++    ends = p[to] == 0x07 ? 1 : p[to] == 0x1B && to &+ 1 < n && p[to &+ 1] == 0x5C ? 2 : 0
++    return i if ends == 0
++    leads(at &+ 1 < to ? String.new(Slice(UInt8).new(p + at + 1, to &- at &- 1)) : "")
++    to &+ ends
++  end
++
++  def leads(raw : String) : Nil
+     @attr = @attr & ~LINK | @links.attribute(raw, @attr)
+   end
+ 
+@@ -1715,7 +1744,7 @@ pub class Term
+   # same as `escape` and `csi_byte` do for one that comes in pieces.
+   def sequence(p : UInt8*, i : Int32, n : Int32) : Int32
+     j = scan(p, i, n)
+-    return i if j < 0
++    return linked(p, i, n) if j < 0
+     csi(p[j])
+     j + 1
+   end

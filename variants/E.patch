@@ -1,0 +1,19 @@
+diff --git a/iytty/screen.iyi b/iytty/screen.iyi
+index d0dc615..bd57ff1 100644
+--- a/iytty/screen.iyi
++++ b/iytty/screen.iyi
+@@ -222,6 +222,14 @@ pub class Screen
+           eight(words + (x &+ k) &* 2, p + (i &+ k), high, look)
+           k &+= 8
+         end
++        if i &+ k &+ 8 <= n
++          to = k &+ Math.min(plain(word(p + (i &+ k))), most &- k)
++          while k < to
++            words[(x &+ k) &* 2] = high | p[i &+ k]
++            words[(x &+ k) &* 2 &+ 1] = look
++            k &+= 1
++          end
++        end
+         while k < most && p[i &+ k] >= 0x20 && p[i &+ k] < 0x7F
+           words[(x &+ k) &* 2] = high | p[i &+ k]
+           words[(x &+ k) &* 2 &+ 1] = look

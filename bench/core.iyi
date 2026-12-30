@@ -6,7 +6,7 @@ module bench/core
 import std/float
 import std/slice::{Slice, Bytes}
 import std/time::{Time}
-import bench/texts::{LOG, COLOUR, RGB, TURKISH, CJK, SCREEN}
+import bench/texts::{LOG, COLOUR, RGB, TURKISH, CJK, SCREEN, EMOJI, LONG, REGION, REDRAW, UNDERLINES, LINKS}
 import iytty/term::{Term}
 
 COLS = 120
@@ -50,6 +50,14 @@ speed("24-bit colour, a change per cell", RGB)
 speed("Turkish", TURKISH)
 speed("CJK", CJK)
 speed("full-screen program", SCREEN)
+speed("emoji", EMOJI)
+speed("long lines", LONG)
+speed("scrolling in a region", REGION)
+speed("an editor's page, drawn anew", REDRAW)
+speed("coloured underlines", UNDERLINES)
+speed("links", LINKS)
+MARKS = String.build { |io| 10_000.times { |i| io << "q\u{303}a x\u{323}\u{30A}b tie\u{302}\u{301}ng m\u{303} " << i << "\r\n" } }
+speed("marks", MARKS)
 puts ""
 puts "| scrollback of | KB per 1000 lines |"
 puts "|---|---:|"

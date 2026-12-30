@@ -1,0 +1,13 @@
+diff --git a/iytty/utf8.iyi b/iytty/utf8.iyi
+index 2a21452..36ec5dc 100644
+--- a/iytty/utf8.iyi
++++ b/iytty/utf8.iyi
+@@ -121,7 +121,7 @@ def ideographs(from : UInt8*, size : Int32, to : UInt8*, room : Int32, i : Int32
+     v = (from + i).as(UInt32*).value
+     cp = ((v & 0x0F) << 12 | (v >> 2) & 0xFC0 | (v >> 16) & 0x3F).unsafe_to_i32
+     break if v & 0xC0C0F0 != 0x8080E0 || cp < 0x800 || cp >> 11 == 0x1B
+-    w = width(cp)
++    w = cp >= 0x4E00 && cp < 0xA000 ? 2 : width(cp)
+     break if w == 0
+     (to + i).as(UInt32*).value = v
+     i &+= 3

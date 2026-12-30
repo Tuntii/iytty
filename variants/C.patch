@@ -1,0 +1,40 @@
+diff --git a/iytty/term.iyi b/iytty/term.iyi
+index 5b1e40a..8536b8e 100644
+--- a/iytty/term.iyi
++++ b/iytty/term.iyi
+@@ -928,7 +928,7 @@ pub class Term
+       # The next character wraps; one of two cells does already in the last column.
+       if x >= cols &- 1 && (x == cols && @eager || own?(p, i, n))
+         s.finish(at, x, true)
+-        @last = last(p, mark)
++        @last = 65
+         return i
+       end
+       case p[i]
+@@ -942,7 +942,7 @@ pub class Term
+           break
+         end
+         s.finish(at, x, false)
+-        @last = last(p, mark) if mark > from
++        @last = 65 if mark > from
+         return j &+ 1
+       when 0x1B
+         j = scan(p, i, n)
+@@ -956,7 +956,7 @@ pub class Term
+           if @bg != 0
+             j = erased(p, j &+ 1, n, text, at, x)
+             break if j < 0
+-            @last = last(p, mark) if mark > from
++            @last = 65 if mark > from
+             return j
+           end
+         end
+@@ -1091,7 +1091,7 @@ pub class Term
+     to = @s.write(p, i, n, @attr, @fg, @bg)
+     return i if to == i
+     @open = -1
+-    @last = last(p, to)
++    @last = 65
+     if @s.x == @s.limit
+       @s.x -= 1
+       @s.wrap_next = true
