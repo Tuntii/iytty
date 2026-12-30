@@ -123,7 +123,8 @@ READ_INPUT   = 0x50000F_u32
 WRITE_OUTPUT = 0x500013_u32
 SET_SERVER   = 0x50001F_u32
 
-# How iytty starts itself to serve a console, see `Driver#lend`.
+# How iytty starts itself to serve a console, see `Driver#lend`. A window that was open during an
+# update starts the new iytty with it, so what it means stays.
 pub SERVE = "--serve "
 
 # What a message asks for.

@@ -121,6 +121,10 @@ jobs:
         if: runner.arch != 'ARM64'
         shell: powershell
         run: ./tools/scale.ps1 -Exe "$PWD\iytty.exe"
+      - name: Update it
+        if: runner.arch != 'ARM64'
+        shell: powershell
+        run: ./tools/update.ps1 -Exe "$PWD\iytty.exe"
       # As the release job does it, with a version nobody could take for a real one.
       - name: Give it a version
         shell: pwsh

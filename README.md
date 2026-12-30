@@ -65,9 +65,13 @@ run it. There is nothing to install and nothing else to download; it needs Windo
 64-bit. The program is not signed, so Windows may ask before it runs it the first time: choose
 *More info*, then *Run anyway*.
 
-Keep the file where you like, and pin it to the taskbar or to Start. To update iytty, close it
-and put the new file in the place of the old one; your settings are elsewhere and stay. To remove
-it, delete the file, and the folder `%APPDATA%\iytty` with your settings.
+Keep the file where you like, and pin it to the taskbar or to Start. iytty updates itself: once a
+day it looks on GitHub for a new version and puts it in the place of the old one, for the next
+window you open. What is open goes on. It sends nothing about you, and with `updates = off` in the
+settings it connects to nothing; `iytty --update` then gets the newest when you want it. In a
+folder that only an administrator can write into, it only says that there is a new one.
+
+To remove iytty, delete the file, and the folder `%APPDATA%\iytty` with your settings.
 
 If something does not work, [docs/help.md](docs/help.md) may have it.
 
@@ -75,9 +79,9 @@ If something does not work, [docs/help.md](docs/help.md) may have it.
 
 `iytty` runs PowerShell, or the shell in your settings. `iytty --wsl` opens your default Linux
 distribution (or `iytty --wsl Debian` for a specific one), `iytty vim notes.txt` runs that instead,
-and `iytty --version` says which iytty it is. A program without a folder in its name is looked for
-in Windows' own folders and in `PATH`; one in the folder you are in needs `.\` before it, as in
-PowerShell.
+`iytty --version` says which iytty it is, and `iytty --update` gets the newest. A program without a
+folder in its name is looked for in Windows' own folders and in `PATH`; one in the folder you are in
+needs `.\` before it, as in PowerShell.
 
 | | |
 |---|---|
@@ -207,6 +211,7 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
     iytty's own keys, `options.iyi` lists the settings by pages, `page.iyi` is the screen for them.
   - What to run: `command.iyi` finds it and what to call it, `wsl.iyi` reads and makes the command
     lines of WSL and knows Linux folders.
+  - Updates: `update.iyi` reads what a release says about itself.
 - `iytty/win/`: Windows.
   - The console: `driver.iyi` exchanges messages with the console driver, `host.iyi` starts the
     shell and hands its calls to the core, `tabs.iyi` answers the shells of all panes by turns.
@@ -217,7 +222,8 @@ PowerShell, Git Bash, vim and Python on iytty's console and does nothing outside
   - The rest of Windows: `store.iyi` finds the settings file, writes it and notices when it changes,
     `wsl.iyi` reads the installed distributions from the registry, `access.iyi` answers screen
     readers, `notice.iyi` shows notifications, `taskbar.iyi` fills the button in the taskbar,
-    `version.iyi` says the version, and `crash.iyi` what went wrong if iytty itself did.
+    `version.iyi` says the version, `update.iyi` gets a new one, and `crash.iyi` what went wrong if
+    iytty itself did.
   - `iytty.res` is `assets/iytty.ico` as the linker takes it, made by `rc iytty.rc`.
 
 ## Measured

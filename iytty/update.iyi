@@ -1,0 +1,34 @@
+# What a release on GitHub says about itself, read without trusting it.
+
+module iytty/update
+
+import std/text
+
+# A version as a number to compare, or nil for one that is no release's, such as `dev`.
+pub def rank(version : String) : Int64?
+  parts = version.split(".")
+  return nil unless parts.size == 3 && parts.all? { |p| !p.empty? && p.bytesize <= 6 && p.chars.all? { |c| c.ord >= 0x30 && c.ord <= 0x39 } }
+  all = 0_i64
+  parts.each { |p| all = all * 1_000_000 + (p.to_i? || 0) }
+  all
+end
+
+# Whether the other one is to take this one's place. Never an older one.
+pub def newer?(mine : String, other : String) : Bool
+  a = rank(mine)
+  b = rank(other)
+  !a.nil? && !b.nil? && b > a
+end
+
+# The version whose page an address is, or nil.
+pub def released(address : String) : String?
+  version = address.partition("/tag/v")[2]
+  rank(version) ? version : nil
+end
+
+# The SHA-256 at the beginning of a file as sha256sum writes it, in small letters, or nil.
+pub def sum(text : String) : String?
+  return nil if text.bytesize < 64
+  it = text[0, 64].downcase
+  it.bytesize == 64 && it.chars.all? { |c| (c.ord >= 0x30 && c.ord <= 0x39) || (c.ord >= 0x61 && c.ord <= 0x66) } ? it : nil
+end

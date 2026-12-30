@@ -232,6 +232,7 @@ changes, more or fewer characters fit.
 | `notifications` | `on` | A program can tell you something (OSC 9, OSC 777), for example that a long build is done, from the far end of `ssh` too. iytty shows it as one of Windows' notifications, unless you are in that pane; a click on it takes you there. `off`: it shows none. |
 | `confirm-close` | `on` | Before a pane, a tab or the window closes, iytty asks if a program would be cut off by that: one that a shell started, a command of the shell's own that takes long, or what iytty was told to run if that is no shell. A shell at its prompt closes at once. `off`: everything does. |
 | `confirm-paste` | `on` | Before several lines are pasted, iytty shows them and asks: the program takes the end of each for Enter, so a shell runs them. It does not ask where the program that reads the keys can tell a paste from typing (bracketed paste), as vim and bash do. A single line is pasted without its end, so it runs when you press Enter. `off`: it never asks, and pastes all there is. |
+| `updates` | `on` | Once a day iytty looks on GitHub for a new version. If there is one, it downloads it, checks that all of it came and puts it where `iytty.exe` is. What is open goes on as it is; the next window you open is the new one, and the bottom of this one says so. `off`: iytty never connects to anything; `iytty --update` still gets the newest when you want it. |
 
 `shell`, `start-folder`, `wsl-distro` and `wsl-start-folder` are for the next tab or pane; the rest
 is for open ones too.

@@ -39,6 +39,7 @@ import iytty/win/store::{Store, SYSTEM}
 import iytty/win/notice::{Notice, TOLD}
 import iytty/win/taskbar::{Taskbar}
 import iytty/win/tabs::{Tabs, Pane, CLOSING_MS}
+import iytty/win/update::{Updates}
 import iytty/win/view::{View}
 
 # A program with a window and no console. The compiler's runtime (vcruntime140.dll) does not
@@ -549,6 +550,7 @@ pub class Window
       handles = @tabs.waits(@timer, watch)
       # The timer ends the wait for a frame; the timeout is there should it come too soon.
       next_ = Math.min(@changed ? due : Float64::INFINITY, Math.min(Math.min(blink_at, fade_at), Math.min(@slid_until, Math.min(@reread_at, Math.min(@shade_at, @stir_at)))))
+      next_ = Math.min(next_, @updates.due)
       @tabs.all.each { |h| next_ = Math.min(next_, h.due) }
       a = @access
       next_ = Math.min(next_, a.due) if a
@@ -571,6 +573,14 @@ pub class Window
         @renderer.show
       end
       rested if now >= @slid_until
+      @news = @updates.look(now, @s.updates) || @news if now >= @updates.due
+      n = @news
+      # It waits until there is nothing else to say.
+      if n && !@renderer.note? && !@paged
+        @renderer.note = [n]
+        @news = nil
+        @changed = true
+      end
       pump
       seek if finding?
       work
@@ -2602,6 +2612,9 @@ pub class Window
   @title : String = ""
   @store : Store
   @s : Settings
+  @updates : Updates = Updates.new(Time.monotonic.total_milliseconds)
+  # What there is to tell of an update.
+  @news : String? = nil
   # When the settings are to be read again.
   @reread_at : Float64 = Float64::INFINITY
   # Whether the frame is let through and blurred, as Windows was told last.
