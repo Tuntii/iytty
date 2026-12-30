@@ -473,7 +473,7 @@ module test/renderer_test
   # small for it and over round corners.
   30.times do |seed|
     r = Dice.new((seed + 1).to_u64 &* 0x9E3779B97F4A7C15_u64 | 1_u64)
-    s = use.call(["", "pane-style = card", "pane-style = card\npane-radius = 40\npane-padding-x = 0\npane-padding-y = 0"][seed % 3])
+    s = use.call(["", "pane-style = card", "pane-style = card\npane-radius = 40\npane-padding-x = 20\npane-padding-y = 20"][seed % 3])
     font = Font.new(96_u32, s: s)
     both = [Renderer.new(window, 96_u32, font, s), Renderer.new(window, 96_u32, font, s)]
     tree = Panes.new
