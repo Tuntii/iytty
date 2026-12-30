@@ -1,0 +1,36 @@
+# Not to be merged. Memory at the start, before and after #136, by turns on one machine.
+name: try pane memory
+on: { push: { branches: [try/pane-memory] } }
+permissions: { contents: read, actions: read }
+jobs:
+  memory:
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022], first: [old, new] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: By turns
+        shell: powershell
+        env: { GH_TOKEN: "${{ github.token }}", FIRST: "${{ matrix.first }}" }
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh run download 52757754453 -R Tuntii/iytty -n iytty -D old
+          gh run download 52781734809 -R Tuntii/iytty -n iytty -D new
+          $sum = @{}; 'old', 'new' | ForEach-Object { $sum[$_] = (Get-FileHash "$_\iytty.exe").Hash; "$_ $($sum[$_])" }
+          if ($sum.old -eq $sum.new) { throw 'the same program twice' }
+          $page = $env:GITHUB_STEP_SUMMARY; $env:GITHUB_STEP_SUMMARY = ''
+          $turns = if ($env:FIRST -eq 'old') { 'old', 'new' } else { 'new', 'old' }
+          $all = @('| Turn | Build | State | Own, MB | In RAM, MB | Handles |', '|---|---|---|---:|---:|---:|'); $bad = 0
+          foreach ($i in 1..3) { foreach ($b in $turns) {
+            $p = Start-Process "$b\iytty.exe" -ArgumentList 'cmd.exe' -PassThru; Start-Sleep 5; $p.Refresh()
+            $all += '| {0} | {1} | one shell | {2:0.0} | {3:0.0} | {4} |' -f $i, $b, ($p.PrivateMemorySize64 / 1MB), ($p.WorkingSet64 / 1MB), $p.HandleCount
+            Stop-Process -Id $p.Id -Force; Start-Sleep 1
+            # No minutes: the eight tabs are opened, measured, and measured again when all is quiet.
+            try {
+              & ./tools/long.ps1 -Exe "$PWD\$b\iytty.exe" -Minutes 0 | Where-Object { $_ -match '^\| (at first|all quiet) \| ([\d.]+) MB \| ([\d.]+) MB \| (\d+)' } |
+                ForEach-Object { [void]($_ -match '^\| (at first|all quiet) \| ([\d.]+) MB \| ([\d.]+) MB \| (\d+)'); $all += "| $i | $b | eight tabs, $($Matches[1]) | $($Matches[2]) | $($Matches[3]) | $($Matches[4]) |" }
+            } catch { $bad++; "turn $i, ${b}: $_"; Get-Process iytty -ErrorAction SilentlyContinue | Stop-Process -Force }
+            if ((Get-FileHash "$b\iytty.exe").Hash -ne $sum[$b]) { throw "$b is another program now" }
+          } }
+          $all; $all | Out-File -Append -Encoding utf8 $page
+          if ($bad) { throw "$bad turns failed" }
