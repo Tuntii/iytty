@@ -3,7 +3,7 @@ on: { push: { branches: [try/sw-memory] } }
 permissions: { contents: read, actions: read }
 jobs:
   memory:
-    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022], part: [measure] } }
+    strategy: { fail-fast: false, matrix: { os: [windows-2025], part: [measure] } }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -53,6 +53,7 @@ jobs:
           sed -i 's/n % @t\.rows$/(n % @t.rows).to_i32/' iytty/reader.iyi
           sed -i 's/Math\.min(@params\[i + 2\], 255)/Math.min(@params[i + 2], 255).to_u32/' iytty/term.iyi
           sed -i 's/0x4000 : 0)/0x4000 : 0).to_u32/; s/0x8000 : 0))/0x8000 : 0).to_u32)/' iytty/console.iyi
+          sed -i 's/PALETTE | (p - \([0-9]*\))/PALETTE | (p - \1).to_u32/; s/{RGB | r << 16 | g << 8 | b,/{RGB | (r << 16 | g << 8 | b).to_u32,/' iytty/term.iyi
           git diff --stat
           & $iyi build --release iytty.iyi -o out/dev.exe
           "DEV iytty build $LASTEXITCODE"

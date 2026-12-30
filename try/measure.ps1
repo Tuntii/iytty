@@ -1,4 +1,4 @@
-param([string[]]$Exe, [int]$Rounds = 10)
+param([string[]]$Exe, [int]$Rounds = 3)
 $ErrorActionPreference = 'Stop'
 Add-Type @'
 using System; using System.Runtime.InteropServices; using System.Diagnostics; using System.Collections.Generic; using System.Text;
