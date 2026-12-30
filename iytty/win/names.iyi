@@ -98,7 +98,8 @@ pub class Names
     r.right = n
     r.bottom = @sheet.h
     # In white on black each pixel is as light as it is covered.
-    (@sheet.w * @sheet.h).times { |i| @sheet.pixels[i] = 0_u32 }
+    # Only what is read below: the sheet is much wider than most names.
+    @sheet.h.times { |row| Math.min(n, @sheet.w).times { |i| @sheet.pixels[row * @sheet.w + i] = 0_u32 } }
     g = glyphs(s)
     size = g ? extent(g) : LibWin::Point.new
     if g && size.x <= n
