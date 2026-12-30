@@ -1,20 +1,26 @@
-# Not to be merged. The mark of a wrapped row, here and in Windows' own console.
+# Not to be merged. Lines after a cleared screen: v0.27.0, and the test with and without the fix.
 name: try gece c
 on: { push: { branches: [try/gece-c] } }
 permissions: { contents: read }
 jobs:
-  mark:
-    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022] } }
-    runs-on: ${{ matrix.os }}
+  released:
+    runs-on: windows-2025
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
       - shell: powershell
         run: |
           curl.exe -fsSL --retry 5 -o iytty.exe https://github.com/Tuntii/iytty/releases/download/v0.27.0/iytty.exe
-          $env:APPDATA = "$env:TEMP\w"; New-Item -ItemType Directory -Force "$env:APPDATA\iytty" | Out-Null; "updates = off`nconfirm-close = off`nwindow-columns = 80" | Out-File -Encoding ascii "$env:APPDATA\iytty\settings.txt"
-          $py = (Get-Command python).Source
-          foreach ($t in @('conhost', "$env:SystemRoot\System32\conhost.exe"), @('iytty', "$PWD\iytty.exe")) {
-            $p = Start-Process $t[1] -ArgumentList "`"$py`" `"$PWD\tools\wrapmark.py`" `"$PWD\$($t[0]).txt`"" -PassThru; [void]$p.WaitForExit(40000); if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
-            Get-Content "$($t[0]).txt" | ForEach-Object { "     $($t[0]): $_" }
-          }
+          ./tools/clear.ps1 -Exe "$PWD\iytty.exe"
+  test:
+    strategy: { fail-fast: false, matrix: { fix: [without, with] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env: { IYI_VERSION: 0.22.0 }
+    steps:
+      - uses: actions/checkout@v7
+      - if: matrix.fix == 'with'
+        run: git fetch -q origin fix/clear-wrap && git checkout FETCH_HEAD -- iytty test
+      - run: |
+          curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/iyilang/iyi/v$IYI_VERSION/install.sh" | sh
+          { "$HOME/.local/bin/iyi" test test/console_test.iyi && echo "     ${{ matrix.fix }} the fix: it passes"; } 2>&1 | tail -15 | sed 's/^/     /'
