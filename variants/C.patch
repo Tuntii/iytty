@@ -1,5 +1,5 @@
 diff --git a/iytty/width.iyi b/iytty/width.iyi
-index 7dfc763..5958414 100644
+index 7dfc763..5958ed5 100644
 --- a/iytty/width.iyi
 +++ b/iytty/width.iyi
 @@ -106,8 +106,37 @@ SIZE = 0x20000
@@ -15,23 +15,23 @@ index 7dfc763..5958414 100644
 +
 +def folded : Slice(UInt8)
 +  flat = build
-+  out = Slice(UInt8).new(SIZE, 0_u8)
++  all = Slice(UInt8).new(SIZE, 0_u8)
 +  kinds = 0
 +  (SIZE >> 8).times do |i|
 +    block = flat[i << 8, 256]
 +    k = 0
-+    while k < kinds && out[k << 8, 256] != block
++    while k < kinds && all[k << 8, 256] != block
 +      k += 1
 +    end
 +    if k == kinds
 +      raise "too many kinds of width blocks" if kinds == 256
-+      out[k << 8, 256].copy_from(block)
++      all[k << 8, 256].copy_from(block)
 +      kinds += 1
 +    end
 +    BLOCK[i] = k.to_u8
 +  end
 +  small = Slice(UInt8).new(kinds << 8, 0_u8)
-+  small.copy_from(out[0, kinds << 8])
++  small.copy_from(all[0, kinds << 8])
 +  small
 +end
 +

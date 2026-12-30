@@ -1,8 +1,16 @@
 diff --git a/iytty/clusters.iyi b/iytty/clusters.iyi
-index d7db9f7..b1e4c15 100644
+index d7db9f7..599b9ff 100644
 --- a/iytty/clusters.iyi
 +++ b/iytty/clusters.iyi
-@@ -27,6 +27,8 @@ pub class Clusters
+@@ -4,6 +4,7 @@
+ 
+ module iytty/clusters
+ 
++import std/slice::{Slice}
+ import std/text
+ import std/unicode::{Unicode}
+ 
+@@ -27,6 +28,8 @@ pub class Clusters
      @letters = [] of UInt32
      @lasts = [] of UInt32
      @joined = {} of UInt64 => UInt32
@@ -11,7 +19,7 @@ index d7db9f7..b1e4c15 100644
    end
  
    # What a cell's number stands for.
-@@ -48,8 +50,14 @@ pub class Clusters
+@@ -48,8 +51,14 @@ pub class Clusters
    # else a number for them. Its own if there is no room.
    pub def join(cp : UInt32, mark : Int32, most : Int32 = MAX_MARKS) : UInt32
      key = cp.to_u64 | mark.to_u64 << 32 | most.to_u64 << 56
@@ -27,7 +35,7 @@ index d7db9f7..b1e4c15 100644
      s = text(cp)
      return cp if s.size > most
      s += mark.chr.to_s
-@@ -74,4 +82,6 @@ pub class Clusters
+@@ -74,4 +83,6 @@ pub class Clusters
    @lasts : Array(UInt32)
    # What came of a character, a mark and how many there may be: emoji come again and again.
    @joined : Hash(UInt64, UInt32)

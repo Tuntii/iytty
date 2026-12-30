@@ -3,8 +3,17 @@ on: { push: { branches: [try/sw-core] } }
 permissions: { contents: read }
 jobs:
   core:
-    strategy: { fail-fast: false, max-parallel: 4, matrix: { v: [A, B, C, D, E, F, G] } }
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - { name: A-2022, os: windows-2022, pre: '', v: A }
+          - { name: B-on-A-2025, os: windows-2025, pre: A, v: B }
+          - { name: B-on-A-2022, os: windows-2022, pre: A, v: B }
+          - { name: C, os: windows-2025, pre: '', v: C }
+          - { name: F, os: windows-2025, pre: '', v: F }
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - shell: pwsh
@@ -14,6 +23,7 @@ jobs:
       - shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          if ('${{ matrix.pre }}') { git apply --ignore-whitespace variants/${{ matrix.pre }}.patch; if ($LASTEXITCODE) { throw 'pre' } }
           foreach ($b in 'core', 'mix') { iyi build --release "bench/$b.iyi" -o "before-$b.exe"; if ($LASTEXITCODE) { throw 'before' } }
           git apply --ignore-whitespace variants/${{ matrix.v }}.patch
           if ($LASTEXITCODE) { throw 'patch' }
@@ -22,7 +32,7 @@ jobs:
           foreach ($i in 1..4) { foreach ($b in 'core', 'mix') { foreach ($w in 'before', 'after') {
             & "./$w-$b.exe" | Select-String '^\| (.+) \| (\d+) \|$' | ForEach-Object { $k = $_.Matches[0].Groups[1].Value; $all["$k/$w"] = [Math]::Max([int]$_.Matches[0].Groups[2].Value, [int]$all["$k/$w"]) }
           } } }
-          $all.Keys | Where-Object { $_ -match '/before$' } | Sort-Object | ForEach-Object { $k = $_ -replace '/before$'; $b = $all["$k/before"]; $a = $all["$k/after"]; "RES ${{ matrix.v }} | $k | $b | $a | $([Math]::Round(100.0 * $a / $b - 100, 1)) %" }
+          $all.Keys | Where-Object { $_ -match '/before$' } | Sort-Object | ForEach-Object { $k = $_ -replace '/before$'; $b = $all["$k/before"]; $a = $all["$k/after"]; "RES ${{ matrix.name }} | $k | $b | $a | $([Math]::Round(100.0 * $a / $b - 100, 1)) %" }
       - shell: pwsh
         run: |
           foreach ($t in 'links', 'fuzz', 'term', 'unicode', 'history', 'reflow', 'stable', 'hostile') { iyi build "test/${t}_test.iyi" -o "$t.exe"; if ($LASTEXITCODE) { "FAILED build $t"; $bad = 1; continue }; & "./$t.exe"; if ($LASTEXITCODE) { "FAILED $t"; $bad = 1 } else { "PASSED $t" } }
