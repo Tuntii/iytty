@@ -1,46 +1,35 @@
-# Not to be merged. #136 with 100 real shells, on Windows 11, and Ctrl+C as v0.26.2 has it.
+# Not to be merged. What is WSL's own limit, and #136 on Windows 11 without real keys.
 name: try hundred
 on: { push: { branches: [try/hundred] } }
 permissions: { contents: read, actions: read }
 jobs:
-  shells:
-    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022], shell: [powershell, wsl] } }
+  wsl:
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022], what: [alone, iytty-64, iytty-100] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - shell: powershell
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          gh run download 52842697795 -R Tuntii/iytty -n try-hundred-iytty -D new; if ($LASTEXITCODE) { exit 1 }
-          ./tools/shells.ps1 -Exe "$PWD\new\iytty.exe" -Shell ${{ matrix.shell }}
-  eleven:
-    strategy: { fail-fast: false, matrix: { what: [use, close, powershell] } }
-    runs-on: windows-11-arm
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - shell: powershell
         env: { GH_TOKEN: "${{ github.token }}", WHAT: "${{ matrix.what }}" }
         run: |
-          (Get-CimInstance Win32_OperatingSystem).Caption
+          if ($env:WHAT -eq 'alone') { ./tools/many-wsl.ps1; exit 0 }
           gh run download 52842697795 -R Tuntii/iytty -n try-hundred-iytty -D new; if ($LASTEXITCODE) { exit 1 }
-          $new = "$PWD\new\iytty.exe"
-          switch ($env:WHAT) {
-            'use' { ./tools/hundred.ps1 -Exe $new -Name '#136 on 11' -Limit -Picture "$PWD\hundred.png" }
-            'close' { ./tools/hundred.ps1 -Exe $new -Name '#136 on 11' -Mode close }
-            'powershell' { ./tools/shells.ps1 -Exe $new }
-          }
-      - uses: actions/upload-artifact@v7
-        if: always() && matrix.what == 'use'
-        with: { name: hundred-windows-11, path: hundred.png, if-no-files-found: ignore }
-  before:
-    runs-on: windows-2025
+          ./tools/shells.ps1 -Exe "$PWD\new\iytty.exe" -Shell wsl -Panes $env:WHAT.Split('-')[1]
+  eleven:
+    strategy: { fail-fast: false, matrix: { name: [v0262, pr136] } }
+    runs-on: windows-11-arm
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-        with: { ref: fix/ctrl-c-copies }
-      - name: v0.26.2 with the new test, which it has to fail
-        shell: powershell
+      - shell: powershell
+        env: { GH_TOKEN: "${{ github.token }}", NAME: "${{ matrix.name }}" }
         run: |
-          curl.exe -fsSL --retry 5 -o iytty.exe https://github.com/Tuntii/iytty/releases/download/v0.26.2/iytty.exe
-          ./tools/clipboard.ps1 -Exe "$PWD\iytty.exe"
+          gh run download 52842697795 -R Tuntii/iytty -n try-hundred-iytty -D new; if ($LASTEXITCODE) { exit 1 }
+          curl.exe -fsSL --retry 5 -o v0262.exe https://github.com/Tuntii/iytty/releases/download/v0.26.2/iytty.exe
+          $exe, $tabs = if ($env:NAME -eq 'v0262') { "$PWD\v0262.exe", 0 } else { "$PWD\new\iytty.exe", 99 }
+          ./tools/looks.ps1 -Exe $exe -Name $env:NAME -Tabs $tabs
+          Copy-Item "$env:TEMP\iytty-looks\pics" . -Recurse
+          if (Select-String -Quiet 'ERROR' "$env:TEMP\iytty-looks\*.log") { exit 1 }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: "eleven-${{ matrix.name }}", path: pics, if-no-files-found: ignore }

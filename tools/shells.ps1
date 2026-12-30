@@ -35,6 +35,11 @@ try {
   }
   foreach ($j in 1..60) { if ([IO.Directory]::GetFiles($at, '*.ran').Length -ge $tabs) { break }; Start-Sleep 1 }
   $n = [IO.Directory]::GetFiles($at, '*.ran').Length; Check ($n -eq $tabs) "$n of $tabs tabs ran their command"
+  [Desk]::Press(0x11, 0x12, 0x39); Start-Sleep 1
+  # What the tab shows that is in front now.
+  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
+  $k = [Windows.Automation.TreeWalker]::ControlViewWalker; $c = $k.GetFirstChild([Windows.Automation.AutomationElement]::FromHandle($h))
+  while ($c) { if ($c.Current.ClassName -eq 'TermControl') { Write-Host "$Shell, ${Panes}: a pane says: $($c.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(300).Trim() -replace '\s+', ' ')" }; $c = $k.GetNextSibling($c) }
   $p.Refresh(); $o = Get-CimInstance Win32_OperatingSystem
   Write-Host ('{0}, {1}: iytty holds {2:0.0} MB, {3} handles; Windows has {4:0.0} of {5:0.0} GB free' -f $Shell, $Panes, ($p.PrivateMemorySize64 / 1MB), $p.HandleCount, ($o.FreePhysicalMemory / 1MB), ($o.TotalVisibleMemorySize / 1MB))
   $c0 = $p.TotalProcessorTime.TotalMilliseconds; Start-Sleep 10; $p.Refresh(); $idle = $p.TotalProcessorTime.TotalMilliseconds - $c0; Check ($idle -lt 500) ('a quiet window rests: {0:0} ms in 10 s' -f $idle)
