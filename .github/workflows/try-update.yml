@@ -1,0 +1,30 @@
+name: try update
+on:
+  push:
+    branches: [try/updates]
+env:
+  IYI_VERSION: 0.22.0
+jobs:
+  update:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install iyi
+        shell: pwsh
+        run: |
+          irm -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/iyilang/iyi/v$env:IYI_VERSION/install.ps1 | iex
+          "$env:LOCALAPPDATA\Programs\iyi\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - name: Build
+        run: iyi build --release iytty.iyi -o iytty.exe
+      - name: Test
+        run: iyi test test/update_test.iyi
+      - name: Update it
+        shell: powershell
+        run: |
+          try { Set-MpPreference -DisableRealtimeMonitoring $false; Set-Service WinDefend -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service WinDefend } catch { "scanner: $_" }; Start-Sleep 5
+          "scanner: $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
+          ./tools/update.ps1 -Exe "$PWD\iytty.exe"
