@@ -41,6 +41,8 @@ lib ::LibHost
   fun ReadProcessMemory(process : Void*, from : UInt64, into : Void*, size : UInt64, got : UInt64*) : Int32
   fun OpenProcess(access : UInt32, inherit : Int32, pid : UInt32) : Void*
   fun TerminateProcess(process : Void*, code : Int32) : Int32
+  fun RegisterWaitForSingleObject(wait : Void**, object : Void*, callback : Void*, context : Void*, ms : Int32, flags : Int32) : Int32
+  fun UnregisterWaitEx(wait : Void*, done : Void*) : Int32
   fun GetExitCodeProcess(process : Void*, code : Int32*) : Int32
 end
 
@@ -106,6 +108,12 @@ pub class Host
     # Not in user32's import library.
     user = LibHost.LoadLibraryA("user32.dll".to_unsafe)
     @control = LibDriver.GetProcAddress(user, "ConsoleControl".to_unsafe)
+    # The program's end rings the bell too. What Windows' own thread calls is Windows' SetEvent,
+    # which takes the event and no notice of what comes after. WT_EXECUTEONLYONCE
+    ring = LibDriver.GetProcAddress(LibHost.LoadLibraryA("kernel32.dll".to_unsafe), "SetEvent".to_unsafe)
+    hook = null
+    LibHost.RegisterWaitForSingleObject(pointerof(hook), @process, ring, Driver.bell, -1, 8)
+    @hook = hook
     name
   end
 
@@ -244,9 +252,20 @@ pub class Host
     LibHost.GetExitCodeProcess(@process, pointerof(code)) != 0 && code == -1073741502 ? unknown("A program could not use it: status 0xc0000142") : nil
   end
 
-  # Until a call comes, or for so many milliseconds.
+  # Until a call comes, or for so many milliseconds; less if another console rings.
   pub def wait(ms : Int32) : Nil
-    LibDriver.WaitForSingleObject(@driver.event, ms)
+    LibDriver.ResetEvent(@driver.event)
+    LibDriver.WaitForSingleObject(@driver.event, ms) unless called?
+  end
+
+  # Whether a call has come that is not answered yet.
+  pub def called? : Bool
+    @driver.called?
+  end
+
+  # Whether the program iytty was started for has ended.
+  pub def exited? : Bool
+    LibDriver.WaitForSingleObject(@process, 0) == 0
   end
 
   # Answers the calls that have come, for about that long. False if there were none.
@@ -358,6 +377,8 @@ pub class Host
       LibDriver.CloseHandle(p)
     end
     @driver.close
+    # INVALID_HANDLE_VALUE: not before a ring under way is over.
+    LibHost.UnregisterWaitEx(@hook, Pointer(Void).new(0xFFFFFFFFFFFFFFFF_u64)) unless @hook.address == 0
     LibDriver.CloseHandle(@process)
     forget
     LibWin.DestroyWindow(@window) unless @window.address == 0
@@ -560,6 +581,8 @@ pub class Host
   end
 
   @driver : Driver
+  # What rings the bell when the program ends.
+  @hook : Void* = null
   # The name of the program iytty was started for.
   @program : String
   # The window that stands for this console, if it is not iytty's own.
