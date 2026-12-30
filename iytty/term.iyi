@@ -952,7 +952,13 @@ pub class Term
           s.look(x, @attr, @fg, @bg)
         else
           # Erases to the right, where nothing is yet.
-          break if p[j] != 'K'.ord || arg(0) != 0 || @bg != 0 || x == cols
+          break if p[j] != 'K'.ord || arg(0) != 0 || x == cols
+          if @bg != 0
+            j = erased(p, j &+ 1, n, text, at, x)
+            break if j < 0
+            @last = last(p, mark) if mark > from
+            return j
+          end
         end
         i = j &+ 1
       when 0x09
@@ -978,6 +984,34 @@ pub class Term
     self.pen = was
     @stuck = i
     from
+  end
+
+  # For `pack`: the rest of the row, from cell x on, is erased in a colour. The cursor stays at
+  # x, so but for colours nothing may come before the row ends. Answers where the next one
+  # begins, or -1.
+  @[NoInline]
+  def erased(p : UInt8*, i : Int32, n : Int32, text : UInt8*, at : Int32, x : Int32) : Int32
+    s = @scrollback
+    s.look(x, 0_u32, @fg, @bg)
+    cols = @s.cols
+    while x < cols
+      text[at] = 32_u8
+      at &+= 1
+      x &+= 1
+    end
+    while i < n && p[i] == 0x1B
+      j = scan(p, i, n)
+      return -1 if j < 0 || @mark != 0 || p[j] != 'm'.ord
+      sgr
+      i = j &+ 1
+    end
+    j = i
+    while j < n && p[j] == 0x0D
+      j &+= 1
+    end
+    return -1 if j == n || p[j] != 0x0A || (j == i && !@newline)
+    s.finish(at, x, false)
+    j &+ 1
   end
 
   # For `pack`: joins what comes next to the character that ends at `mark`, as `char` would, if
