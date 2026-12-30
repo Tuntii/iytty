@@ -1,0 +1,52 @@
+# Writes to the console as fast as it can for a while and says how much.
+@[Unsafe("writes to the console through kernel32")]
+module trial/flood
+
+import std/file::{File}
+import std/slice::{Slice, Bytes}
+import std/time::{Time}
+import std/text
+import bench/texts::{LOG, COLOUR}
+
+@[Link("kernel32")]
+lib ::LibFlood
+  fun SetConsoleMode(handle : Void*, mode : UInt32) : Int32
+  fun SetConsoleOutputCP(page : UInt32) : Int32
+end
+
+dir = Program.env("FLOOD_DIR") || "."
+chunk = (Program.env("FLOOD_CHUNK") || "4096").to_i
+secs = (Program.env("FLOOD_SECS") || "8").to_i
+text = (Program.env("FLOOD_TEXT") || "log") == "log" ? LOG : COLOUR
+all = Slice(UInt8).new(chunk + text.bytesize, 0_u8)
+i = 0
+while i < all.size
+  all[i] = text.byte_at(i % text.bytesize)
+  i += 1
+end
+out_ = LibC.GetStdHandle(-11)
+LibFlood.SetConsoleOutputCP(65001_u32)
+LibFlood.SetConsoleMode(out_, 7_u32)
+me = 0
+while File.exists?("#{dir}\\#{me}.ready")
+  me += 1
+end
+File.open("#{dir}\\#{me}.ready", "wb") { |f| f << "1" }
+while !File.exists?("#{dir}\\go")
+  sleep 20
+end
+bytes = 0_i64
+at = 0
+start = Time.monotonic
+ms = 0.0
+while ms < secs * 1000.0
+  got = 0
+  LibC.WriteFile(out_, (all.to_unsafe + at).as(Void*), chunk, pointerof(got), Pointer(Void).new(0_u64).as(LibC::OVERLAPPED*))
+  bytes += got
+  at = (at + got) % text.bytesize
+  ms = (Time.monotonic - start).total_milliseconds
+end
+File.open("#{dir}\\#{me}.out", "wb") { |f| f << "#{bytes} #{ms.round.to_i}" }
+while !File.exists?("#{dir}\\quit")
+  sleep 100
+end
