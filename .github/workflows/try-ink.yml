@@ -3,7 +3,7 @@ on: { push: { branches: [try/sw-ink] } }
 permissions: { contents: read }
 jobs:
   ab:
-    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022], what: [bench, test] } }
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022], what: [test] } }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

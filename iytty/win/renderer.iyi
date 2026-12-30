@@ -810,23 +810,14 @@ pub class Renderer
     shown = v.shown + r * v.cols
     reach = v.reach + r * v.cols
     row = @sheet.pixels + (v.y + r * cell_h) * @sheet.w + v.x
-    # Most text has no ink over a cell's edge and no lines: then the other passes are left out.
-    goes = a > 0 && reach[a - 1] != 0 || b + 1 < v.cols && reach[b + 1] != 0
-    lined = false
-    (a..b).each do |x|
-      reach[x] = cell(clusters, shown[x], row + x * cell_w)
-      goes ||= reach[x] != 0
-      lined ||= shown[x].what & (LINES | FLOOR) != 0 || shown[x].lines != 0
-    end
+    (a..b).each { |x| reach[x] = cell(clusters, shown[x], row + x * cell_w) }
     # Ink that goes on over its cell's edge, into a cell of the same background.
-    if goes
-      (Math.max(a - 1, 0)..Math.min(b + 1, v.cols - 1)).each do |x|
-        next if reach[x] == 0
-        over(clusters, shown, x, -1, row) if reach[x] & 1 != 0 && x > a && x - 1 <= b
-        over(clusters, shown, x, 1, row) if reach[x] & 2 != 0 && x < b && x + 1 >= a
-      end
+    (Math.max(a - 1, 0)..Math.min(b + 1, v.cols - 1)).each do |x|
+      next if reach[x] == 0
+      over(clusters, shown, x, -1, row) if reach[x] & 1 != 0 && x > a && x - 1 <= b
+      over(clusters, shown, x, 1, row) if reach[x] & 2 != 0 && x < b && x + 1 >= a
     end
-    (a..b).each { |x| lines(shown[x], row + x * cell_w, v.mark) if shown[x].what & (LINES | FLOOR) != 0 || shown[x].lines != 0 } if lined
+    (a..b).each { |x| lines(shown[x], row + x * cell_w, v.mark) if shown[x].what & (LINES | FLOOR) != 0 || shown[x].lines != 0 }
     v.left = Math.min(v.left, a)
     v.right = Math.max(v.right, b)
     v.top = Math.min(v.top, r)
