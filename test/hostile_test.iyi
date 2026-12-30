@@ -1,0 +1,181 @@
+# What somebody could put into a file to spoil the day of whoever shows it, or a program do that
+# went wrong. iytty goes on, and soon. test/storm_test.iyi has noise of every kind.
+
+@[Unsafe("sets a variable of the process")]
+module test/hostile_test
+
+import std/slice::{Slice, Bytes}
+import std/time::{Time}
+import iytty/cell::*
+import iytty/codepage::{push}
+import iytty/console::{Console, INPUT}
+import iytty/line::{Line}
+import iytty/term::{Term}
+import test/helper::*
+
+# In seconds. What this is about took minutes.
+SOON = 20.0
+
+def soon(what : String, & : -> Nil) : Nil
+  from = Time.monotonic
+  yield
+  s = (Time.monotonic - from).total_seconds
+  puts "#{what}: #{s} s"
+  expect s < SOON, "#{what} took #{s} s"
+end
+
+def utf16(s : String) : Bytes
+  list = [] of UInt16
+  s.each_char { |c| push(list, c.ord) }
+  Slice(UInt8).new(list.size * 2) { |i| (list[i // 2] >> i % 2 * 8 & 0xFF).to_u8 }
+end
+
+# ---- A prompt that Windows' console edits: cmd's, Python's input() ----
+
+# A program waits for a line, and a file that is shown meanwhile asks where the cursor is, again
+# and again. Each answer is text of that line.
+c = Console.new(120, 30)
+c.connect(100_u64, 7_u32, "cmd.exe")
+body = Slice(UInt8).new(20) { |i| i == 0 || i == 1 ? 1_u8 : i == 4 ? 14_u8 : 0_u8 }
+expect c.call(1_u64, 100_u64, INPUT, 0x1000005_u32, body, utf16("CMD.EXE"), 200).nil?, "a program waits for a line"
+c.write(2_u64, utf16("\e[6n" * 4096), true)
+waits = c.input.records.size
+expect waits > 20_000, "#{waits} characters wait"
+soon("#{waits} characters of answers in one line") { c.serve { |id, r, b| expect false, "no line has ended" } }
+expect c.input.records.empty?, "all are in it"
+
+# However the line is edited, it looks as one that was typed at once.
+LETTERS = ['a', 'b', ' ', ' ', 'ş', '漢', '\t', '\u{1}', '🙂']
+200.times do |seed|
+  r = Dice.new((seed + 1).to_u64 &* 0x9E3779B97F4A7C15_u64 | 1_u64)
+  cols = 9 + r.below(12)
+  t = term(cols, 30, "> ")
+  l = Line.new(t, true, ["echo old", "漢字 line"], 50, "")
+  120.times do |i|
+    if r.below(3) > 0 && l.text.size < 60
+      l.key(0, LETTERS[r.below(LETTERS.size)], false)
+    else
+      # Home, End, Left, Right, Delete, Insert, Up, Esc.
+      l.key([0x24, 0x23, 0x25, 0x25, 0x27, 0x2E, 0x2D, 0x26, 0x1B][r.below(r.below(9) == 0 ? 9 : 7)], '\0', r.below(4) == 0)
+    end
+    l.key(0, '\b', false) if r.below(9) == 0
+    if r.below(40) == 0
+      l.hide
+      cols = 9 + r.below(12)
+      t.resize(cols, 30)
+      l.show
+    end
+    other = term(cols, 30, "> ")
+    all = Line.new(other, true, [] of String, 50, "")
+    l.text.each { |x| all.key(0, x, false) }
+    (l.text.size - l.at).times { all.key(0x25, '\0', false) }
+    expect_eq({text(t), cursor(t)}, {text(other), cursor(other)}, "seed #{seed}, key #{i}: the line #{l.text.join.inspect}")
+  end
+end
+
+# ---- Margins, regions and long characters ----
+
+EDGES = ["", "0", "1", "2", "3", "7", "40", "999", "1000", "1001", "65536", "2147483647", "2147483648", "99999999999999999999"]
+MOVES = ["@", "P", "X", "L", "M", "S", "T", "b", "A", "B", "C", "D", "E", "F", "G", "d", "I", "Z", "a", "e", "`", "J", "K"]
+MODES = ["\e[?69h", "\e[?69h", "\e[?69l", "\e[?6h", "\e[?6l", "\e[?5h", "\e[?5l", "\e[4h", "\e[4l", "\e[?7h", "\e[?7l", "\e[?2027h", "\e[?2027l", "\e[?1049h", "\e[?1049l", "\e[?3h", "\e7", "\e8", "\eM", "\eD", "\eE", "\e#8", "\e[!p", "\n", "\r", "\t", "\b"]
+LONG = ["漢" * 30, "e" + "\u{301}" * 1000, "👨" + "\u{200D}👩" * 300, "🇹" * 99, "\u{200D}" * 99, "\u{FE0F}" * 50, "\u{1112}" * 40 + "\u{1161}" * 40, "क्" * 60, "x" * 200, "ｱﾞ" * 20]
+
+def one(r : Dice, of : Array(String)) : String
+  of[r.below(of.size)]
+end
+
+def whole?(t : Term) : Bool
+  return false unless t.cursor_col >= 0 && t.cursor_col < t.cols && t.screen.y >= 0 && t.screen.y < t.rows
+  t.rows.times do |y|
+    cells = t.line(t.top_line + y)
+    cells.each_with_index do |cell, x|
+      return false if cell.attr & WIDE != 0 && !(x + 1 < t.cols && cells[x + 1].attr & TAIL != 0)
+      return false if cell.attr & TAIL != 0 && !(x > 0 && cells[x - 1].attr & WIDE != 0)
+    end
+  end
+  true
+end
+
+soon("margins and regions") do
+  150.times do |seed|
+    r = Dice.new((seed + 1).to_u64 &* 0xD6E8FEB86659FD93_u64 | 1_u64)
+    t = Term.new(2 + r.below(50), 1 + r.below(15), 200)
+    parts = Term.new(t.cols, t.rows, 200)
+    300.times do |i|
+      s = case r.below(6)
+          when 0 then one(r, MODES)
+          when 1 then "\e[#{one(r, EDGES)};#{one(r, EDGES)}#{r.below(2) == 0 ? "r" : "s"}"
+          when 2 then "\e[#{r.below(t.cols + 2)};#{r.below(t.cols + 2)}#{r.below(2) == 0 ? "r" : "s"}"
+          when 3 then "\e[#{r.below(t.rows + 2)};#{r.below(t.cols + 2)}H" + one(r, LONG)
+          when 4 then "\e[4#{r.below(8)}m" + one(r, LONG)
+          else        "\e[#{one(r, EDGES)}#{one(r, MOVES)}"
+          end
+      feed(t, s)
+      s.each_byte { |b| parts.feed(Slice(UInt8).new(1, b)) }
+      expect whole?(t), "seed #{seed}, #{i}: after #{s[0, 40].inspect}"
+      if r.below(60) == 0
+        cols = 2 + r.below(50)
+        rows = 1 + r.below(15)
+        [t, parts].each { |x| x.resize(cols, rows) }
+        expect whole?(t), "seed #{seed}, #{i}: at #{cols}x#{rows}"
+      end
+    end
+    expect_eq({text(parts), cursor(parts)}, {text(t), cursor(t)}, "seed #{seed}: byte by byte")
+  end
+end
+
+{% if flag?(:win32) %}
+  import std/dir::{Dir}
+  import std/file::{File}
+  import github.com/tuntii/kilim/kilim/win32::{wide}
+  import iytty/settings::{Settings}
+  import iytty/win/host::{Host}
+  import iytty/win/store::{Store}
+
+  @[Link("kernel32")]
+  lib ::LibHostile
+    fun SetEnvironmentVariableW(name : UInt16*, value : UInt16*) : Int32
+  end
+
+  # ---- A theme by the name of a device ----
+
+  home = "#{Dir.tempdir}\\iytty-hostile-#{Time.monotonic.total_milliseconds.to_i64}"
+  LibHostile.SetEnvironmentVariableW(wide("APPDATA").to_unsafe, wide(home).to_unsafe)
+  Dir.mkdir_p("#{home}\\iytty\\themes")
+  # Reading from a serial port waits for as long as nothing comes; from nul it is only empty.
+  File.write("#{home}\\iytty\\settings.txt", "theme = nul\n")
+  s = Store.new.read
+  File.delete("#{home}\\iytty\\settings.txt")
+  ["#{home}\\iytty\\themes", "#{home}\\iytty", home].each { |f| Dir.delete(f) }
+  expect_eq (s || Settings.new).problems, ["settings.txt, line 1: there is no theme \"nul\""], "a device is no theme"
+
+  # ---- Calls of more than 2 GB ----
+
+  # They need as much memory, which only GitHub's machines have for sure.
+  if Program.env("GITHUB_ACTIONS") && python?
+    # What is written goes to the input, which takes none: a screen would be busy with it for long.
+    code = "import ctypes as c; k=c.windll.kernel32; k.GetStdHandle.restype=k.VirtualAlloc.restype=c.c_void_p; n=c.c_uint(); b=c.c_void_p(k.VirtualAlloc(None,c.c_size_t(0x90000000),0x3000,4)); " \
+           "print('buffer', bool(b.value)); r=k.ReadFile(c.c_void_p(k.GetStdHandle(-10)),b,c.c_uint(0x90000000),c.byref(n),None); print('read', r, n.value); w=k.WriteFile(c.c_void_p(k.GetStdHandle(-10)),b,c.c_uint(0x90000000),c.byref(n),None); print('wrote', w); print('after')"
+    h = Host.start("python.exe -c \"#{code}\"", 60, 20)
+    expect h.is_a?(Host), "Python starts"
+    if h.is_a?(Host)
+      from = Time.monotonic
+      typed = false
+      until h.ended || text(h.console.term).includes?("after") || (Time.monotonic - from).total_seconds > 60
+        h.wait(20)
+        h.work(20.0)
+        if !typed && h.console.asks?
+          typed = true
+          h.console.paste("ab\n")
+          h.settle
+        end
+      end
+      said = text(h.console.term).rstrip("|")
+      h.close
+      puts said
+      expect said.includes?("buffer True"), "there is memory for it: #{said}"
+      expect said.ends_with?("read 1 4|wrote 0|after"), "calls of 2 GB: #{said}"
+    end
+  end
+{% end %}
+puts "hostile: ok"

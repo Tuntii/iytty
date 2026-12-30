@@ -39,6 +39,7 @@ pub class Line
     back -= r * s.cols + c
     @x = back % s.cols
     @y = back // s.cols
+    @mark = {0, 0, 0}
     @end = cells
   end
 
@@ -280,6 +281,7 @@ pub class Line
   # Characters from `from` on have changed.
   def draw(from : Int32) : Nil
     return unless @echo
+    @mark = {0, 0, 0} if @mark[0] > from
     goto(from)
     r, c = spot(from)
     cols = @term.cols
@@ -346,13 +348,13 @@ pub class Line
   # Rows down from the line's beginning, and the column, where character n goes. The
   # column may be one past the last.
   def spot(n : Int32) : Tuple(Int32, Int32)
-    r = 0
-    c = @x
-    i = 0
+    i, r, c = @mark
+    i, r, c = {0, 0, @x} if i == 0 || i > n
     while i < n
       shown(@text[i], c).each_char { |ch| r, c = step(r, c, width(ch.ord)) }
       i += 1
     end
+    @mark = {n, r, c}
     {r, c}
   end
 
@@ -369,6 +371,9 @@ pub class Line
 
   @x : Int32
   @y : Int32
+  # The character `spot` was asked for last, and its answer: from there on it is not far to the
+  # next, however long the line is.
+  @mark : Tuple(Int32, Int32, Int32) = {0, 0, 0}
   # Cells drawn, counted from the first column of the line's first row.
   @end : Int32 = 0
   # The place in the history.
