@@ -6,22 +6,22 @@ jobs:
     strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022] } }
     runs-on: ${{ matrix.os }}
     steps:
-      - name: The released v0.26.0 becomes the newest by itself, from GitHub
+      - name: The released v0.26.1 becomes the newest by itself, from GitHub
         shell: pwsh
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           $ErrorActionPreference = 'Stop'
           $at = 'https://github.com/Tuntii/iytty/releases'
           New-Item -ItemType Directory in, data, fresh | Out-Null; $env:APPDATA = "$PWD\data"
-          curl.exe -fsSL --retry 5 -o in\iytty.exe "$at/download/v0.26.0/iytty.exe"
-          if ((Get-FileHash in\iytty.exe).Hash -ne 'd64403ffe515dd71fcad3d6e0cda64b75e612a12ef5999d3e17f192207905a68') { throw 'not v0.26.0' }
+          curl.exe -fsSL --retry 5 -o in\iytty.exe "$at/download/v0.26.1/iytty.exe"
+          if ((Get-FileHash in\iytty.exe).Hash -ne '88a8572cf551bdf9ab919a13508fcd254b3200263be97fbeb8330037d7b6f617') { throw 'not v0.26.1' }
           "before: $((Get-Item in\iytty.exe).VersionInfo.ProductVersion)"
           $r = gh api repos/Tuntii/iytty/releases/latest | ConvertFrom-Json
           $want = ($r.assets | Where-Object name -eq iytty.exe).digest -replace 'sha256:'
           curl.exe -fsSL --retry 5 -o fresh\iytty.exe "$at/latest/download/iytty.exe"; curl.exe -fsSL --retry 5 -o fresh\sum "$at/latest/download/iytty.exe.sha256"
           $down = (Get-FileHash fresh\iytty.exe).Hash.ToLower(); $sum = ((Get-Content fresh\sum -Raw).Trim() -split '\s+')[0].ToLower()
           "latest $($r.tag_name), GitHub $want, file $sum, downloaded $down"
-          if ($down -ne $want -or $down -ne $sum -or $r.tag_name -eq 'v0.26.0') { throw 'the release does not fit' }
+          if ($down -ne $want -or $down -ne $sum -or $r.tag_name -eq 'v0.26.1') { throw 'the release does not fit' }
           # Only a window is opened, as a user does it.
           $p = Start-Process in\iytty.exe -ArgumentList 'cmd.exe' -PassThru; $h = $p.Handle; $c = [Diagnostics.Stopwatch]::StartNew()
           foreach ($i in 1..90) { Start-Sleep 1; if ((Test-Path data\iytty\update.txt) -and (Get-FileHash in\iytty.exe).Hash -eq $want) { break } }
@@ -32,6 +32,7 @@ jobs:
           $p.Kill(); $p.WaitForExit()
           '@echo it ran> "%~dp0ran.txt"' | Out-File -Encoding ascii try.cmd
           $p = Start-Process in\iytty.exe -ArgumentList "cmd.exe /c $PWD\try.cmd" -PassThru; $h = $p.Handle; if (-not $p.WaitForExit(30000)) { throw 'the new one hangs' }; "the new one: $(Get-Content ran.txt)"
+          $said = "$(in\iytty.exe --version | Out-String)".Trim(); $said; if ($said -ne "iytty $($r.tag_name.Substring(1))") { throw 'not its version' }
           $p = Start-Process in\iytty.exe -ArgumentList '--update' -PassThru; $h = $p.Handle; $p.WaitForExit()
           "second look: $($p.ExitCode) $(Get-Content data\iytty\update.txt) | $((Get-ChildItem in).Name)"
           if ($p.ExitCode -or (Get-ChildItem in).Count -ne 1) { throw 'the second look' }
