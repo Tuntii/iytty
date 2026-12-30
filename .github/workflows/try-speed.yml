@@ -1,4 +1,4 @@
-# Next to Ghostty: a change of this file, pushed, runs it. Its two programs are cached. Try 8.
+# Next to Ghostty: a change of this file, pushed, runs it. Its two programs are cached. Try 9.
 name: try-speed
 on:
   push:
@@ -52,9 +52,16 @@ jobs:
           mkdir out, out-typing > $null
           iyi build --release bench/write.iyi -o write.exe
           iyi build --release bench/more.iyi -o more.exe
-          .github/try/layouts.ps1 origin/maint/v26 a-v26 6
-          .github/try/layouts.ps1 origin/maint/coloured-rows b-rows 6
-          .github/try/layouts.ps1 origin/maint/margin-scroll c-margin 6
+          .github/try/layouts.ps1 origin/maint/v26 a-v26 8
+          .github/try/layouts.ps1 origin/maint/coloured-rows b-rows 8
+          # What will be released, with both.
+          git config user.name try; git config user.email try@localhost
+          $c = '458028ea0ed3c0c3a776700cf6a8021d756954e2'
+          foreach ($b in 'coloured-rows', 'margin-scroll') {
+            $t = git merge-tree --write-tree $c "origin/maint/$b"
+            $c = git commit-tree $t -p $c -p "origin/maint/$b" -m try
+          }
+          .github/try/layouts.ps1 $c c-all 8
       - uses: actions/upload-artifact@v7
         with: { name: iytty, path: "out/*\nwrite.exe\nmore.exe" }
   measure:
@@ -83,7 +90,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025, windows-2022]
-        branch: [coloured-rows, margin-scroll]
+        branch: [coloured-rows]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
