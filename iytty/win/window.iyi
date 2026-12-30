@@ -984,6 +984,9 @@ pub class Window
       @focused = msg == WM_SETFOCUS
       @stir_at = now
       finish(-1, -1) unless @focused
+      # As Windows' own menus do. The chooser of distributions is a box, and stays as a question does.
+      pk = @renderer.picker
+      close_picker if pk && pk.dropdown? && !@focused
       find_link
       @blink_from = now
       console.focus(@focused) unless @paged
