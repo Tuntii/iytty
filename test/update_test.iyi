@@ -1,6 +1,7 @@
 module test/update_test
 
-import iytty/update::{newer?, rank, released, sum}
+import std/slice::{Slice}
+import iytty/update::{newer?, of?, rank, released, sum}
 import test/helper::*
 
 [{"0.25.0", "0.26.0"}, {"0.9.9", "0.10.0"}, {"0.99.9", "1.0.0"}, {"1.2.3", "1.2.4"}].each do |a, b|
@@ -19,4 +20,12 @@ end
 good = "0123456789abcdef" * 4
 expect_eq [sum("#{good}  iytty.exe\n"), sum(good.upcase), sum(good)], [good, good, good], "a sum"
 ["", good[0, 63], "g" * 64, "<html>" * 20, "ş" * 64].each { |t| expect sum(t).nil?, "no sum: #{t}" }
+def bytes(s : String) : Slice(UInt8)
+  Slice(UInt8).new(s.bytesize) { |i| s.byte_at(i) }
+end
+
+here = "MZ..iytty-version:0.26.0" + " " * 18
+expect of?(bytes(here), "0.26.0") && of?(bytes(here + "\0..."), "0.26.0"), "it is that version"
+["0.26.1", "0.2", "0.26", "10.26.0"].each { |v| expect !of?(bytes(here), v), "it is not #{v}" }
+expect !of?(bytes(here[0, here.bytesize - 1]), "0.26.0") && !of?(bytes(""), "0.26.0"), "nor what ends before"
 puts "update: ok"
