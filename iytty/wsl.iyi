@@ -99,13 +99,12 @@ pub def wsl_runs?(line : String) : Bool
   true
 end
 
-# Quotes an argument for CreateProcessW if it is empty or contains blanks or quotes.
+# Quotes an argument for wsl.exe if it is empty or contains blanks. wsl.exe takes all up to the next
+# quote as it is, so there is none in it, and no \ at its end, which others would read with the quote.
 pub def quote_arg(s : String) : String
-  return "\"\"" if s.empty?
-  return s unless s.includes?(" ") || s.includes?("\t") || s.includes?("\"")
-  escaped = s.gsub("\"", "\\\"")
-  escaped = "#{escaped}\\" if escaped.ends_with?("\\")
-  "\"#{escaped}\""
+  s = s.gsub("\"", "")
+  return s unless s.empty? || s.includes?(" ") || s.includes?("\t")
+  "\"#{s.rstrip("\\")}\""
 end
 
 # Builds a wsl.exe command line for that distribution and starting folder.

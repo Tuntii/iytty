@@ -251,8 +251,14 @@ pub class Console
     @interrupted = @waiting.select { |w| w.number != 4 }.map { |w| w.id }
   end
 
+  # Whether the program that reads now is told where a paste begins and ends. One that reads lines
+  # is not, whatever it says: the console edits those.
+  pub def brackets? : Bool
+    term.bracketed_paste && !@input.on?(LINES)
+  end
+
   pub def paste(text : String) : Nil
-    @input.type(term.paste(text))
+    @input.type(term.paste(text, brackets?))
   end
 
   # Whether a program waits for the user: for a key or a line.
@@ -440,6 +446,9 @@ pub class Console
       return Reply.new(BAD_HANDLE) unless handle == INPUT
       # wsl and ssh take it back at their end, whatever a program in them left behind.
       @buffers.each { |x| x.term.plain_keys } if @input.on?(VT_INPUT) && get32(m, 0) & VT_INPUT == 0
+      # PowerShell reads lines while a command runs and keys at its prompt, where it takes a line's end
+      # for Enter: what was said of pastes until then was not for that.
+      @buffers.each { |x| x.term.plain_paste } if @input.on?(LINES) && get32(m, 0) & (LINES | VT_INPUT) == 0
       @input.mode = get32(m, 0)
       # Set all the same, as Windows does.
       return Reply.new(BAD_ARGUMENT) if get32(m, 0) > 0x3FF || (@input.on?(ECHO) && !@input.on?(LINES))
