@@ -179,7 +179,7 @@ end
 LARGEST = 0x40000000_u32
 
 pub class Driver
-  # Signalled when a message has arrived.
+  # Signalled when a message has arrived: `bell`.
   getter event : Void*
   # No program holds the console any more.
   getter ended : Bool = false
@@ -191,6 +191,15 @@ pub class Driver
 
   pub def self.iytty : Nil
     @@iytty = true
+  end
+
+  # One event for all consoles of the process, or a window could wait for no more than 63.
+  # Windows clears it as each read begins, so whoever sleeps on it looks at `called?` first.
+  @@bell : Void* = null
+
+  pub def self.bell : Void*
+    @@bell = LibDriver.CreateEventW(null, 1, 0, Pointer(UInt16).new(0_u64)) if @@bell.address == 0
+    @@bell
   end
 
   # apart: as if another process served the console, see `lend`.
@@ -234,7 +243,7 @@ pub class Driver
   end
 
   def initialize(@server : Void*, @reference : Void*, apart : Bool = false)
-    @event = LibDriver.CreateEventW(null, 1, 0, Pointer(UInt16).new(0_u64))
+    @event = Driver.bell
     # Programs that wait for the console's input wait for this.
     @input = LibDriver.CreateEventW(null, 1, 0, Pointer(UInt16).new(0_u64))
     @reading = Pointer(LibDriver::Overlapped).malloc(1_u64)
@@ -358,6 +367,11 @@ pub class Driver
     return true if @reading.value.status == 0
     @ended = true
     false
+  end
+
+  # Whether the wait for one has ended, which `message?` has yet to see.
+  pub def called? : Bool
+    !@ended && @reading.value.status != STATUS_PENDING
   end
 
   # How the wait for one ended.
@@ -502,14 +516,18 @@ pub class Driver
   pub def close : Nil
     # The driver may write to the buffer until the read under way has ended.
     if !@ended && LibDriver.CancelIoEx(@server, @reading.as(Void*)) != 0
-      LibDriver.WaitForSingleObject(@event, 1000)
+      start = Time.monotonic
+      # The other consoles ring the same bell.
+      while @reading.value.status == STATUS_PENDING && (Time.monotonic - start).total_milliseconds < 1000
+        LibDriver.ResetEvent(@event)
+        LibDriver.WaitForSingleObject(@event, 10) if @reading.value.status == STATUS_PENDING
+      end
     end
     @ended = true
     LibDriver.CloseHandle(@reference) unless @reference.address == 0
     @reference = null
     LibDriver.CloseHandle(@server)
     LibDriver.CloseHandle(@input)
-    LibDriver.CloseHandle(@event)
     LibDriver.CloseHandle(@lent) unless @lent.address == 0
   end
 

@@ -347,7 +347,7 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
 
 ## Limits
 
-- There are 30 panes at most, in all tabs. Panes cannot be moved to another tab.
+- There are 100 panes at most, in all tabs. Panes cannot be moved to another tab.
 - A program in a window with panes cannot size it.
 - Before it closes a pane, a tab or the window, iytty asks if a program runs there. Of `ssh` it
   sees only `ssh` itself, and that counts as one.

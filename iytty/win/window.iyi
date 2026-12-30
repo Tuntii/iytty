@@ -564,8 +564,10 @@ pub class Window
       wait = next_ == Float64::INFINITY ? INFINITE : Math.max(next_ - now, 0.0).ceil.to_u32
       wait = Math.min(wait, CLOSING_MS.to_u32) if @tabs.closing?
       wait = 0_u32 if finding?
+      # Last: what comes from here on rings.
+      wait = 0_u32 if @tabs.rung?
       woke = LibWin.MsgWaitForMultipleObjectsEx(handles.size.to_u32, handles.to_unsafe.as(Void*), wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
-      done = woke < @tabs.all.size ? @tabs.all[woke.to_i] : nil
+      done = @tabs.all.find { |h| h.exited? }
       if watch && woke == handles.size - 1
         @store.seen
         @reread_at = now + STILL_MS
