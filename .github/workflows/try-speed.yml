@@ -1,4 +1,4 @@
-# Next to Ghostty: a change of this file, pushed, runs it. Its two programs are cached. Try 10.
+# Next to Ghostty: a change of this file, pushed, runs it. Its two programs are cached. Try 11.
 name: try-speed
 on:
   push:
@@ -90,7 +90,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025, windows-2022]
-        branch: [coloured-rows]
+        branch: [coloured-rows, margin-scroll]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
