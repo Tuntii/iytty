@@ -60,6 +60,13 @@ TOLD = "0119001121112819223322B3AABBAAAB0511001181112819223322B3AAABAAAB" \
 # What the code page of the first PCs shows for the characters below the blank.
 PICTURES = " ☺☻♥♦♣♠•◘○◙♂♀♪♫☼►◄↕‼¶§▬↨↑↓→←∟↔▲▼".chars.map { |c| c.ord.to_u32 }
 
+# The least bytes each call comes with, so that nothing below reads past them.
+SIZES = [
+  [8, 4, 4, 4, 8, 20, 8, 0, 2],
+  [16, 8, 0, 0, 8, 8, 8, 92, 92, 4, 4, 4, 26, 2, 10, 12, 8, 10, 12, 10, 8, 1],
+  [0, 4, 0, 8, 84, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 7, 7, 5, 5, 8, 5, 1, 5, 5, 5, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 16, 4, 12],
+]
+
 # What goes back: a status, how many bytes were read or written, and what to put into the
 # program's buffer after the call itself.
 pub struct Reply
@@ -351,9 +358,9 @@ pub class Console
       data = @scratch[0, n]
     elsif @output_page != UTF8 && (b.lead != 0 || data.any? { |c| c >= 0x80 })
       u = units(whole(b, data), @output_page)
-      into = Slice(UInt8).new(u.size * 3 + 3, 0_u8)
-      n, _ = utf8(u, into, 0_u16)
-      data = into[0, n]
+      @scratch = Slice(UInt8).new(u.size * 3 + 3, 0_u8) if @scratch.size < u.size * 3 + 3
+      n, _ = utf8(u, @scratch, 0_u16)
+      data = @scratch[0, n]
     end
     t.feed(b.mode & (PROCESSED_OUTPUT | VT_OUTPUT) == PROCESSED_OUTPUT | VT_OUTPUT ? data : pictured(data, b.mode & PROCESSED_OUTPUT == 0))
     said = t.take_reply
@@ -415,15 +422,10 @@ pub class Console
     end
   end
 
-  # The least bytes each call comes with, so that nothing below reads past them.
   def size_of(number : UInt32) : Int32
-    sizes = case number >> 24
-            when 1 then [8, 4, 4, 4, 8, 20, 8, 0, 2]
-            when 2 then [16, 8, 0, 0, 8, 8, 8, 92, 92, 4, 4, 4, 26, 2, 10, 12, 8, 10, 12, 10, 8, 1]
-            when 3 then [0, 4, 0, 8, 84, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 7, 7, 5, 5, 8, 5, 1, 5, 5, 5, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 16, 4, 12]
-            else        [] of Int32
-            end
-    sizes[(number & 0xFFFFFF).to_i]? || 0
+    layer = (number >> 24).to_i
+    return 0 if layer < 1 || layer > 3
+    SIZES[layer - 1][(number & 0xFFFFFF).to_i]? || 0
   end
 
   # A read of a file on the console: bytes, and Ctrl+Z ends it.
@@ -736,11 +738,12 @@ pub class Console
       t.wipe
       return Reply.new(OK)
     end
+    l = look(what)
     # As many characters as asked for, each in the cells it takes.
     while n > 0 && at < all
       n -= 1
       if kind == 3
-        paint(s, at % s.cols, at // s.cols, look(what))
+        paint(s, at % s.cols, at // s.cols, l)
         at += 1
       else
         at += put_char(s, at, what.to_u32)

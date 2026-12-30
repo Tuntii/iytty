@@ -185,9 +185,10 @@ pub class Host
   def name : Nil
     @titled = @console.term.title
     seen = prompt_folder(@console.term.line_so_far)
-    tell(seen, current) if seen
+    here = current
+    tell(seen, here) if seen
     # Always drain take_folder so OSC 7/9;9 updates arrive even under custom PowerShell prompts.
-    f = folder
+    f = folder(here)
     # With a prompt of the user's own there is no telling where PowerShell is.
     win = @told.nil? && (@program == "powershell" || @program == "pwsh") ? nil : f
     where = linux || win
@@ -369,8 +370,7 @@ pub class Host
   # Where the program iytty was started for is, or nil. PowerShell does not tell Windows of
   # its `cd`, so what it told last counts for as long as Windows knows of no other folder: a
   # program it started, or its prompt with OSC 9;9.
-  pub def folder : String?
-    here = current
+  pub def folder(here : String? = current) : String?
     told = @console.term.take_folder
     if told
       if told.starts_with?("file:")
