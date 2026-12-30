@@ -46,7 +46,7 @@ end
 pub class Picker
   getter distros : Array(Distro)
   getter choices : Array(Choice)
-  getter anchor : Tuple(Float64, Float64)? = nil
+  property anchor : Tuple(Float64, Float64)? = nil
   getter bottom : Bool = false
   getter note : String = ""
   getter box : Area = Area.new(0.0, 0.0, 0.0, 0.0)
@@ -148,7 +148,9 @@ pub class Picker
     else
       fixed = (2 * PAD + LINE + LINE + ABOVE + BUTTON) * k + 14 * k
       fit = ((h - 2 * EDGE * k - fixed) / ((ROW_H + ROW_GAP) * k)).floor.to_i
-      @shown = fit.clamp(0, Math.min(@choices.size, MAX_SHOWN))
+      # One row rather than the title above it.
+      @bare = fit < 1
+      @shown = fit.clamp(1, Math.min(@choices.size, MAX_SHOWN))
       scroll_into_view
       high = Math.min(fixed + @shown * (ROW_H + ROW_GAP) * k, h - 2 * EDGE * k)
     end
@@ -156,7 +158,7 @@ pub class Picker
     @box = Area.new(((w - wide) / 2).floor, ((h - high) / 2).floor, wide.round, high.round)
     x0 = @box.x + PAD * k + side
     rw = Math.max(@box.x + @box.w - PAD * k - x0, 40.0)
-    ry = @box.y + (PAD + LINE + 8) * k
+    ry = @box.y + (@bare ? PAD : PAD + LINE + 8) * k
     @rows = Array(Area).new(@shown) do |i|
       Area.new(x0, ry + i * (ROW_H + ROW_GAP) * k, rw, ROW_H * k)
     end
@@ -164,8 +166,8 @@ pub class Picker
   end
 
   def lay_dropdown(anchor : Tuple(Float64, Float64), k : Float64, w : Int32, h : Int32, & : String -> Int32) : Nil
-    footer = dropdown_footer
-    text_w = footer.empty? ? 0.0 : (yield footer).to_f64 + 16 * k
+    text_w = 0.0
+    feet.each { |s| text_w = Math.max(text_w, (yield s).to_f64 + 16 * k) }
     @choices.each_with_index do |c, i|
       left = row_label(c, i)
       text_w = Math.max(text_w, (yield left).to_f64 + (yield c.tag).to_f64 + 44 * k)
@@ -173,11 +175,12 @@ pub class Picker
     wide = (text_w + 2 * MENU_PAD * k).clamp(MENU_MIN * k, MOST * k)
     wide = Math.min(wide, Math.max(w - 2 * EDGE * k, 40.0))
 
-    foot_h = footer.empty? ? 0.0 : LINE * k + 2 * k
+    foot_h = (feet.size * LINE + 2) * k
     fixed = 2 * MENU_PAD * k + foot_h
     room_h = @bottom ? anchor[1] - 2 * EDGE * k : h - anchor[1] - 2 * EDGE * k
     fit = ((room_h - fixed) / ((ROW_H + ROW_GAP) * k)).floor.to_i
-    @shown = fit.clamp(0, Math.min(@choices.size, MAX_SHOWN))
+    # Over the bar rather than without a row.
+    @shown = fit.clamp(Math.min(@choices.size, 1), Math.min(@choices.size, MAX_SHOWN))
     scroll_into_view
     high = Math.min(fixed + @shown * (ROW_H + ROW_GAP) * k, Math.max(h - 2 * EDGE * k, 40.0))
 
@@ -198,8 +201,14 @@ pub class Picker
     @button = Area.new(0.0, 0.0, 0.0, 0.0)
   end
 
-  def dropdown_footer : String
-    @note.empty? ? "Click/Enter: tab   Shift: split" : @note
+  # What is said below the rows.
+  pub def hint : String
+    dropdown? ? "Click/Enter: tab   Shift: split" : "Enter: tab   Shift+Enter: split"
+  end
+
+  # The lines below the menu's rows.
+  pub def feet : Array(String)
+    @note.empty? ? [hint] : [hint, @note]
   end
 
   def row_label(c : Choice, i : Int32) : String
@@ -218,13 +227,9 @@ pub class Picker
 
     if dropdown?
       draw_rows(c, p, k) { |s, x, y, w, colour| yield s, x, y, w, colour }
-      foot = dropdown_footer
-      if !foot.empty?
-        fx = b.x + (MENU_PAD + 8) * k
-        fy = b.y + b.h - MENU_PAD * k - LINE * k / 2
-        fw = Math.max(b.w - 2 * (MENU_PAD + 8) * k, 1.0)
-        yield foot, fx, fy, fw, p.text
-      end
+      fx = b.x + (MENU_PAD + 8) * k
+      fw = Math.max(b.w - 2 * (MENU_PAD + 8) * k, 1.0)
+      feet.each_with_index { |s, i| yield s, fx, b.y + b.h - MENU_PAD * k - (feet.size - i - 0.5) * LINE * k, fw, p.text }
       return
     end
 
@@ -240,11 +245,11 @@ pub class Picker
       yield "No WSL distribution found", x, y, room, p.tab_text
       yield "Run wsl --install in a terminal to add one.", x, y + LINE * k, room, p.text
     else
-      yield "Open WSL", x, y, room, p.tab_text
+      yield "Open WSL", x, y, room, p.tab_text unless @bare
       draw_rows(c, p, k) { |s, rx, ry, rw, colour| yield s, rx, ry, rw, colour }
       hint_y = @button.y + @button.h / 2
       hint_w = Math.max(@button.x - 8 * k - x, 1.0)
-      yield "Enter: tab   Shift+Enter: split", x, hint_y, hint_w, p.text
+      yield hint, x, hint_y, hint_w, p.text
     end
 
     # Cancel button.
@@ -281,4 +286,6 @@ pub class Picker
   @s : Settings = Settings.new
   @k : Float64 = 1.0
   @cancel_w : Float64 = 0.0
+  # There is no room for the chooser's title.
+  @bare : Bool = false
 end

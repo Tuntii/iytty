@@ -14,8 +14,8 @@ import iytty/command::{address_folder, called, folder?, program, prompt_folder, 
 import iytty/console::{Console, Reply, INPUT}
 import iytty/mood::{Mood, Face, Mark}
 import iytty/win/driver::*
-import iytty/win/wsl::{default_distro}
-import iytty/wsl::{linux_folder, wsl?, wsl_distro}
+import iytty/win/wsl::{default_distro, no_distro, old_wsl?, wsl_1?}
+import iytty/wsl::{linux_folder, wsl?, wsl_distro, wsl_without_cd}
 
 lib ::LibHost
   # CONSOLEENDTASK.
@@ -77,7 +77,15 @@ pub class Host
   property chosen : Bool = false
 
   pub def self.start(command : String, cols : Int32, rows : Int32, folder : String? = nil, clusters : Clusters = Clusters.new) : Host | ConsoleError
-    d = Driver.open
+    missing = no_distro(command)
+    return ConsoleError.new(missing) if missing
+    if wsl?(command) && old_wsl?
+      command, begins = wsl_without_cd(command, default_distro)
+      folder = begins || folder
+    end
+    # WSL 1 tells consoles apart by the process that serves them: a second one of iytty's would get
+    # no text, and its keys and its shell would go to the first.
+    d = Driver.open(apart: wsl_1?(command))
     return d if d.is_a?(ConsoleError)
     p = d.spawn(command, folder)
     # The folder may be gone.
@@ -132,9 +140,9 @@ pub class Host
     @waited = false if asks && !@asked
     @asked = true if asks
     # Cygwin's shells wait for keys in a way of their own that no call tells of.
-    # wsl always waits for keys itself, but a shell in it may mark its commands with OSC 133;C.
-    # One that has ended leaves its last mark behind.
-    waits = if @console.term.commands && wsl?
+    # wsl itself always waits for keys, or with WSL 1 never does: only the marks of a shell in it
+    # (OSC 133;C) tell. One that has ended leaves its last mark behind.
+    waits = if wsl?
               !@console.term.command_active || @console.term.alternate?
             else
               asks || @console.term.alternate? || (!@asked && @console.clients.all? { |c| c.app == app })
@@ -160,7 +168,8 @@ pub class Host
   pub def running : Array(String)
     own = @chosen ? shell : nil
     names = @console.clients.map { |c| c.app == own ? "" : program("\"#{c.app}\"") }
-    others = names.select { |n| !n.empty? && !shell?(n) }
+    # The kernel of WSL 1 comes to the console under this name, besides wsl.
+    others = names.select { |n| !n.empty? && n != "system" && !shell?(n) }
     return others unless others.empty?
     if wsl? && (@console.term.command_active || @console.term.alternate?)
       return [@wsl_name.empty? ? "wsl" : @wsl_name]
@@ -329,7 +338,8 @@ pub class Host
   # then their calls want answers.
   pub def begin_close : Nil
     signal_closing
-    @close_by = Time.monotonic.total_milliseconds + CLOSE_MS
+    # The kernel of WSL 1 tells its programs once wsl has ended, and iytty cannot tell wsl.
+    @close_by = Time.monotonic.total_milliseconds + (@driver.lent? ? 0 : CLOSE_MS)
   end
 
   # Ends the programs that have not ended by themselves in time.

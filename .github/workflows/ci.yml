@@ -105,10 +105,26 @@ jobs:
           ./tools/reader.ps1 -Exe "$PWD\iytty.exe"
           if ($LASTEXITCODE) { exit 1 }
           ./tools/nvda.ps1 -Exe "$PWD\iytty.exe"
+      - name: Copy and paste while another program has the clipboard
+        if: runner.arch != 'ARM64'
+        shell: powershell
+        run: ./tools/clipboard.ps1 -Exe "$PWD\iytty.exe"
+      - name: Click beside a question and the menu
+        if: runner.arch != 'ARM64'
+        shell: powershell
+        run: ./tools/mouse.ps1 -Exe "$PWD\iytty.exe"
+      - name: Try it with Linux
+        if: runner.arch != 'ARM64'
+        shell: powershell
+        run: ./tools/wsl.ps1 -Exe "$PWD\iytty.exe"
       - name: Try it at other scales
         if: runner.arch != 'ARM64'
         shell: powershell
         run: ./tools/scale.ps1 -Exe "$PWD\iytty.exe"
+      - name: Update it
+        if: runner.arch != 'ARM64'
+        shell: powershell
+        run: ./tools/update.ps1 -Exe "$PWD\iytty.exe"
       # As the release job does it, with a version nobody could take for a real one.
       - name: Give it a version
         shell: pwsh
@@ -172,15 +188,16 @@ jobs:
   # The pages of iyitty.tuntii.com are made from the README and docs/. It fails if a link in them
   # leads nowhere or the home page says a number that is not in the README.
   site:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: pip install markdown==3.11.4
       - run: python3 site/build.py
 
+  # Not without the core's tests either, though Macs can be long in coming: in 26 runs they were
+  # always done before the build. The site is not in the program and holds nothing up.
   release:
-    needs: build
+    needs: [build, core]
     if: github.event_name == 'push'
     # One at a time: two runs would version the same commits.
     concurrency:

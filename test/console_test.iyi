@@ -234,6 +234,10 @@ expect_eq c.events, [{CTRL_C, 0_u32}], "and is told"
 c.events.clear
 expect ask(c, 4).nil?, "a new line"
 expect_eq type(c, "d\r"), "4:0:d\r\n;", "without the old text"
+c.call(5_u64, ME, INPUT, 0x1000005_u32, packed("1 1 2 4 4 4 4", 1, 0, 7, 0, 0, 0, 36), utf16("CMD.EXE"), 200)
+c.key(Record.key(true, 0x43, 0, 3_u16, LEFT_CTRL))
+c.serve { |id, r, body| expect_eq({id, r.status, n16(body, 16)}, {5_u64, 257, 0}, "nothing was read, whatever the program left there") }
+c.events.clear
 call(c, 0x1000002, packed("4", 0x1F0), NONE, 0, INPUT)
 press(c, 0x43, LEFT_CTRL, 3)
 expect c.events.empty?, "a program that wants Ctrl+C itself"
@@ -314,6 +318,13 @@ c.key(Record.key(false, 0x0D, 28, 0x0D_u16, SHIFT))
 c.key(Record.key(true, 0, 0, 0x11F_u16, 0_u32))
 r = ask(c)
 expect_eq got16(r), "\e[13;28;13;1;16;2_\e[13;28;13;0;16;1_ğ", "whole keys"
+c.key(Record.key(true, 0, 0, 0xD83D_u16, 0_u32))
+expect c.input.records.empty?, "half an emoji waits"
+c.key(Record.key(true, 0, 0, 0xDE00_u16, 0_u32))
+r = ask(c)
+half = r ? r.data : NONE
+expect_eq half.size, 4, "for the other half"
+expect_eq({n16(half, 0), n16(half, 2)}, {0xD83D, 0xDE00}, "and both come")
 
 # ---- Programs and screens ----
 
@@ -599,6 +610,25 @@ c.key(Record.key(true, 0x45, 0, 0_u16, LEFT_CTRL | LEFT_ALT))
 expect_eq({c.input.records.shift.unit, c.input.records.shift.unit}, {0x1B_u16, 0x05_u16}, "Ctrl+Alt+E")
 c.key(Record.key(true, 0x45, 0, 0_u16, LEFT_CTRL | RIGHT_ALT))
 expect c.input.records.empty?, "AltGr and a key without a third character"
+
+# Where a paste begins and ends is told to a program that reads keys itself and asked for it: with
+# sequences or without, but not where the console edits a line, nor in the name of another program.
+c = new_console
+say(c, "\e[?2004h")
+expect !c.brackets?, "lines are read"
+c.paste("a\nb")
+expect_eq c.input.records.to_a.map { |r| r.unit.to_i }, [0x61, 0x0D, 0x62], "as it is"
+c.input.records.clear
+call(c, 0x1000002, packed("4", 0x1E4), NONE, 0, INPUT)
+expect !c.brackets?, "keys are read, but this program did not ask"
+say(c, "\e[?2004h")
+expect c.brackets?, "now it did"
+c.paste("a")
+expect_eq c.input.records.size, 13, "with what it asked for"
+call(c, 0x1000002, packed("4", 0x1F7), NONE, 0, INPUT)
+expect !c.brackets?, "lines again"
+call(c, 0x1000002, packed("4", 0x208), NONE, 0, INPUT)
+expect c.brackets?, "a program that reads sequences"
 
 # Half of a character in a cell, by each call that puts one there, is none a mark can join.
 c = new_console

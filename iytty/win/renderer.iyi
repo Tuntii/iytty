@@ -788,7 +788,7 @@ pub class Renderer
   @names : Names
   @s : Settings
   @dpi : UInt32
-  @said : Array(String) = [] of String
+  getter said : Array(String) = [] of String
   @note : Array(Slice(Cell)) = [] of Slice(Cell)
   @note_cols : Int32 = 0
   # The next frame draws the whole window.

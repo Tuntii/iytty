@@ -5,7 +5,9 @@
 @[Unsafe("talks to the console driver through ntdll and kernel32, in raw buffers whose sizes are checked here")]
 module iytty/win/driver
 
+import std/math::{Math}
 import std/slice::{Slice, Bytes}
+import std/text
 import std/time::{Time}
 import github.com/tuntii/kilim/kilim/win32::{null, wide, from_wide}
 import iytty/command::{parts, places}
@@ -100,6 +102,9 @@ lib ::LibDriver
   fun GetLastError : Int32
   fun GetSystemDirectoryW(path : UInt16*, size : UInt32) : UInt32
   fun GetWindowsDirectoryW(path : UInt16*, size : UInt32) : UInt32
+  fun GetModuleFileNameW(library : Void*, name : UInt16*, size : UInt32) : UInt32
+  fun SetHandleInformation(handle : Void*, mask : UInt32, flags : UInt32) : Int32
+  fun GetExitCodeProcess(process : Void*, code : Int32*) : Int32
   fun CloseHandle(handle : Void*) : Int32
   fun CancelIoEx(handle : Void*, overlapped : Void*) : Int32
   fun WaitForSingleObject(handle : Void*, ms : Int32) : Int32
@@ -117,6 +122,10 @@ COMPLETE_IO  = 0x50000B_u32
 READ_INPUT   = 0x50000F_u32
 WRITE_OUTPUT = 0x500013_u32
 SET_SERVER   = 0x50001F_u32
+
+# How iytty starts itself to serve a console, see `Driver#lend`. A window that was open during an
+# update starts the new iytty with it, so what it means stays.
+pub SERVE = "--serve "
 
 # What a message asks for.
 pub CONNECT       = 1_u32
@@ -165,6 +174,10 @@ impl Error for ConsoleError
   end
 end
 
+# Of one call, in bytes: larger sizes, which a driver's message can have, are no Int32. Programs are
+# told how much of what they wrote was taken.
+LARGEST = 0x40000000_u32
+
 pub class Driver
   # Signalled when a message has arrived.
   getter event : Void*
@@ -173,7 +186,15 @@ pub class Driver
   # Why the last wait for one did not even begin, or 0.
   getter error : Int32 = 0
 
-  pub def self.open(name : String = SERVER) : Driver | ConsoleError
+  # Whether this program is iytty, which takes SERVE. A test does not, and would start itself again.
+  @@iytty : Bool = false
+
+  pub def self.iytty : Nil
+    @@iytty = true
+  end
+
+  # apart: as if another process served the console, see `lend`.
+  pub def self.open(name : String = SERVER, apart : Bool = false) : Driver | ConsoleError
     server = null
     status = open_file(pointerof(server), name, 0x10000000_u32, null, 0_u32)
     if status < 0
@@ -186,9 +207,15 @@ pub class Driver
     reference = null
     # GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, FILE_SYNCHRONOUS_IO_NONALERT
     status = open_file(pointerof(reference), "\\Reference", 0xC0100000_u32, server, 0x20_u32)
-    return ConsoleError.new(unknown("The driver gives no console: status 0x#{status.unsafe_to_u32.to_s(16)}")) if status < 0
-    d = Driver.new(server, reference)
-    d.ended ? ConsoleError.new(unknown("The driver does not take a command: error #{LibDriver.GetLastError}")) : d
+    if status < 0
+      LibDriver.CloseHandle(server)
+      return ConsoleError.new(unknown("The driver gives no console: status 0x#{status.unsafe_to_u32.to_s(16)}"))
+    end
+    d = Driver.new(server, reference, apart && @@iytty)
+    return d unless d.ended
+    err = ConsoleError.new(unknown("The driver does not take a command: error #{LibDriver.GetLastError}"))
+    d.close
+    err
   end
 
   def self.open_file(handle : Void**, name : String, access : UInt32, root : Void*, options : UInt32) : Int32
@@ -206,14 +233,53 @@ pub class Driver
     LibDriver.NtOpenFile(handle, access, pointerof(a), io.to_unsafe, 7_u32, options)
   end
 
-  def initialize(@server : Void*, @reference : Void*)
+  def initialize(@server : Void*, @reference : Void*, apart : Bool = false)
     @event = LibDriver.CreateEventW(null, 1, 0, Pointer(UInt16).new(0_u64))
     # Programs that wait for the console's input wait for this.
     @input = LibDriver.CreateEventW(null, 1, 0, Pointer(UInt16).new(0_u64))
     @reading = Pointer(LibDriver::Overlapped).malloc(1_u64)
     @buffer = Pointer(UInt8).malloc(BUFFER.to_u64)
     info = @input
-    control(SET_SERVER, pointerof(info).as(Void*), 8_u32) ? read(null) : (@ended = true)
+    (apart && lend) || control(SET_SERVER, pointerof(info).as(Void*), 8_u32) ? read(null) : (@ended = true)
+  end
+
+  # Has another process say that it serves this console, which is all it does; the messages still
+  # come here. It has ended then, but as long as its handle is open nobody else gets its number.
+  # The driver takes this once, and only the process it names can tell programs of Ctrl+C or the end.
+  def lend : Bool
+    room = StaticArray(UInt16, 1024).new(0_u16)
+    LibDriver.GetModuleFileNameW(null, room.to_unsafe, 1023_u32)
+    line = wide("\"#{from_wide(room.to_unsafe)}\" #{SERVE}#{@server.address} #{@input.address}")
+    startup = LibDriver::StartupInfoEx.new
+    # A STARTUPINFOW, without the attributes. STARTF_FORCEOFFFEEDBACK: the mouse pointer stays as it is.
+    startup.size = 104_u32
+    startup.flags = 0x80_u32
+    info = LibDriver::ProcessInfo.new
+    both = [@server, @input]
+    # HANDLE_FLAG_INHERIT
+    both.each { |h| LibDriver.SetHandleInformation(h, 1_u32, 1_u32) }
+    ok = LibDriver.CreateProcessW(Pointer(UInt16).new(0_u64), line.to_unsafe, null, null, 1, 0, null,
+      Pointer(UInt16).new(0_u64), pointerof(startup).as(Void*), pointerof(info).as(Void*))
+    both.each { |h| LibDriver.SetHandleInformation(h, 1_u32, 0_u32) }
+    return false if ok == 0
+    LibDriver.CloseHandle(info.thread)
+    LibDriver.WaitForSingleObject(info.process, 2000)
+    code = 1
+    LibDriver.GetExitCodeProcess(info.process, pointerof(code))
+    code == 0 ? (@lent = info.process) : LibDriver.CloseHandle(info.process)
+    lent?
+  end
+
+  pub def lent? : Bool
+    @lent.address != 0
+  end
+
+  # What that process does: its line has the two handles, which it got from iytty.
+  pub def self.serve(line : String) : Bool
+    server, _, input = line[SERVE.bytesize, line.bytesize - SERVE.bytesize].partition(" ")
+    info = input.to_u64? || 0_u64
+    returned = 0
+    LibDriver.DeviceIoControl(Pointer(Void).new(server.to_u64? || 0_u64), SET_SERVER.unsafe_to_i32, pointerof(info).as(Void*), 8, null, 0, pointerof(returned), null) != 0
   end
 
   # The folders a program is looked for in: Windows' own, with the one PowerShell is in, and
@@ -335,11 +401,11 @@ pub class Driver
   end
 
   pub def input_size : Int32
-    head32(28).to_i
+    Math.min(head32(28), LARGEST).to_i
   end
 
   pub def output_size : Int32
-    head32(32).to_i
+    Math.min(head32(32), LARGEST).to_i
   end
 
   def u64(at : Int32) : UInt64
@@ -444,9 +510,12 @@ pub class Driver
     LibDriver.CloseHandle(@server)
     LibDriver.CloseHandle(@input)
     LibDriver.CloseHandle(@event)
+    LibDriver.CloseHandle(@lent) unless @lent.address == 0
   end
 
   @server : Void*
+  # The process that said it serves this console.
+  @lent : Void* = null
   @reference : Void*
   @input : Void*
   @ready : Bool = false

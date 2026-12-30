@@ -1,0 +1,22 @@
+module test/update_test
+
+import iytty/update::{newer?, rank, released, sum}
+import test/helper::*
+
+[{"0.25.0", "0.26.0"}, {"0.9.9", "0.10.0"}, {"0.99.9", "1.0.0"}, {"1.2.3", "1.2.4"}].each do |a, b|
+  expect newer?(a, b), "#{b} is newer than #{a}"
+  expect !newer?(b, a), "#{a} is not newer than #{b}"
+  expect !newer?(a, a), "nor is #{a} than itself"
+end
+["", "dev", "1.2", "1.2.3.4", "1.2.3-try", "-1.2.3", "1..3", "1.2.+3", "1.2.1234567", "v1.2.3", "1.2.٣", " 1.2.3"].each do |v|
+  expect rank(v).nil?, "#{v.inspect} is no release"
+  expect !newer?(v, "9.9.9") && !newer?("0.0.1", v), "nothing is newer than #{v.inspect}, nor it than another"
+end
+expect_eq released("https://github.com/Tuntii/iytty/releases/tag/v0.26.0"), "0.26.0", "its page"
+["", "https://github.com/Tuntii/iytty/releases", "https://github.com/login", "https://a.b/tag/v1.2.3/../x", "https://a.b/tag/v"].each do |a|
+  expect released(a).nil?, "no version: #{a}"
+end
+good = "0123456789abcdef" * 4
+expect_eq [sum("#{good}  iytty.exe\n"), sum(good.upcase), sum(good)], [good, good, good], "a sum"
+["", good[0, 63], "g" * 64, "<html>" * 20, "ş" * 64].each { |t| expect sum(t).nil?, "no sum: #{t}" }
+puts "update: ok"

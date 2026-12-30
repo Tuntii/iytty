@@ -118,7 +118,8 @@ class Calls
 
   # NotificationKind_ActionCompleted. All is read (2), or that and then only the newest (4).
   def say(who : Void*, text : Slice(UInt16), all : Bool) : Nil
-    return if @say.address == 0
+    # What was found can be gone by then: there is nothing to say.
+    return if @say.address == 0 || text.empty?
     s = string(text)
     id = string(text[0, 1])
     com(Proc(Void*, Int32, Int32, Void*, Void*, Int32), @say).call(who, 2, all ? 2 : 4, s, id)
@@ -884,6 +885,13 @@ pub class Access
       @state = o && t ? state(o, t) : ""
       @note = ""
     end
+    # A note over the text. The same one again is told again.
+    n = @renderer.said
+    if @front && @renderer.page.nil? && n.object_id != @noted.object_id
+      @noted = n
+      w = wide(n.join(" "))
+      say(focus, Slice(UInt16).new(w.to_unsafe, w.size - 1), true) unless n.empty?
+    end
     return unless @front && @drawn && now >= @next
     @drawn = false
     f = @renderer.find
@@ -979,6 +987,7 @@ pub class Access
   # What was known last of the setting the keys go to, and of what is said below.
   @state : String = ""
   @note : String = ""
+  @noted : Array(String) = [] of String
   @sum : UInt64? = nil
   @chosen : Span? = nil
   # Where the cursor was then; nil: in a program that has the whole screen.

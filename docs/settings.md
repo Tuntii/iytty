@@ -90,8 +90,9 @@ The themes that come with iytty:
 
 Put a file into the folder `themes` next to the settings, say
 `%APPDATA%\iytty\themes\mine.txt`, and write `theme = mine`. It has the settings of the table
-above, without `theme`, and those of [the bar](#title-bar-and-tabs). What it leaves out is as in the theme `iytty`. A theme of yours goes
-before one of iytty's with the same name. It is read again when you save it, too.
+above, without `theme`, and those of [the bar](#title-bar-and-tabs). What it leaves out is as in the
+theme `iytty`. A theme of yours goes before one of iytty's with the same name. It is read again when
+you save it, too.
 
 ## Transparency
 
@@ -110,8 +111,9 @@ With an opacity below 1, letters are smoothed in grey: ClearType, which smooths 
 needs to know what is behind a letter. Drawing takes as long as before.
 
 The blur is Windows' own and not the same everywhere. Windows 10 blurs what is behind. Windows
-11 (22H2 and later) uses its "acrylic", which is stronger and becomes a plain grey when the window is not in front, when a laptop saves power, or where
-transparency effects are off in Windows' settings.
+11 (22H2 and later) uses its "acrylic", which is stronger and becomes a plain grey when the window
+is not in front, when a laptop saves power, or where transparency effects are off in Windows'
+settings.
 
 ## Text
 
@@ -222,16 +224,18 @@ changes, more or fewer characters fit.
 | setting | without the file | |
 |---|---|---|
 | `shell` | `powershell.exe -NoLogo` | What runs in the first tab, if iytty is not told what to run, and in each tab and pane after it. It may have arguments: `wsl.exe -d Debian`, `"C:\Program Files\Git\bin\bash.exe" -i -l`. One that is not in `PATH` needs its full path. If it does not start, PowerShell does. |
-| `start-folder` | none | The folder shells start in; `~` is your own. Without it the first one starts where iytty does, and each other one in the folder of the pane you are in, as far as its shell tells. |
+| `start-folder` | none | The folder shells start in; `~` is your own. iytty says so if there is no such folder, but does not look for one on another computer. Without it the first one starts where iytty does, and each other one in the folder of the pane you are in, as far as its shell tells. |
 | `wsl-distro` | none | Which Linux distribution (WSL) to open when none is named, for `iytty --wsl` and the WSL keys; without it Windows' default one. |
 | `wsl-start-folder` | none | Where a new WSL tab or pane begins when not continuing from another's folder, such as `~` or `/home/me`. Without it, it uses the pane's folder or `start-folder`. |
 | `history` | `10000` | How many lines above the screen each pane keeps at least, from 0 to 1000000. The oldest go 64 KB at a time, so there are often some more. |
 | `bell` | `flash` | What happens when a program rings the bell. `flash`: iytty flashes on the taskbar, unless it is in front. `sound`: Windows' own sound. `flash, sound` for both, or `off`. |
 | `notifications` | `on` | A program can tell you something (OSC 9, OSC 777), for example that a long build is done, from the far end of `ssh` too. iytty shows it as one of Windows' notifications, unless you are in that pane; a click on it takes you there. `off`: it shows none. |
 | `confirm-close` | `on` | Before a pane, a tab or the window closes, iytty asks if a program would be cut off by that: one that a shell started, a command of the shell's own that takes long, or what iytty was told to run if that is no shell. A shell at its prompt closes at once. `off`: everything does. |
-| `confirm-paste` | `on` | Before several lines are pasted, iytty shows them and asks: the program takes the end of each for Enter, so a shell runs them. It does not ask where a program told it that it can tell a paste from typing (bracketed paste), as vim and bash do. `off`: it never asks. |
+| `confirm-paste` | `on` | Before several lines are pasted, iytty shows them and asks: the program takes the end of each for Enter, so a shell runs them. It does not ask where the program that reads the keys can tell a paste from typing (bracketed paste), as vim and bash do. A single line is pasted without its end, so it runs when you press Enter. `off`: it never asks, and pastes all there is. |
+| `updates` | `on` | Once a day iytty looks on GitHub for a new version. If there is one, it downloads it, checks that all of it came and puts it where `iytty.exe` is. What is open goes on as it is; the next window you open is the new one, and the bottom of this one says so. `off`: iytty never connects to anything; `iytty --update` still gets the newest when you want it. |
 
-`shell` and `start-folder` are for the next tab or pane; the rest is for open ones too.
+`shell`, `start-folder`, `wsl-distro` and `wsl-start-folder` are for the next tab or pane; the rest
+is for open ones too.
 
 ## Keys
 

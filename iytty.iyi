@@ -1,19 +1,26 @@
 # iytty, a terminal for Windows. `iytty` runs PowerShell, `iytty vim a.txt` runs that,
-# `iytty --version` says which iytty it is.
+# `iytty --version` says which iytty it is, and `iytty --update` gets the newest.
 
 module iytty
 
 {% if flag?(:win32) %}
   import iytty/command::{command}
   import iytty/win/crash::{Crash}
+  import iytty/win/driver::{Driver, SERVE}
   import iytty/win/host::{command_line}
+  import iytty/win/update::{update}
   import iytty/win/version::{say, version}
   import iytty/win/window::{Window}
 
   line = command(command_line)
   if line.strip == "--version"
     say("iytty #{version}\r\n")
+  elsif line.strip == "--update"
+    exit update
+  elsif line.starts_with?(SERVE)
+    exit Driver.serve(line) ? 0 : 1
   else
+    Driver.iytty
     Crash.watch
     Window.new(line).run
   end

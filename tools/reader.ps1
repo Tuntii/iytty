@@ -16,6 +16,10 @@ public static class Reader {
   public static IntPtr Find(int pid) { IntPtr h = IntPtr.Zero; while ((h = FindWindowExW(IntPtr.Zero, h, "iytty", null)) != IntPtr.Zero) { uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h)) return h; } return h; }
   public static void Type(IntPtr h, string s) { foreach (char c in s) { PostMessageW(h, 0x102, (IntPtr)c, (IntPtr)1); Thread.Sleep(5); } }
   public static void Press(params int[] keys) { foreach (int k in keys) { keybd_event((byte)k, 0, 0, UIntPtr.Zero); Thread.Sleep(20); } Array.Reverse(keys); foreach (int k in keys) { keybd_event((byte)k, 0, 2, UIntPtr.Zero); Thread.Sleep(20); } }
+  [StructLayout(LayoutKind.Explicit, Size=40)] struct Input { [FieldOffset(0)] public int type; [FieldOffset(10)] public ushort unit; [FieldOffset(12)] public uint flags; }
+  [DllImport("user32.dll")] static extern uint SendInput(uint n, Input[] all, int size);
+  // Letters that no key sends, as the emoji panel and a touch keyboard do.
+  public static void Send(string s) { var all = new List<Input>(); foreach (char c in s) foreach (uint up in new uint[] { 0, 2 }) all.Add(new Input { type = 1, unit = c, flags = 4 | up }); SendInput((uint)all.Count, all.ToArray(), 40); }
   static List<string> all = new List<string>();
   static void Add(string s) { lock (all) all.Add(s); }
   public static string Take() { lock (all) { string s = string.Join("; ", all); all.Clear(); return s; } }
@@ -102,6 +106,10 @@ Check 'the reader knows of what kind it is' $text.Current.IsPassword $true
 foreach ($l in 'a', 'b', 'c') { [Reader]::Type($h, $l); Start-Sleep -Milliseconds 300 }
 Check 'nothing is told of it' ([Reader]::Take()) ''
 [Reader]::Type($h, "`r"); Wait-For '\n>'; Check 'then it is over' $text.Current.IsPassword $false
+$word = "'$([char]0x11F)$([char]::ConvertFromUtf32(0x1F600))'"
+[Reader]::Type($h, "powershell -NoProfile -NoExit cd C:\`r"); Wait-For 'PS C:.>'; [Reader]::Send($word); Start-Sleep 1
+Check 'letters that no key sent' ((Show $t.DocumentRange.GetText(-1)) -replace '.*> ') $word
+[Reader]::Type($h, "`rexit`r"); Wait-For '\n>'
 [Reader]::Press(0x11, 0x10, 0x46); Start-Sleep -Milliseconds 500
 Check 'the search box takes the keyboard' $text.Current.HasKeyboardFocus $false
 function Focused { $f = [Windows.Automation.AutomationElement]::FocusedElement.Current; "$($f.Name), $($f.ControlType.ProgrammaticName -replace '.*\.')" }
@@ -114,6 +122,14 @@ $heard = [Reader]::Take(); Hears 'the line that was found' ($heard -match 'said 
 $v.SetValue('nowhere'); Start-Sleep -Milliseconds 700; $heard = [Reader]::Take(); Hears 'or that there is none' ($heard -match 'said not found') $heard
 Does 'Close the search'
 Check 'and gives it back' $text.Current.HasKeyboardFocus $true
+# A note over the text, each time it comes: there is no Linux on GitHub's machines.
+$none = 'No WSL distribution installed. Run: wsl --install'
+foreach ($i in 1, 2) { [void][Reader]::Take(); [Reader]::Press(0x11, 0x10, 0x4C); Start-Sleep -Milliseconds 700; $heard = [Reader]::Take(); Hears "a note, time $i" $heard.Contains("said $none") $heard }
+# What was found may be gone before it is said.
+[Reader]::Type($h, "for /l %i in (1,1,3000) do @echo needle& cls`r"); [Reader]::Press(0x11, 0x10, 0x46); Start-Sleep -Milliseconds 300; [Reader]::Type($h, 'needle')
+foreach ($i in 1..60) { [Reader]::Press(0x0D) }
+Check 'found and gone' (Test-Path "$at\iytty\crash.txt") $false
+[Reader]::Press(0x1B); [Reader]::Press(0x11, 0x43); Start-Sleep 1; [Reader]::Type($h, "cls`r"); Start-Sleep 1
 # A second pane is a second text, and the first is still there.
 [Reader]::Press(0x12, 0x10, 0xBB); Start-Sleep 1
 $n = 0; $k = $walk.GetFirstChild($w); while ($k) { if ($k.Current.ClassName -eq 'TermControl') { $n++; if ($k.Current.HasKeyboardFocus) { $front = $n } }; $k = $walk.GetNextSibling($k) }
@@ -137,6 +153,9 @@ Does 'Open profile menu'; $rows = @((Named 'Profiles').FindAll('Children', [Wind
 Check 'the menu' "$(Focused), $(@($rows | Where-Object { $_ -in 'Windows PowerShell', 'Command Prompt' }) -join ', ')" 'Windows PowerShell, ListItem, Windows PowerShell, Command Prompt'
 [Reader]::Press(0x28); Start-Sleep -Milliseconds 700; Check 'its next row' (Focused) "$($rows[1]), ListItem"
 Does 'Open profile menu'; Check 'a second press closes it' "$($null -eq (Named 'Profiles'))$((Focused) -replace '^.*(?=, pane)')" 'True, pane 2 of 2, Document'
+# With Shift a row's number opens a pane, which ends with its shell.
+Does 'Open profile menu'; [Reader]::Press(0x10, (0x31 + [array]::IndexOf($rows, 'Command Prompt'))); Start-Sleep 2; Check 'with Shift a row opens a pane' ((Focused) -replace '^.*(?=, pane)') ', pane 3 of 3, Document'
+[Reader]::Type($h, "exit`r"); Start-Sleep 2; Check 'and that is closed' ((Focused) -replace '^.*(?=, pane)') ', pane 2 of 2, Document'
 Does 'Open profile menu'; (Chosen (Named 'Command Prompt')).Select(); Start-Sleep 2; Check 'a row opens a tab' "$((Tabs).Count), $($null -eq (Named 'Profiles'))" '2, True'
 $walk.GetFirstChild((Tabs)[1]).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 1; Check 'and that is closed' (Tabs).Count 0
 # A question: it has the keyboard, and is answered.
@@ -154,6 +173,7 @@ function Saved([string]$key) { (Get-Content $file -Encoding utf8 | Where-Object 
 [Reader]::Press(0x11, 0xBC); Start-Sleep 1
 Check 'the settings' (Focused) 'Colours, ListItem'
 Check 'their pages' (@((Named 'Settings').FindAll('Children', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' ') 'Colours Text Cursor Window Title bar Heart Panes Shell Keys'
+[void][Reader]::Take(); [Reader]::Press(0x11, 0x10, 0x4C); Start-Sleep -Milliseconds 700; $heard = [Reader]::Take(); Hears 'a note is seen there and told' ($null -ne (Named $none) -and $heard.Contains("said $none")) $heard
 (Chosen (Named 'Text')).Select(); Start-Sleep -Milliseconds 700; Check 'another page' "$((Chosen (Named 'Text')).Current.IsSelected), $(Focused)" 'True, Text, ListItem'
 $v = (Named 'Size').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern); [void][Reader]::Take()
 $v.SetValue('14'); Start-Sleep -Milliseconds 700; Check 'a number' "$($v.Current.Value), $(Focused), $(Saved 'font-size')" '14, Size, Spinner, font-size = 14'

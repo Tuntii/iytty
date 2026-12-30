@@ -144,7 +144,7 @@ end
 pub def in_picker(pk : Picker) : Array(Thing)
   title = pk.dropdown? ? "Profiles" : (pk.choices.empty? ? "No WSL distribution found" : "Open WSL")
   all = [Thing.new(PICKER, WINDOW, Kind::List, title, pk.box)]
-  all[0].about = pk.note
+  all[0].about = pk.feet.join("\n") unless pk.choices.empty?
   if !pk.dropdown? && pk.choices.empty?
     all << Thing.new(PICKER_NOTE, PICKER, Kind::Words, "Run wsl --install in a terminal to add one.", pk.box)
   end

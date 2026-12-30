@@ -34,7 +34,9 @@ expect !internal_distro?("Ubuntu"), "Ubuntu"
 expect_eq wsl_command, "wsl.exe", "default"
 expect_eq wsl_command("Debian"), "wsl.exe -d Debian", "distro"
 expect_eq wsl_command("Ubuntu 24.04", "/home/me/my dir"), "wsl.exe -d \"Ubuntu 24.04\" --cd \"/home/me/my dir\"", "quoted"
-expect_eq wsl_command(nil, "C:\\a b\\"), "wsl.exe --cd \"C:\\a b\\\\\"", "trailing backslash"
+expect_eq wsl_command(nil, "C:\\a b\\"), "wsl.exe --cd \"C:\\a b\"", "trailing backslash"
+expect_eq [quote_arg(""), quote_arg("a\\"), quote_arg("a b\\\\"), quote_arg("a\"b"), quote_arg("a\" b")], ["\"\"", "a\\", "\"a b\"", "ab", "\"a b\""], "one argument each"
+["a b", "a b\\", "a\" -e b", "\" ", "a\tb", "-e x"].each { |name| expect_eq wsl_in_folder(wsl_command(name) + " ls", "/x y"), "#{wsl_command(name)} --cd \"/x y\" ls", "a name is one word: #{name}" }
 expect_eq wsl_in_folder("wsl.exe -d Ubuntu", "/home/me"), "wsl.exe -d Ubuntu --cd /home/me", "adds --cd"
 expect_eq wsl_in_folder("wsl.exe -d Ubuntu htop", "/home/me"), "wsl.exe -d Ubuntu --cd /home/me htop", "places --cd before command"
 expect_eq wsl_in_folder("wsl.exe -u root -d \"Ubuntu 24.04\" htop --sort", "/home/me"), "wsl.exe -u root -d \"Ubuntu 24.04\" --cd /home/me htop --sort", "skips wsl options before command"
@@ -43,6 +45,17 @@ expect_eq wsl_in_folder("wsl.exe --distribution Ubuntu -- ls ~", "/home/me"), "w
 expect_eq wsl_in_folder("wsl.exe --distribution-id {1} --exec ls", "/a b"), "wsl.exe --distribution-id {1} --cd \"/a b\" --exec ls", "keeps an option and its value together"
 expect_eq wsl_in_folder("wsl.exe --cd /tmp", "/home/me"), "wsl.exe --cd /tmp", "keeps existing --cd"
 expect_eq wsl_in_folder("wsl.exe ~ -d Debian", "/home/me"), "wsl.exe ~ -d Debian", "keeps ~"
+["--list", "-l -v", "--status", "--shutdown", "-t Debian", "--install -d Debian"].each { |o| expect_eq wsl_in_folder("wsl.exe #{o}", "~"), "wsl.exe #{o}", "#{o} opens no shell" }
+
+# --cd of Windows 10's wsl.exe takes no Linux folder.
+[
+  {"wsl.exe -d Ubuntu", "wsl.exe -d Ubuntu", nil},
+  {"wsl.exe -d Ubuntu --cd ~", "wsl.exe ~ -d Ubuntu", nil},
+  {"wsl.exe -d Ubuntu-24.04 --cd \"/home/me/a b\" htop -d 1", "wsl.exe -d Ubuntu-24.04 htop -d 1", "\\\\wsl$\\Ubuntu-24.04\\home\\me\\a b"},
+  {"wsl.exe --cd /etc", "wsl.exe", "\\\\wsl$\\Debian\\etc"},
+  {"wsl.exe --cd \"C:\\a b\" -d Ubuntu", "wsl.exe --cd \"C:\\a b\" -d Ubuntu", nil},
+  {"wsl.exe -d Ubuntu ls --cd /etc", "wsl.exe -d Ubuntu ls --cd /etc", nil},
+].each { |line, rest, folder| expect_eq wsl_without_cd(line, "Debian"), {rest, folder}, "without --cd: #{line}" }
 
 # CLI --wsl flag.
 [
@@ -54,6 +67,8 @@ expect_eq wsl_in_folder("wsl.exe ~ -d Debian", "/home/me"), "wsl.exe ~ -d Debian
   {"--wsl -d Debian --cd /tmp", "", "wsl.exe -d Debian --cd /tmp"},
   {"--wsl --cd /tmp", "Ubuntu", "wsl.exe -d Ubuntu --cd /tmp"},
   {"--wsl -d Debian", "Ubuntu", "wsl.exe -d Debian"},
+  {"--wsl --list -v", "Ubuntu", "wsl.exe --list -v"},
+  {"--wsl -u root ls --list", "Ubuntu", "wsl.exe -d Ubuntu -u root ls --list"},
   {"powershell.exe", "", nil},
   {"--version", "", nil},
 ].each { |args, fallback, want| expect_eq wsl_cli(args, fallback), want, "#{args} (#{fallback})" }

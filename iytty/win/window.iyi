@@ -11,14 +11,14 @@ import std/time::{Time}
 import github.com/tuntii/kilim/kilim/win32::*
 import iytty/bar::{Label, Part}
 import iytty/panes::{Node, Side}
-import iytty/command::{git_root, places, program, SHELL}
+import iytty/command::{drive, git_root, places, program, SHELL}
 import iytty/console::{Console}
 import iytty/find::{Find}
 import iytty/input::*
 import iytty/page::{Page, Wish}
 import iytty/palette::{light?, BACK}
 import iytty/picker::{Choice, Picker}
-import iytty/question::{Question, still, lines, first_lines}
+import iytty/question::{Question, still, lines, one_line, first_lines}
 import iytty/scroll::{view_at}
 import iytty/settings::{Settings, FILE}
 import iytty/clusters::{Clusters}
@@ -39,6 +39,7 @@ import iytty/win/store::{Store, SYSTEM}
 import iytty/win/notice::{Notice, TOLD}
 import iytty/win/taskbar::{Taskbar}
 import iytty/win/tabs::{Tabs, Pane, CLOSING_MS}
+import iytty/win/update::{Updates}
 import iytty/win/view::{View}
 
 # A program with a window and no console. The compiler's runtime (vcruntime140.dll) does not
@@ -81,6 +82,7 @@ lib ::LibIytty
   # In ms, or INFINITE: the user wants no cursor to blink.
   fun GetCaretBlinkTime : UInt32
   fun GetDoubleClickTime : UInt32
+  fun GetDriveTypeW(root : UInt16*) : UInt32
 end
 
 @[Link("dwmapi")]
@@ -218,6 +220,9 @@ READ_MS = 8.0
 WHEEL_LINES = 3
 # How far the wheel turns for a notch; touchpads send parts of it.
 NOTCH = 120
+# The timer for a selection that goes past the edge of the text, and how often it scrolls, in ms.
+FOLLOW    = 2_u64
+FOLLOW_MS = 50_u32
 # In a mouse message's wparam.
 MK_LBUTTON = 0x01_u64
 MK_RBUTTON = 0x02_u64
@@ -278,6 +283,7 @@ SM_CXSMICON      = 49
 
 # A key the input method took; its text comes as characters.
 VK_PROCESSKEY = 0xE5
+VK_PACKET     = 0xE7
 # Held keys as Windows' key records tell them, by the key's number. Locks count when on.
 HELD = {0xA5 => RIGHT_ALT, 0xA4 => LEFT_ALT, 0xA3 => RIGHT_CTRL, 0xA2 => LEFT_CTRL, 0x10 => SHIFT}
 LOCKS = {0x90 => 0x20_u32, 0x91 => 0x40_u32, 0x14 => 0x80_u32}
@@ -426,7 +432,7 @@ pub class Window
     line = @s.lines["start-folder"]?
     folder = start_folder
     # FILE_ATTRIBUTE_DIRECTORY; -1: there is nothing of that name.
-    if line && folder
+    if line && folder && near?(folder)
       kind = LibC.GetFileAttributesW(wide(folder).to_unsafe)
       wrong = wrong + ["#{FILE}, line #{line}: there is no folder \"#{folder}\""] if kind == -1 || kind & 0x10 == 0
     end
@@ -544,6 +550,7 @@ pub class Window
       handles = @tabs.waits(@timer, watch)
       # The timer ends the wait for a frame; the timeout is there should it come too soon.
       next_ = Math.min(@changed ? due : Float64::INFINITY, Math.min(Math.min(blink_at, fade_at), Math.min(@slid_until, Math.min(@reread_at, Math.min(@shade_at, @stir_at)))))
+      next_ = Math.min(next_, @updates.due)
       @tabs.all.each { |h| next_ = Math.min(next_, h.due) }
       a = @access
       next_ = Math.min(next_, a.due) if a
@@ -566,6 +573,14 @@ pub class Window
         @renderer.show
       end
       rested if now >= @slid_until
+      @news = @updates.look(now, @s.updates) || @news if now >= @updates.due
+      n = @news
+      # It waits until there is nothing else to say.
+      if n && !@renderer.note? && !@paged
+        @renderer.note = [n]
+        @news = nil
+        @changed = true
+      end
       pump
       seek if finding?
       work
@@ -828,6 +843,13 @@ pub class Window
   end
 
   def draw : Nil
+    page = front_page
+    note = @renderer.said
+    # It would be seen only after the settings. What is wrong with them they tell themselves.
+    if page && !note.empty? && note != @told
+      page.wrong = note.join(" ")
+      @renderer.note = [] of String
+    end
     # One that moves is seen.
     if look != @seen || !blinks?
       @blink_from = now
@@ -842,6 +864,9 @@ pub class Window
     front = 0
     panes.each_with_index { |p, i| front = i if p.number == @tabs.tab.tree.front }
     @renderer.scrolled = slid
+    pk = @renderer.picker
+    # The button moves with the window's size and with what the tabs say.
+    pk.anchor = menu_at if pk && pk.dropdown?
     @renderer.draw(panes.map { |p| {p.view, p.host.console.term} }, front, @focused && @find.nil?, @blink)
     @changed = false
     a = @access
@@ -967,12 +992,15 @@ pub class Window
       noticed(lp & 0xFFFF)
       return 0_i64
     when WM_TIMER
-      work
+      wp == FOLLOW ? follow_drag : work
       return 0_i64
     when WM_SETFOCUS, WM_KILLFOCUS
       @focused = msg == WM_SETFOCUS
       @stir_at = now
       finish(-1, -1) unless @focused
+      # As Windows' own menus do. The chooser of distributions is a box, and stays as a question does.
+      pk = @renderer.picker
+      close_picker if pk && pk.dropdown? && !@focused
       find_link
       @blink_from = now
       console.focus(@focused) unless @paged
@@ -1177,6 +1205,9 @@ pub class Window
       hover(wp == HTMAXBUTTON ? {Part::Maximize, 0} : nil, 0x12_u32)
       wp == HTMAXBUTTON ? 0_i64 : nil
     when WM_NCLBUTTONDOWN, WM_NCLBUTTONDBLCLK
+      # The first press of the two was for something else that is gone, such as the menu.
+      return 0_i64 if wp == HTCAPTION && msg == WM_NCLBUTTONDBLCLK && !@framed
+      @framed = true
       if wp == HTCAPTION && msg == WM_NCLBUTTONDOWN
         p = LibWin::Point.new
         p.x = lo16(lp)
@@ -1373,13 +1404,17 @@ pub class Window
     @renderer.question = nil
     distros = installed_distros
     choices = dropdown_choices(distros)
-    spot = @renderer.bar.spots.find { |s| s.part.menu? }
-    bottom = @renderer.bar.low > 0
-    ax = spot ? spot.x + spot.w : @renderer.sheet.w.to_f64 - 8 * @renderer.k
-    ay = spot ? (bottom ? spot.y : spot.y + spot.h) : @renderer.bar.top.to_f64
     note = distros.empty? ? "No WSL installed (run: wsl --install)" : ""
-    @renderer.picker = Picker.new(choices, {ax, ay}, bottom, note)
+    @renderer.picker = Picker.new(choices, menu_at, @renderer.bar.low > 0, note)
     @changed = true
+  end
+
+  # The corner of its button that the menu hangs on.
+  def menu_at : Tuple(Float64, Float64)
+    b = @renderer.bar
+    spot = b.spots.find { |s| s.part.menu? }
+    return {@renderer.sheet.w.to_f64 - 8 * @renderer.k, b.top.to_f64} unless spot
+    {spot.x + spot.w, b.low > 0 ? spot.y : spot.y + spot.h}
   end
 
   def dropdown_choices(distros : Array(Distro)) : Array(Choice)
@@ -1388,7 +1423,8 @@ pub class Window
       all << Choice.new(program(@s.shell), "Default", @s.shell)
     end
     all << Choice.new("Windows PowerShell", "Shell", SHELL)
-    all << Choice.new("PowerShell", "Shell", "pwsh.exe -NoLogo") if command_available?("pwsh.exe")
+    pwsh = (places("pwsh.exe", path) || [] of String).find { |p| file_exists?(p) }
+    all << Choice.new("PowerShell", "Shell", "\"#{pwsh}\" -NoLogo") if pwsh
     all << Choice.new("Command Prompt", "Shell", "cmd.exe")
     if git_bash = git_bash_path
       all << Choice.new("Git Bash", "Shell", "\"#{git_bash}\" -i -l")
@@ -1399,19 +1435,27 @@ pub class Window
     all
   end
 
+  # Whether a path is on this computer: for another one that is off Windows waits, and the window
+  # with it.
+  def near?(path : String) : Bool
+    d = drive(path)
+    # DRIVE_REMOTE
+    d ? d.empty? || LibIytty.GetDriveTypeW(wide("#{d}\\").to_unsafe) != 4 : false
+  end
+
   def file_exists?(path : String) : Bool
+    # Not in WSL either, which would start for it.
+    return false if path.starts_with?("\\\\") || !near?(path)
     kind = LibC.GetFileAttributesW(wide(path).to_unsafe)
     kind != -1 && kind & 0x10 == 0
   end
 
-  def command_available?(exe : String) : Bool
-    path = (Program.env("PATH") || "").split(";")
-    all = places(exe, path)
-    !all.nil? && all.any? { |p| file_exists?(p) }
+  # The folders in PATH.
+  def path : Array(String)
+    (Program.env("PATH") || "").split(";")
   end
 
   def git_bash_path : String?
-    path = (Program.env("PATH") || "").split(";")
     candidates = [] of String
     (places("git.exe", path) || [] of String).each do |p|
       root = git_root(p)
@@ -1990,6 +2034,7 @@ pub class Window
   end
 
   def press(button : Int32, wp : UInt64, lp : Int64, twice : Bool) : Nil
+    @framed = false
     q = @renderer.question
     if q
       press_question(q, lo16(lp), hi16(lp), twice) if button == 0
@@ -2053,8 +2098,11 @@ pub class Window
       @by = twice ? By::Word : thrice ? By::Line : By::Cell
       @by.cell? ? term.deselect : take(a, a)
     else
-      (term.selection ? copy : paste) if button == 2
-      return
+      return if button != 2
+      # As a key does.
+      @renderer.note = [] of String
+      @changed = true
+      return term.selection ? copy : paste
     end
     @changed = true
     LibWin.SetCapture(@hwnd)
@@ -2165,15 +2213,32 @@ pub class Window
   def drag(lp : Int64) : Nil
     a = @anchor
     return unless a
-    # Past the edge, the view follows.
-    y = hi16(lp)
-    r = @tabs.tab.front.view.room
-    scroll(1) if y < r.y
-    scroll(-1) if y >= r.y + r.h
     e = place(lp)
     return if e == a && term.selection.nil?
+    out = past(hi16(lp)) != 0
+    LibIytty.SetTimer(@hwnd, FOLLOW, FOLLOW_MS, null) if out && @outside.nil?
+    @outside = out ? lp : nil
     take(a, e)
     @changed = true
+  end
+
+  # How many lines the view is to go on with the mouse at that height: none over the text, and more
+  # the further out it is.
+  def past(y : Int32) : Int32
+    row = (y - @tabs.tab.front.view.y) // @renderer.cell_h
+    row < 0 ? -row : Math.min(term.rows - 1 - row, 0)
+  end
+
+  # The mouse is past the edge of the text, where it may rest, and the view follows.
+  def follow_drag : Nil
+    lp = @outside
+    if lp.nil? || @anchor.nil?
+      @outside = nil
+      LibIytty.KillTimer(@hwnd, FOLLOW)
+      return
+    end
+    scroll(past(hi16(lp)))
+    drag(lp)
   end
 
   def take(a : Place, b : Place) : Nil
@@ -2236,6 +2301,9 @@ pub class Window
     f = @find
     return true if down && f && !alt && !down?(VK_CONTROL) && find_key(f, vk)
     return true if down && own(vk, alt)
+    # A letter that no key sent, such as one of the emoji panel, comes as one of its own. With
+    # this for its key PowerShell 5.1 would drop it.
+    return !down if vk == VK_PACKET && !alt
     # The characters a key makes are in the queue once this returns.
     LibWin.TranslateMessage(pointerof(msg))
     unit = 0_u16
@@ -2404,37 +2472,46 @@ pub class Window
 
   def copy : Nil
     text = term.selected_text
-    return if text.empty?
+    # Still selected if it was not copied: to try again.
+    return if text.empty? || !clip(text)
     term.deselect
     @changed = true
-    clip(text)
   end
 
-  def open_clipboard? : Bool
-    5.times do |i|
+  # Another program may have it open, mostly for some ms. The window stands still meanwhile, so
+  # it waits for 150 ms at most.
+  def open_clipboard?(done : String) : Bool
+    30.times do
       return true if LibWin.OpenClipboard(@hwnd) != 0
-      sleep 5 if i < 4
+      sleep 5
     end
+    @renderer.note = ["Nothing #{done}: another program is using the clipboard"]
+    @changed = true
     false
   end
 
-  def clip(text : String) : Nil
+  # False if it was not copied.
+  def clip(text : String) : Bool
     w = wide(text.gsub("\r\n", "\n").gsub("\n", "\r\n"))
-    return unless open_clipboard?
-    LibWin.EmptyClipboard
+    # First, as it may fail: what was copied before is gone with EmptyClipboard.
     mem = LibWin.GlobalAlloc(GMEM_MOVEABLE, (w.size * 2).to_u64)
     p = LibWin.GlobalLock(mem).as(UInt16*)
-    if p.address != 0
-      w.each_with_index { |u, i| p[i] = u }
-      LibWin.GlobalUnlock(mem)
-      # The clipboard owns the memory once it has it.
-      LibWin.GlobalFree(mem) if LibWin.SetClipboardData(CF_UNICODETEXT, mem).address == 0
+    return false if p.address == 0
+    w.each_with_index { |u, i| p[i] = u }
+    LibWin.GlobalUnlock(mem)
+    ok = open_clipboard?("copied")
+    if ok
+      LibWin.EmptyClipboard
+      ok = LibWin.SetClipboardData(CF_UNICODETEXT, mem).address != 0
+      LibWin.CloseClipboard
     end
-    LibWin.CloseClipboard
+    # The clipboard owns the memory once it has it.
+    LibWin.GlobalFree(mem) unless ok
+    ok
   end
 
   def paste : Nil
-    return unless open_clipboard?
+    return unless open_clipboard?("pasted")
     text = ""
     mem = LibWin.GetClipboardData(CF_UNICODETEXT)
     p = mem.address == 0 ? null : LibWin.GlobalLock(mem)
@@ -2456,9 +2533,11 @@ pub class Window
       return seek
     end
     # A program that asked for it is told where a paste begins and ends, and runs none of it.
-    n = @s.confirm_paste && !term.bracketed_paste ? lines(text) : 1
+    return put_in(text) if !@s.confirm_paste || console.brackets?
+    n = lines(text)
     return ask(Question.new("Paste #{n} lines?", first_lines(text, n), "Paste", ->{ put_in(text) })) if n > 1
-    put_in(text)
+    # Whether to run it is for the user's own Enter.
+    put_in(one_line(text))
   end
 
   def put_in(text : String) : Nil
@@ -2495,6 +2574,8 @@ pub class Window
   @over_bar : Bool = false
   @pressed : Tuple(Part, Int32)? = nil
   @pressed_button : Int32 = 0
+  # The last press was for Windows' part of the bar or an edge.
+  @framed : Bool = false
   # Where the mouse took hold of the tab in front, and how far in the tab that is.
   @carried : Tuple(Int32, Float64)? = nil
   @find : Find? = nil
@@ -2531,6 +2612,9 @@ pub class Window
   @title : String = ""
   @store : Store
   @s : Settings
+  @updates : Updates = Updates.new(Time.monotonic.total_milliseconds)
+  # What there is to tell of an update.
+  @news : String? = nil
   # When the settings are to be read again.
   @reread_at : Float64 = Float64::INFINITY
   # Whether the frame is let through and blurred, as Windows was told last.
@@ -2543,6 +2627,8 @@ pub class Window
   @fade_from : Float64 = 0.0
   # Where a selection under way began.
   @anchor : Place? = nil
+  # Where the mouse is past the edge of the text, as its message told.
+  @outside : Int64? = nil
   # Where the letter goes that an input method is making, while it is.
   @typing_at : Tuple(Int32, Int32, Int32, Int32)? = nil
   # What is selected as a whole, by how many clicks it began with.

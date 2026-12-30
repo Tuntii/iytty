@@ -145,8 +145,15 @@ pub class Input
       return unless on?(WINDOW)
       # Only the last of several sizes matters.
       @records.pop if @records.size > 0 && @records[@records.size - 1].kind == SIZE_EVENT
-    elsif r.key? && on?(VT_INPUT) && r.vk != 0
-      return sequence(r, app)
+    elsif r.key? && on?(VT_INPUT)
+      return sequence(r, app) if r.vk != 0
+      if r.down?
+        # Half a character waits for the other half: Git Bash would take it for a whole one.
+        first = @half
+        @half = r.unit & 0xFC00 == 0xD800 ? r.unit : 0_u16
+        return if @half != 0
+        unit(first) if first != 0 && r.unit & 0xFC00 == 0xDC00
+      end
     end
     @records.push(r)
   end
@@ -239,4 +246,5 @@ pub class Input
   end
 
   @own : Bool = true
+  @half : UInt16 = 0_u16
 end

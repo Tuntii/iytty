@@ -116,6 +116,11 @@ pub class Store
       @bad = path unless MISSING.includes?(LibC.GetLastError)
       return nil
     end
+    # FILE_TYPE_DISK. A name like com1 is a device to Windows, and reading from one may never end.
+    if LibC.GetFileType(f) != 1
+      LibC.CloseHandle(f)
+      return nil
+    end
     b = Slice(UInt8).new(LARGEST, 0_u8)
     n = 0
     ok = LibC.ReadFile(f, b.to_unsafe.as(Void*), LARGEST, pointerof(n), null)
