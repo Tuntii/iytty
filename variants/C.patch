@@ -1,0 +1,92 @@
+diff --git a/.github/workflows/try-prof.yml b/.github/workflows/try-prof.yml
+deleted file mode 100644
+index 8efdcd2..0000000
+--- a/.github/workflows/try-prof.yml
++++ /dev/null
+@@ -1,25 +0,0 @@
+-name: try prof
+-on: { push: { branches: [try/sw-core] } }
+-permissions: { contents: read }
+-jobs:
+-  prof:
+-    runs-on: ubuntu-24.04
+-    steps:
+-      - uses: actions/checkout@v7
+-      - run: |
+-          curl -fsSL --retry 5 --retry-all-errors https://raw.githubusercontent.com/iyilang/iyi/v0.22.0/install.sh | sh
+-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+-      - run: |
+-          sudo apt-get update -q >/dev/null; sudo apt-get install -qy linux-tools-common linux-tools-$(uname -r) >/dev/null || sudo apt-get install -qy linux-tools-azure >/dev/null
+-          iyi build --release bench/one.iyi -o one
+-          sudo sysctl -w kernel.perf_event_paranoid=-1
+-          perf --version
+-          mkdir out
+-          for t in 256 rgb screen redraw region emoji cjk turkish; do
+-            T=$t perf record -q -e cpu-clock -F 4000 -o $t.data ./one
+-            perf report -i $t.data --no-children --sort symbol 2>/dev/null | grep -v '^#' | grep % | head -6 | sed -E 's/^ *[0-9.]+% +\[.\] +//; s/ +- +- *$//' > names.txt
+-            i=0
+-            while IFS= read -r f; do i=$((i+1)); (echo "== $f"; perf annotate -i $t.data --stdio -s "$f" 2>/dev/null) > out/$t.$i.txt; done < names.txt
+-          done
+-      - uses: actions/upload-artifact@v7
+-        with: { name: asm, path: out }
+diff --git a/iytty/width.iyi b/iytty/width.iyi
+index 7dfc763..5958414 100644
+--- a/iytty/width.iyi
++++ b/iytty/width.iyi
+@@ -106,8 +106,37 @@ SIZE = 0x20000
+ # In TABLE beside the width.
+ PICTURE = 4_u8
+ 
++# The table in blocks of 256, each kind once: BLOCK has the one for every 256 code points.
+ @[SafeReach("filled before the first call, then only read")]
+-TABLE = build
++BLOCK = Slice(UInt8).new(SIZE >> 8, 0_u8)
++@[SafeReach("filled before the first call, then only read")]
++TABLE = folded
++
++def folded : Slice(UInt8)
++  flat = build
++  out = Slice(UInt8).new(SIZE, 0_u8)
++  kinds = 0
++  (SIZE >> 8).times do |i|
++    block = flat[i << 8, 256]
++    k = 0
++    while k < kinds && out[k << 8, 256] != block
++      k += 1
++    end
++    if k == kinds
++      raise "too many kinds of width blocks" if kinds == 256
++      out[k << 8, 256].copy_from(block)
++      kinds += 1
++    end
++    BLOCK[i] = k.to_u8
++  end
++  small = Slice(UInt8).new(kinds << 8, 0_u8)
++  small.copy_from(out[0, kinds << 8])
++  small
++end
++
++def entry(cp : Int32) : UInt8
++  TABLE[BLOCK[cp >> 8].to_i32 << 8 | cp & 0xFF]
++end
+ 
+ def build : Slice(UInt8)
+   t = Slice(UInt8).new(SIZE, 1_u8)
+@@ -130,7 +159,7 @@ def mark(t : Slice(UInt8), ranges : Array(Int32), width : UInt8) : Nil
+ end
+ 
+ pub def width(cp : Int32) : Int32
+-  return (TABLE[cp] & 3).to_i if cp < SIZE
++  return (entry(cp) & 3).to_i if cp < SIZE
+   # Planes 2 and 3 are ideographs; plane 14 is tags and variation selectors.
+   return 2 if cp < 0x40000
+   cp >= 0xE0000 && cp < 0xE0FFF ? 0 : 1
+@@ -147,7 +176,7 @@ end
+ 
+ # What emoji are made of: joiners put these together.
+ pub def picture?(cp : Int32) : Bool
+-  cp < SIZE && TABLE[cp] & PICTURE != 0
++  cp < SIZE && entry(cp) & PICTURE != 0
+ end
+ 
+ # Two of these letters are a flag.

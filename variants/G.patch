@@ -1,0 +1,69 @@
+diff --git a/.github/workflows/try-prof.yml b/.github/workflows/try-prof.yml
+deleted file mode 100644
+index 8efdcd2..0000000
+--- a/.github/workflows/try-prof.yml
++++ /dev/null
+@@ -1,25 +0,0 @@
+-name: try prof
+-on: { push: { branches: [try/sw-core] } }
+-permissions: { contents: read }
+-jobs:
+-  prof:
+-    runs-on: ubuntu-24.04
+-    steps:
+-      - uses: actions/checkout@v7
+-      - run: |
+-          curl -fsSL --retry 5 --retry-all-errors https://raw.githubusercontent.com/iyilang/iyi/v0.22.0/install.sh | sh
+-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+-      - run: |
+-          sudo apt-get update -q >/dev/null; sudo apt-get install -qy linux-tools-common linux-tools-$(uname -r) >/dev/null || sudo apt-get install -qy linux-tools-azure >/dev/null
+-          iyi build --release bench/one.iyi -o one
+-          sudo sysctl -w kernel.perf_event_paranoid=-1
+-          perf --version
+-          mkdir out
+-          for t in 256 rgb screen redraw region emoji cjk turkish; do
+-            T=$t perf record -q -e cpu-clock -F 4000 -o $t.data ./one
+-            perf report -i $t.data --no-children --sort symbol 2>/dev/null | grep -v '^#' | grep % | head -6 | sed -E 's/^ *[0-9.]+% +\[.\] +//; s/ +- +- *$//' > names.txt
+-            i=0
+-            while IFS= read -r f; do i=$((i+1)); (echo "== $f"; perf annotate -i $t.data --stdio -s "$f" 2>/dev/null) > out/$t.$i.txt; done < names.txt
+-          done
+-      - uses: actions/upload-artifact@v7
+-        with: { name: asm, path: out }
+diff --git a/iytty/utf8.iyi b/iytty/utf8.iyi
+index 2a21452..fe4162e 100644
+--- a/iytty/utf8.iyi
++++ b/iytty/utf8.iyi
+@@ -22,12 +22,33 @@ pub def plain(x : UInt64) : Int32
+   first((x &- EACH &* 0x20) | (x &+ EACH) | x)
+ end
+ 
++# Copies sixteen bytes, and answers how many of them come before the first that is not
++# printable ASCII. One more makes those from 0x20 to 0x7E the only ones above 0x20, signed.
++def sixteen(from : UInt8*, to : UInt8*) : Int32
++  good = uninitialized UInt64
++  asm("movdqu ($1), %xmm0
++movdqu %xmm0, ($2)
++pcmpeqb %xmm1, %xmm1
++psubb %xmm1, %xmm0
++movq $3, %xmm1
++punpcklqdq %xmm1, %xmm1
++pcmpgtb %xmm1, %xmm0
++pmovmskb %xmm0, %eax" : "={rax}"(good) : "r"(from), "r"(to), "r"(EACH &* 0x20) : "xmm0", "xmm1", "memory" : "volatile")
++  LibBits.trailing(~good, true).unsafe_to_i32
++end
++
+ # Copies characters, as many as are whole, have cells of their own, whatever comes before
+ # them, and fit into room cells.
+ # Answers how many bytes that is and how many cells; up to seven more bytes are written.
+ pub def copy(from : UInt8*, size : Int32, to : UInt8*, room : Int32) : Tuple(Int32, Int32)
+   i = x = 0
+   while true
++    while i <= size &- 16 && x <= room &- 16
++      k = sixteen(from + i, to + i)
++      i &+= k
++      x &+= k
++      break if k < 16
++    end
+     while i <= size &- 8 && x <= room &- 8
+       v = word(from + i)
+       (to + i).as(UInt64*).value = v

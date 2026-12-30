@@ -1,0 +1,58 @@
+diff --git a/.github/workflows/try-prof.yml b/.github/workflows/try-prof.yml
+deleted file mode 100644
+index 8efdcd2..0000000
+--- a/.github/workflows/try-prof.yml
++++ /dev/null
+@@ -1,25 +0,0 @@
+-name: try prof
+-on: { push: { branches: [try/sw-core] } }
+-permissions: { contents: read }
+-jobs:
+-  prof:
+-    runs-on: ubuntu-24.04
+-    steps:
+-      - uses: actions/checkout@v7
+-      - run: |
+-          curl -fsSL --retry 5 --retry-all-errors https://raw.githubusercontent.com/iyilang/iyi/v0.22.0/install.sh | sh
+-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+-      - run: |
+-          sudo apt-get update -q >/dev/null; sudo apt-get install -qy linux-tools-common linux-tools-$(uname -r) >/dev/null || sudo apt-get install -qy linux-tools-azure >/dev/null
+-          iyi build --release bench/one.iyi -o one
+-          sudo sysctl -w kernel.perf_event_paranoid=-1
+-          perf --version
+-          mkdir out
+-          for t in 256 rgb screen redraw region emoji cjk turkish; do
+-            T=$t perf record -q -e cpu-clock -F 4000 -o $t.data ./one
+-            perf report -i $t.data --no-children --sort symbol 2>/dev/null | grep -v '^#' | grep % | head -6 | sed -E 's/^ *[0-9.]+% +\[.\] +//; s/ +- +- *$//' > names.txt
+-            i=0
+-            while IFS= read -r f; do i=$((i+1)); (echo "== $f"; perf annotate -i $t.data --stdio -s "$f" 2>/dev/null) > out/$t.$i.txt; done < names.txt
+-          done
+-      - uses: actions/upload-artifact@v7
+-        with: { name: asm, path: out }
+diff --git a/iytty/term.iyi b/iytty/term.iyi
+index 86366c3..5897505 100644
+--- a/iytty/term.iyi
++++ b/iytty/term.iyi
+@@ -1772,10 +1772,18 @@ pub class Term
+     from = j
+     while j < n
+       b = p[j]
+-      if b >= 0x30 && b <= 0x39
+-        v = Math.min(v &* 10 &+ (b &- 0x30), 65_535)
+-        j &+= 1
+-        next
++      d = b &- 0x30
++      if d < 10
++        while true
++          v = v &* 10 &+ d
++          v = 65_535 if v > 65_535
++          j &+= 1
++          break if j == n
++          b = p[j]
++          d = b &- 0x30
++          break if d >= 10
++        end
++        break if j == n
+       end
+       ends = b >= 0x40 && b < 0x7F
+       return -1 unless ends || b == 0x3B || b == 0x3A

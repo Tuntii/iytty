@@ -1,0 +1,67 @@
+diff --git a/.github/workflows/try-prof.yml b/.github/workflows/try-prof.yml
+deleted file mode 100644
+index 8efdcd2..0000000
+--- a/.github/workflows/try-prof.yml
++++ /dev/null
+@@ -1,25 +0,0 @@
+-name: try prof
+-on: { push: { branches: [try/sw-core] } }
+-permissions: { contents: read }
+-jobs:
+-  prof:
+-    runs-on: ubuntu-24.04
+-    steps:
+-      - uses: actions/checkout@v7
+-      - run: |
+-          curl -fsSL --retry 5 --retry-all-errors https://raw.githubusercontent.com/iyilang/iyi/v0.22.0/install.sh | sh
+-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+-      - run: |
+-          sudo apt-get update -q >/dev/null; sudo apt-get install -qy linux-tools-common linux-tools-$(uname -r) >/dev/null || sudo apt-get install -qy linux-tools-azure >/dev/null
+-          iyi build --release bench/one.iyi -o one
+-          sudo sysctl -w kernel.perf_event_paranoid=-1
+-          perf --version
+-          mkdir out
+-          for t in 256 rgb screen redraw region emoji cjk turkish; do
+-            T=$t perf record -q -e cpu-clock -F 4000 -o $t.data ./one
+-            perf report -i $t.data --no-children --sort symbol 2>/dev/null | grep -v '^#' | grep % | head -6 | sed -E 's/^ *[0-9.]+% +\[.\] +//; s/ +- +- *$//' > names.txt
+-            i=0
+-            while IFS= read -r f; do i=$((i+1)); (echo "== $f"; perf annotate -i $t.data --stdio -s "$f" 2>/dev/null) > out/$t.$i.txt; done < names.txt
+-          done
+-      - uses: actions/upload-artifact@v7
+-        with: { name: asm, path: out }
+diff --git a/iytty/clusters.iyi b/iytty/clusters.iyi
+index d7db9f7..b1e4c15 100644
+--- a/iytty/clusters.iyi
++++ b/iytty/clusters.iyi
+@@ -27,6 +27,8 @@ pub class Clusters
+     @letters = [] of UInt32
+     @lasts = [] of UInt32
+     @joined = {} of UInt64 => UInt32
++    @keys = Slice(UInt64).new(256, 0_u64)
++    @got = Slice(UInt32).new(256, 0_u32)
+   end
+ 
+   # What a cell's number stands for.
+@@ -48,8 +50,14 @@ pub class Clusters
+   # else a number for them. Its own if there is no room.
+   pub def join(cp : UInt32, mark : Int32, most : Int32 = MAX_MARKS) : UInt32
+     key = cp.to_u64 | mark.to_u64 << 32 | most.to_u64 << 56
++    slot = ((key ^ (key >> 29)) &* 0x9E3779B97F4A7C15_u64 >> 56).to_i32
++    return @got[slot] if @keys[slot] == key
+     known = @joined[key]?
+-    return known if known
++    if known
++      @keys[slot] = key
++      @got[slot] = known
++      return known
++    end
+     s = text(cp)
+     return cp if s.size > most
+     s += mark.chr.to_s
+@@ -74,4 +82,6 @@ pub class Clusters
+   @lasts : Array(UInt32)
+   # What came of a character, a mark and how many there may be: emoji come again and again.
+   @joined : Hash(UInt64, UInt32)
++  @keys : Slice(UInt64)
++  @got : Slice(UInt32)
+ end

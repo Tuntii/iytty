@@ -1,0 +1,61 @@
+# Trial only: many different characters, and clusters not seen before.
+module bench/mix
+
+import std/slice::{Slice, Bytes}
+import std/time::{Time}
+import iytty/term::{Term}
+
+def mixed : String
+  seed = 12345_u64
+  String.build do |io|
+    4_000.times do
+      50.times do
+        seed = seed &* 6364136223846793005_u64 &+ 1442695040888963407_u64
+        r = (seed >> 33).to_i32! & 0x7FFFFFFF
+        kind = r % 5
+        k = r // 5
+        cp = kind == 0 ? 0x4E00 + k % 0x5000 : kind == 1 ? 0x2190 + k % 0xA00 : kind == 2 ? 0x1F300 + k % 0x300 : kind == 3 ? 0xAC00 + k % 0x2B00 : 0x3041 + k % 0x1C0
+        io << cp.chr
+      end
+      io << "\r\n"
+    end
+  end
+end
+
+# Letters with two marks that Unicode has no one character for, and pictures joined: 40,000 kinds.
+def fresh : String
+  String.build do |io|
+    1_000.times do |i|
+      40.times do |k|
+        n = i * 40 + k
+        io << (0x61 + n % 26).chr << (0x300 + n / 26 % 40).chr << (0x330 + n / 1040 % 40).chr
+      end
+      io << "\r\n"
+    end
+  end
+end
+
+def speed(name : String, data : String, again : Bool) : Nil
+  bytes = Bytes.of(data)
+  best = 1.0e9
+  5.times do
+    t = Term.new(120, 30)
+    passes = 20_000_000 // bytes.size + 1
+    t0 = Time.monotonic
+    passes.times do
+      t = Term.new(120, 30) if again
+      at = 0
+      while at < bytes.size
+        n = bytes.size - at < 65_536 ? bytes.size - at : 65_536
+        t.feed(bytes[at, n])
+        at += n
+      end
+    end
+    s = (Time.monotonic - t0).total_seconds / passes
+    best = s if s < best
+  end
+  puts "| #{name} | #{(bytes.size / best / 1.0e6).round.to_i} |"
+end
+
+speed("many different characters", mixed, false)
+speed("clusters not seen before", fresh, true)
