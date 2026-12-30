@@ -1,0 +1,46 @@
+# Not to be merged. #136 on v0.26.2 with 100 panes that are really open.
+name: try hundred
+on: { push: { branches: [try/hundred] } }
+permissions: { contents: read }
+env: { IYI_VERSION: 0.22.0 }
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        shell: pwsh
+        run: |
+          foreach ($i in 1..5) { try { irm -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/iyilang/iyi/v$env:IYI_VERSION/install.ps1 | iex; break } catch { if ($i -eq 5) { throw }; Start-Sleep 20 } }
+          & "$env:LOCALAPPDATA\Programs\iyi\bin\iyi" build --release iytty.iyi -o iytty.exe
+          if ($LASTEXITCODE) { exit 1 }
+      - uses: actions/upload-artifact@v7
+        with: { name: try-hundred-iytty, path: iytty.exe }
+  panes:
+    needs: build
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022], what: [thirty, use, close] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: try-hundred-iytty, path: new }
+      - shell: powershell
+        env: { WHAT: "${{ matrix.what }}" }
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $new = "$PWD\new\iytty.exe"
+          switch ($env:WHAT) {
+            'use' { ./tools/hundred.ps1 -Exe $new -Name '#136' -Limit -Picture "$PWD\hundred.png" }
+            'close' { ./tools/hundred.ps1 -Exe $new -Name '#136' -Mode close }
+            'thirty' {
+              New-Item -ItemType Directory old | Out-Null
+              curl.exe -fsSL --retry 5 -o old\iytty.exe https://github.com/Tuntii/iytty/releases/download/v0.26.2/iytty.exe
+              if ((Get-FileHash old\iytty.exe).Hash -ne 'a0aa9e07ebf2fcdbd548dc18689222e20dbf27c75e7b5c87b4d6863b9985b84f') { throw 'not v0.26.2' }
+              ./tools/hundred.ps1 -Exe "$PWD\old\iytty.exe" -Name 'v0.26.2' -Panes 30 -Limit
+              ./tools/hundred.ps1 -Exe $new -Name '#136' -Panes 30
+            }
+          }
+      - uses: actions/upload-artifact@v7
+        if: always() && matrix.what == 'use'
+        with: { name: "hundred-${{ matrix.os }}", path: hundred.png, if-no-files-found: ignore }
