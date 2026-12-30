@@ -1,0 +1,67 @@
+name: try-daily
+on: workflow_dispatch
+permissions:
+  contents: read
+env:
+  IYI_VERSION: 0.22.0
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install iyi
+        shell: pwsh
+        run: |
+          foreach ($i in 1..5) {
+            try {
+              irm -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/iyilang/iyi/v$env:IYI_VERSION/install.ps1 | iex
+              break
+            } catch {
+              if ($i -eq 5) { throw }
+              Start-Sleep 20
+            }
+          }
+          "$env:LOCALAPPDATA\Programs\iyi\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - name: Build
+        id: build
+        run: |
+          iyi build --release iytty.iyi -o iytty.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: iytty
+          path: iytty.exe
+  day:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+        parts: [wrap, psrl, emoji_gone, progress, pstabs, window_scale, slow_page, edge]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: iytty
+      - name: A day
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          gh release download -R microsoft/terminal -p '*_x64.zip' -O wt.zip; Expand-Archive wt.zip "$env:TEMP\wt"
+          $wt = (Get-ChildItem "$env:TEMP\wt" -Recurse -Filter WindowsTerminal.exe).FullName; $home1 = Split-Path $wt
+          Set-Content "$home1\.portable" ''; New-Item -ItemType Directory -Force "$home1\settings" | Out-Null
+          [IO.File]::WriteAllText("$home1\settings\settings.json", '{"initialCols":80,"initialRows":24,"multiLinePasteWarning":false,"largePasteWarning":false,"confirmCloseAllTabs":false,"profiles":{"defaults":{"closeOnExit":"always"}}}')
+          "Windows Terminal: $((Get-Item $wt).VersionInfo.ProductVersion)"
+          foreach ($t in 'iytty', 'conhost', 'wt') { "################ $t"; ./tools/day.ps1 -Exe "$PWD\iytty.exe" -Term $t -Parts '${{ matrix.parts }}' -Wt $wt *>&1 | Tee-Object "day-$t.txt" }
+          exit 0
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: ${{ matrix.parts }}-${{ matrix.os }}
+          path: |
+            out/
+            day-*.txt
