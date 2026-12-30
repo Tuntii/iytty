@@ -49,7 +49,7 @@ try {
     $slowest = [Math]::Max($slowest, $ms)
   }
   Say "opened in $([int]$clock.Elapsed.TotalSeconds) s, the slowest after $slowest ms"
-  $k = Kids; Check ($k.Count -eq $Panes) "$($k.Count) programs run: $(($k | Group-Object Name | ForEach-Object { "$($_.Count) $($_.Name)" }) -join ', ')"
+  $k = @(Kids); Check ($k.Count -eq $Panes) "$($k.Count) programs run: $(($k | Group-Object Name | ForEach-Object { "$($_.Count) $($_.Name)" }) -join ', ')"
   if ($Mode -eq 'close') {
     Holds 'all open'; $clock.Restart(); [void][Desk]::SetForegroundWindow($h); [void]$p.CloseMainWindow()
     $gone = $p.WaitForExit(60000); $s = $clock.Elapsed.TotalSeconds
@@ -59,7 +59,7 @@ try {
   } else {
     if ($Limit) {
       New-Tab; Start-Sleep 2; New-Pane; Start-Sleep 2
-      $n = (Kids).Count; Check ($n -eq $Panes) "no more than $Panes open: $n"
+      $n = @(Kids).Count; Check ($n -eq $Panes) "no more than $Panes open: $n"
     }
     # The one in front of each tab gets what is typed there.
     $tabs = [Math]::Ceiling($Panes / 4); $slowest = 0
@@ -87,7 +87,7 @@ try {
     Start-Sleep 1; Holds 'after the writing'
     $clock.Restart(); [void]$end.Set(); $ms = Until { -not (Get-Process pane -ErrorAction SilentlyContinue) } 60
     Check ($ms -ge 0) "all others ended at once, gone after $ms ms"
-    Start-Sleep 2; $n = (Kids).Count; Check ($n -eq 1) "$n program is left"
+    Start-Sleep 2; $n = @(Kids).Count; Check ($n -eq 1) "$n program is left"
     [Desk]::Type($h, "echo it lives> `"$at\lives.txt`"`r"); $ms = Until { Test-Path "$at\lives.txt" } 10; Check ($ms -ge 0) 'the first shell goes on'
     Holds 'one pane again'; Check ($handles -lt $first + 40) "handles are given back: $first, now $handles"
     # There is room again.
