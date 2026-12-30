@@ -49,6 +49,9 @@ pub class Store
   def initialize
     home = Program.env("APPDATA")
     @folder = home && !home.empty? ? "#{home}\\iytty" : ""
+    # Only a folder that is there can be watched: without one, what the user or another window
+    # writes there on a first start would wait for the next.
+    LibStore.CreateDirectoryW(wide(@folder).to_unsafe, null) unless @folder.empty?
     look
   end
 

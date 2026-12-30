@@ -111,4 +111,17 @@ try {
   $there = Middle 'Minimize'; [Mouse]::Click($bar[0], $there[1], 2); Check 'a double click brings it back' (Now) $shut
   [Mouse]::Click($least[0], $least[1], 1); Check 'Minimize' ((Now) -replace '.*, ') 'minimized'
 } finally { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
+# On a first start there is no folder for the settings: a file written there is heeded at once too.
+Add-Type -AssemblyName System.Drawing
+$env:APPDATA = "$env:TEMP\iytty_first_$(Get-Random)"; New-Item -ItemType Directory $env:APPDATA | Out-Null
+$p = Start-Process $Exe -ArgumentList 'cmd.exe /k prompt $g' -PassThru
+try {
+  foreach ($i in 1..100) { Start-Sleep -Milliseconds 100; $p.Refresh(); if ($p.MainWindowHandle -ne [IntPtr]::Zero) { break } }
+  [void][Mouse]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep 2
+  New-Item -ItemType Directory -Force "$env:APPDATA\iytty" | Out-Null
+  "background = #800000`nupdates = off" | Out-File -Encoding ascii "$env:APPDATA\iytty\settings.txt"; Start-Sleep 2
+  $r = [Mouse]::Rect($p.MainWindowHandle); $i = New-Object Drawing.Bitmap 1, 1
+  [Drawing.Graphics]::FromImage($i).CopyFromScreen([int](($r.L + $r.Ri) / 2), [int](($r.T + $r.B) / 2), 0, 0, $i.Size); $c = $i.GetPixel(0, 0)
+  Check 'on a first start a new file of settings is heeded' "$($c.R) $($c.G) $($c.B)" '128 0 0'
+} finally { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
 "$script:bad failed"; exit $script:bad
