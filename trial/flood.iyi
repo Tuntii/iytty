@@ -3,6 +3,7 @@
 module trial/flood
 
 import std/file::{File}
+import std/io
 import std/slice::{Slice, Bytes}
 import std/time::{Time}
 import std/text
