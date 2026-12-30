@@ -231,10 +231,6 @@ pub class Host
     @watched = null
   end
 
-  pub def event : Void*
-    @driver.event
-  end
-
   # No program is left on the console.
   pub def ended : Bool
     @driver.ended
