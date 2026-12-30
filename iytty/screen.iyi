@@ -335,10 +335,11 @@ pub class Screen
     @narrow ? slide(top, bottom, n, blank, false) : turn(top, bottom, n, blank, false)
   end
 
-  # Only some of the columns: cell by cell.
+  # Only some of the columns: row by row.
   def slide(top : Int32, bottom : Int32, n : Int32, blank : Cell, up : Bool) : Nil
     return if n <= 0
     high = bottom - top + 1
+    wide = @right - @left + 1
     high.times do |i|
       # Rows are written in the order in which nothing is lost.
       r = up ? top + i : bottom - i
@@ -349,9 +350,9 @@ pub class Screen
         from = edit(up ? r + n : r - n)
         split(from.to_unsafe, @left)
         split(from.to_unsafe, @right + 1)
-        (@left..@right).each { |x| line[x] = from[x] }
+        line[@left, wide].copy_from(from[@left, wide])
       else
-        line.fill(blank, @left, @right - @left + 1)
+        line.fill(blank, @left, wide)
       end
       wrap(r, false)
     end
