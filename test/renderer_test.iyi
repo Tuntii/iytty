@@ -479,12 +479,12 @@ module test/renderer_test
     tree = Panes.new
     tree.split(r.below(2) == 0)
     terms = [Term.new(1, 1, 50), Term.new(1, 1, 50)]
-    wide = 120 + r.below(500)
-    high = 90 + r.below(300)
+    win_w = 120 + r.below(500)
+    win_h = 90 + r.below(300)
     all = both.map do |x|
       x.bar.labels = [Label.new] if seed.even?
       x.lay
-      x.resize(wide, high)
+      x.resize(win_w, win_h)
       x.lay
       tree.lay(x.area, x.gap)
       x.cuts = tree.cuts.map { |c| tree.between(c) }
@@ -501,27 +501,27 @@ module test/renderer_test
       what = r.below(12)
       case what
       when 0
-        q = r.below(2) == 0 ? nil : Question.new("Close?", ["ping is still running."], "Close", ->{ nil })
-        both.each { |x| x.question = q }
+        asking = r.below(2) == 0 ? nil : Question.new("Close?", ["ping is still running."], "Close", ->{ nil })
+        both.each { |x| x.question = asking }
       when 1
         entries = [Choice.new("PowerShell", "shell"), Choice.new("cmd", "shell")]
-        pk = [nil, Picker.new(entries), Picker.new(entries, {wide / 2, 20.0})][r.below(3)]
-        both.each { |x| x.picker = pk }
+        menu = [nil, Picker.new(entries), Picker.new(entries, {win_w / 2, 20.0})][r.below(3)]
+        both.each { |x| x.picker = menu }
       when 2
-        f = r.below(2) == 0 ? nil : Find.new(t)
-        f.text = "a" if f
-        both.each { |x| x.find = f }
+        looked = r.below(2) == 0 ? nil : Find.new(t)
+        looked.text = "a" if looked
+        both.each { |x| x.find = looked }
       when 3
-        to = r.below(2) == 0 ? nil : "https://example.com/#{"a" * r.below(80)}"
-        up = r.below(2) == 0
-        both.each { |x| x.tell(to, up) }
+        leads = r.below(2) == 0 ? nil : "https://example.com/#{"a" * r.below(80)}"
+        above = r.below(2) == 0
+        both.each { |x| x.tell(leads, above) }
       when 4, 5
-        i = r.below(3)
-        both.each_with_index { |x, n| x.scrolled = i == 2 ? nil : all[n][i][0] }
+        which = r.below(3)
+        both.each_with_index { |x, n| x.scrolled = which == 2 ? nil : all[n][which][0] }
       when 6
-        name = "tab #{step}"
+        called = "tab #{step}"
         both.each do |x|
-          x.bar.labels.each { |l| l.name = name }
+          x.bar.labels.each { |l| l.name = called }
           x.lay
           x.show_bar
         end
@@ -529,8 +529,8 @@ module test/renderer_test
         t.scroll_view(r.below(7) - 3)
       when 9
         # Some of the rows scroll, on the other screen too.
-        a = 1 + r.below(t.rows)
-        feed(t, "\e[?1049#{"hl"[r.below(2)]}\e[#{a};#{a + r.below(t.rows)}r\e[#{t.rows}H\e[4#{r.below(8)}m" + "row #{step}\r\n" * r.below(4) + "\e[H" + "\eM" * r.below(3))
+        first_row = 1 + r.below(t.rows)
+        feed(t, "\e[?1049#{"hl"[r.below(2)]}\e[#{first_row};#{first_row + r.below(t.rows)}r\e[#{t.rows}H\e[4#{r.below(8)}m" + "row #{step}\r\n" * r.below(4) + "\e[H" + "\eM" * r.below(3))
       else
         data = noise(r, 60)
         t.feed(Slice(UInt8).new(data.size) { |k| data[k] })
@@ -539,7 +539,7 @@ module test/renderer_test
       both[1].anew
       both[1].draw(all[1], front, true, false)
       d = difference(both[0], both[1])
-      expect d.nil?, "over the text, seed #{seed}, step #{step} (#{what}), #{wide}x#{high}: #{d}"
+      expect d.nil?, "over the text, seed #{seed}, step #{step} (#{what}), #{win_w}x#{win_h}: #{d}"
     end
   end
 

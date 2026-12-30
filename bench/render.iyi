@@ -32,7 +32,7 @@ def cost(n : Int32, & : Int32 -> Nil) : Float64
     yield i
     (Time.monotonic - t0).total_milliseconds
   end
-  all.sort[n // 2]
+  all.sorted[n // 2]
 end
 
 def run(cols : Int32, rows : Int32) : Nil
