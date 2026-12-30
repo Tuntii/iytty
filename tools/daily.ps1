@@ -59,34 +59,25 @@ try {
   function Until([string]$re, [int]$s = 15) { foreach ($i in 1..($s * 4)) { if ((Text) -match $re) { return $true }; Start-Sleep -Milliseconds 250 }; $false }
   function Last { @((Text).TrimEnd() -split "`n")[-1] }
   switch ($Program) {
-    'cmd' {
-      foreach ($c in 'echo one', 'echo two', 'echo three') { Send-Text $c; Enter }
-      Key 0x48 -Ext; Key 0x48 -Ext; Check 'Up twice' ((Last) -match '> ?echo two$'); Key 0x50 -Ext; Check 'Down' ((Last) -match 'echo three$'); Key 1; Check 'Esc empties the line' ((Last) -match '^>\s*$')
-      Send-Text 'echo o'; Key 0x42; Check 'F8 finds by its beginning' ((Last) -match 'echo one$'); Key 1
-      Key 0x3D; Check 'F3 brings the last line' ((Last) -match 'echo (one|three)$'); Key 1
-      Key 0x41; Start-Sleep -Milliseconds 500; '     F7:'; Show; Key 1; Key 1
-      Send-Text 'cd \win'; Key 0x0F; Start-Sleep -Milliseconds 500; Check 'Tab completes' ((Last) -match 'cd (\\|C:\\|")*\\?Windows"?$'); Key 0x0E; Key 0x0E; Key 1
-      Send-Text "set /p a=${tr}? "; Enter; Send-Text "${tr}x"; Enter; Send-Text 'echo [%a%]'; Enter; Check 'set /p' (Until "\n\[${tr}x\]")
-      Send-Text 'choice /c eh /m Sure'; Enter; Check 'choice asks' (Until 'Sure \[E,H\]\?'); Send-Text 'h'; Start-Sleep -Milliseconds 500; Send-Text 'echo [%errorlevel%]'; Enter; Check 'and is answered' (Until '\n\[2\]')
-      Send-Text 'pause'; Enter; Send-Text 'x'; Start-Sleep -Milliseconds 400; Send-Text 'title my title'; Enter; Check 'a title' ($w.Current.Name -match 'my title')
-      Send-Text 'mode con cols=70 lines=20'; Enter; Start-Sleep 1; Send-Text 'mode con'; Enter; Check 'mode con' (Until '(?s)Lines:\s+20.*Columns:\s+70'); Show
-      Send-Text 'more C:\Windows\System32\drivers\etc\services'; Enter; Check 'more waits' (Until '-- More'); Send-Text ' '; Start-Sleep -Milliseconds 400; Send-Text 'q'; Check 'and out' (Until '\n>\s*$')
-      Send-Text 'cls'; Enter; Send-Text 'color 1f'; Enter; Send-Text 'echo end'; Enter; Check 'cls and color' (Until '^[^z]*> ?echo end\nend\n'); Show }
-    'powershell' {
-      Send-Text 'powershell -NoLogo -NoProfile'; Enter; Check 'it starts' (Until 'PS [^\n]*> *$'); Start-Sleep 1
-      Send-Text '1..8 | % { Write-Progress Busy "step $_" -PercentComplete ($_*12); sleep -m 300 }; echo ready'; Enter; Check 'a bar of progress' (Until '(?s)Busy.*step \d.*\[o+' 8); Show; Check 'and it goes' (Until '\nready\n'); Start-Sleep -Milliseconds 500; Check 'without a trace' ((Text) -notmatch '\[o+'); Show
-      Send-Text '$s = Read-Host Word -AsSecureString; $s.Length'; Enter; Send-Text 'abc'; Start-Sleep -Milliseconds 300; Check 'a password shows stars' (Until 'Word: \*\*\*\s*$'); Enter; Check 'and is three long' (Until '\n3\n')
-      Send-Text 'Remove-Item C:\nothing -Confirm; New-Item x.txt -Confirm'; Enter; Check 'a question' (Until 'Are you sure'); Send-Text 'n'; Enter; Start-Sleep -Milliseconds 500; Check 'no is no' (-not (Test-Path x.txt))
-      Send-Text 'cls'; Enter; Send-Text '$Host.UI.RawUI.WindowSize.ToString() + $Host.UI.RawUI.CursorPosition'; Enter; Check 'the size' (Until '\n90,24\d+,\d+'); Show
-      Send-Text '$r = $Host.UI.RawUI.GetBufferContents((New-Object Management.Automation.Host.Rectangle 0,0,1,0)); [string]$r[0,0].Character + $r[0,1].Character'; Enter; Check 'the screen read back' (Until '\nPS\n')
-      Send-Text 'Get-Proc'; Key 0x0F; Start-Sleep -Milliseconds 800; Check 'Tab completes' ((Last) -match 'Get-Process$'); [K]::Chord('c', $false, $true, $false); Start-Sleep -Milliseconds 500
-      [K]::Chord('r', $false, $true, $false); Start-Sleep -Milliseconds 400; Send-Text 'RawUI'; Start-Sleep -Milliseconds 500; Check 'Ctrl+R looks back' (Until 'bck-i-search: RawUI'); Show; Key 1; Send-Text 'exit'; Enter; Check 'and out' (Until '\n>\s*$') }
-    'far' {
-      curl.exe -fsSL --retry 5 -o f.7z https://github.com/FarGroup/FarManager/releases/download/ci/v3.0.6773.5107/Far_3.0.6773.5107_x64_20261230_323af61.7z; 7z x -y -ofar f.7z | Out-Null; 'aaa', 'bbb' | ForEach-Object { New-Item "$_$tr.txt" -Value "one$_" | Out-Null }
-      Send-Text 'echo before'; Enter; Send-Text 'far\far.exe -s . .'.Replace(' -s . .', ''); Enter; Check 'it starts' (Until '1\S* *(Help|Left)' 20); Start-Sleep 2; Show
-      Send-Text "echo $tr"; Start-Sleep -Milliseconds 400; Check 'its command line' (Until "echo $tr"); Enter; Start-Sleep 1; Check 'a command runs' (Until 'Help'); [K]::Chord('o', $false, $true, $false); Start-Sleep 1; Show; [K]::Chord('o', $false, $true, $false); Start-Sleep 1
-      [K]::Size($h, 700, 420); Start-Sleep 2; Show; Check 'a smaller window' (Until 'Help'); [K]::Size($h, 950, 620); Start-Sleep 2; Show
-      Key 0x44; Start-Sleep 1; Enter; Check 'and out' (Until '\n>\s*$'); Show }
+    'tmux' {
+      Send-Text 'echo before'; Enter; Send-Text 'wsl -d night'; Enter; Check 'the shell' (Until '\n\$ *$')
+      Send-Text 'tmux -u new sh'; Enter; Check 'tmux starts' (Until '\[0\]'); Send-Text 'seq 1 200'; Enter; Check 'lines in it' (Until '\n200')
+      [K]::Chord('b', $false, $true, $false); Send-Text '%'; Start-Sleep 1; Send-Text "echo $tr"; Enter; Check 'two panes' (Until "200 *[^\n]*") ; Check 'letters in the other' (Until "$tr"); Show
+      [K]::Size($h, 700, 420); Start-Sleep 2; Check 'a smaller window' (Until '\[0\]'); Show; [K]::Size($h, 950, 620); Start-Sleep 2; Check 'and larger' (Until '\[0\]'); Show
+      [K]::Chord('b', $false, $true, $false); Send-Text '['; Start-Sleep -Milliseconds 400; Send-Text 'q'; Send-Text 'exit'; Enter; Start-Sleep 1; Send-Text 'exit'; Enter; Check 'the screen before is back' (Until '(?s)before.*tmux -u new sh.*\[exited\]'); Show
+      Send-Text 'exit'; Enter; Check 'and out' (Until '\n>\s*$') }
+    'ssh' {
+      Send-Text 'wsl -d night'; Enter; Check 'the shell' (Until '\n\$ *$')
+      Send-Text 'ssh -q -p 2222 -o StrictHostKeyChecking=no root@127.0.0.1'; Enter; Start-Sleep 3; Send-Text 'echo in $SSH_TTY'; Enter; Check 'in by ssh' (Until 'in /dev/'); Send-Text 'stty size'; Enter; Check 'its size' (Until '\n24 90\n')
+      [K]::Size($h, 700, 420); Start-Sleep 2; Send-Text 'stty size'; Enter; Start-Sleep 1; Check 'its size after' ((Text) -match '\n1\d [67]\d\n')
+      Send-Text 'nano x.txt'; Enter; Start-Sleep 2; Send-Text "$tr nano"; Start-Sleep -Milliseconds 500; Check 'nano' (Until "$tr nano"); Show; [K]::Chord('x', $false, $true, $false); Start-Sleep -Milliseconds 500; Send-Text 'y'; Enter; Start-Sleep 1; Send-Text 'cat x.txt'; Enter; Check 'and what it wrote' (Until "cat x.txt\s*\n$tr nano")
+      Send-Text 'htop'; Enter; Start-Sleep 2; Show; wsl.exe -d night -- pkill -f 'sshd.*pts'; Start-Sleep 2; Enter; Send-Text 'echo after the cut'; Enter; Check 'the connection cut inside of htop' (Until '\nafter the cut'); Show }
+    'flood' {
+      Send-Text 'wsl -d night'; Enter; Check 'the shell' (Until '\n\$ *$')
+      Send-Text 'seq 1 300000; echo done'; $c = [Diagnostics.Stopwatch]::StartNew(); Enter; Check 'all of it' (Until '300000\ndone' 40); "     $($c.ElapsedMilliseconds) ms, with half a second of the script's own"
+      Send-Text 'yes flood'; Enter; Start-Sleep 3; $c.Restart(); [K]::Chord('c', $false, $true, $false); Check 'Ctrl+C into a flood' (Until '\^C\s*\n\$ *$' 10); "     $($c.ElapsedMilliseconds) ms"
+      Send-Text 'yes flood'; Enter; Start-Sleep 1; [K]::Size($h, 700, 420); Start-Sleep -Milliseconds 500; [K]::Size($h, 950, 620); Start-Sleep 1; [K]::Chord('c', $false, $true, $false); Send-Text 'clear'; Enter; Send-Text 'echo clean'; Enter; Check 'sized in a flood, then clear' (Until '^[^z]*clean\nclean\n'.Replace('^[^z]*clean', 'echo clean')); $t = @((Text) -split "`n").Count; "     $t lines are left"
+      Send-Text "head -c 1000000 /dev/zero | tr '\0' x; echo; echo long"; Enter; Check 'a line of a million' (Until 'x\nlong' 20); [K]::Size($h, 700, 420); $c.Restart(); Start-Sleep -Milliseconds 300; Send-Text 'echo quick'; Enter; Check 'and it wraps anew' (Until '\nquick' 20); "     $($c.ElapsedMilliseconds) ms"; Check 'and is whole' (((Text) -replace "`n") -match 'x{1000000}long') }
   }
   Check 'no crash' (-not $p.HasExited -and -not (Test-Path "$at\iytty\crash.txt"))
 } finally { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }

@@ -1,9 +1,24 @@
-# Not to be merged. The start folder in v0.27.0.
+# Not to be merged. Linux programs in the released v0.27.0, and keys for Git Bash here and in Windows' own console.
 name: try gece c
 on: { push: { branches: [try/gece-c] } }
 permissions: { contents: read }
 jobs:
-  home:
+  linux:
+    strategy: { fail-fast: false, matrix: { program: [tmux, ssh, flood] } }
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v7
+      - shell: powershell
+        run: |
+          curl.exe -fsSL --retry 5 -o iytty.exe https://github.com/Tuntii/iytty/releases/download/v0.27.0/iytty.exe
+          curl.exe -fsSL --retry 5 --retry-all-errors -o a.tgz https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.1-x86_64.tar.gz
+          wsl.exe --import night "$PWD\linux" "$PWD\a.tgz" --version 1 | Out-Null
+          wsl.exe -d night -- sh -c "apk add -q tmux nano htop openssh ncurses ncurses-terminfo && ssh-keygen -A >/dev/null && ssh-keygen -q -t ed25519 -N '' -f /root/.ssh/id_ed25519 && cp /root/.ssh/id_ed25519.pub /root/.ssh/authorized_keys && chmod 700 /root/.ssh && echo 'PS1=\"\\$ \"; cd' > /root/.profile && sed -i 's/^root:[^:]*/root:*/' /etc/shadow; tail -1 /root/.profile"
+          if ('${{ matrix.program }}' -eq 'ssh') { Start-Process wsl.exe -ArgumentList '-d night -- /usr/sbin/sshd -D -p 2222' -WindowStyle Hidden; Start-Sleep 2 }
+          ./tools/daily.ps1 -Exe "$PWD\iytty.exe" -Program ${{ matrix.program }}
+  feed:
+    strategy: { fail-fast: false, matrix: { where: [conhost, iytty] } }
     runs-on: windows-2025
     timeout-minutes: 5
     steps:
@@ -11,4 +26,7 @@ jobs:
       - shell: powershell
         run: |
           curl.exe -fsSL --retry 5 -o iytty.exe https://github.com/Tuntii/iytty/releases/download/v0.27.0/iytty.exe
-          ./tools/close.ps1 -Exe "$PWD\iytty.exe"
+          $env:APPDATA = "$env:TEMP\w"; New-Item -ItemType Directory -Force "$env:APPDATA\iytty" | Out-Null; "updates = off`nconfirm-close = off" | Out-File -Encoding ascii "$env:APPDATA\iytty\settings.txt"
+          $exe = if ('${{ matrix.where }}' -eq 'conhost') { "$env:SystemRoot\System32\conhost.exe" } else { "$PWD\iytty.exe" }
+          $p = Start-Process $exe -ArgumentList "`"$((Get-Command python).Source)`" `"$PWD\tools\feed.py`" `"$PWD\out.txt`"" -PassThru; [void]$p.WaitForExit(110000); if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          Get-Content out.txt | ForEach-Object { "     ${{ matrix.where }}: $_" }
