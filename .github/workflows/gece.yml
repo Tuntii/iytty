@@ -22,3 +22,10 @@ jobs:
         run: |
           iyi build --release iytty.iyi -o iytty.exe
           iyi test --timeout 180 test/unicode_test.iyi
+  screen:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - name: Screen programs
+        shell: powershell
+        run: ./tools/probe.ps1
