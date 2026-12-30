@@ -1,46 +1,46 @@
-# Not to be merged. #136 on v0.26.2 with 100 panes that are really open.
+# Not to be merged. #136 with 100 real shells, on Windows 11, and Ctrl+C as v0.26.2 has it.
 name: try hundred
 on: { push: { branches: [try/hundred] } }
-permissions: { contents: read }
-env: { IYI_VERSION: 0.22.0 }
+permissions: { contents: read, actions: read }
 jobs:
-  build:
-    runs-on: windows-2025
-    steps:
-      - uses: actions/checkout@v7
-      - name: Build
-        shell: pwsh
-        run: |
-          foreach ($i in 1..5) { try { irm -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/iyilang/iyi/v$env:IYI_VERSION/install.ps1 | iex; break } catch { if ($i -eq 5) { throw }; Start-Sleep 20 } }
-          & "$env:LOCALAPPDATA\Programs\iyi\bin\iyi" build --release iytty.iyi -o iytty.exe
-          if ($LASTEXITCODE) { exit 1 }
-      - uses: actions/upload-artifact@v7
-        with: { name: try-hundred-iytty, path: iytty.exe }
-  panes:
-    needs: build
-    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022], what: [thirty, use, close] } }
+  shells:
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022], shell: [powershell, wsl] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with: { name: try-hundred-iytty, path: new }
       - shell: powershell
-        env: { WHAT: "${{ matrix.what }}" }
+        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          $ErrorActionPreference = 'Stop'
+          gh run download 52842697795 -R Tuntii/iytty -n try-hundred-iytty -D new; if ($LASTEXITCODE) { exit 1 }
+          ./tools/shells.ps1 -Exe "$PWD\new\iytty.exe" -Shell ${{ matrix.shell }}
+  eleven:
+    strategy: { fail-fast: false, matrix: { what: [use, close, powershell] } }
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - shell: powershell
+        env: { GH_TOKEN: "${{ github.token }}", WHAT: "${{ matrix.what }}" }
+        run: |
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          gh run download 52842697795 -R Tuntii/iytty -n try-hundred-iytty -D new; if ($LASTEXITCODE) { exit 1 }
           $new = "$PWD\new\iytty.exe"
           switch ($env:WHAT) {
-            'use' { ./tools/hundred.ps1 -Exe $new -Name '#136' -Limit -Picture "$PWD\hundred.png" }
-            'close' { ./tools/hundred.ps1 -Exe $new -Name '#136' -Mode close }
-            'thirty' {
-              New-Item -ItemType Directory old | Out-Null
-              curl.exe -fsSL --retry 5 -o old\iytty.exe https://github.com/Tuntii/iytty/releases/download/v0.26.2/iytty.exe
-              if ((Get-FileHash old\iytty.exe).Hash -ne 'a0aa9e07ebf2fcdbd548dc18689222e20dbf27c75e7b5c87b4d6863b9985b84f') { throw 'not v0.26.2' }
-              ./tools/hundred.ps1 -Exe "$PWD\old\iytty.exe" -Name 'v0.26.2' -Panes 30 -Limit
-              ./tools/hundred.ps1 -Exe $new -Name '#136' -Panes 30
-            }
+            'use' { ./tools/hundred.ps1 -Exe $new -Name '#136 on 11' -Limit -Picture "$PWD\hundred.png" }
+            'close' { ./tools/hundred.ps1 -Exe $new -Name '#136 on 11' -Mode close }
+            'powershell' { ./tools/shells.ps1 -Exe $new }
           }
       - uses: actions/upload-artifact@v7
         if: always() && matrix.what == 'use'
-        with: { name: "hundred-${{ matrix.os }}", path: hundred.png, if-no-files-found: ignore }
+        with: { name: hundred-windows-11, path: hundred.png, if-no-files-found: ignore }
+  before:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: fix/ctrl-c-copies }
+      - name: v0.26.2 with the new test, which it has to fail
+        shell: powershell
+        run: |
+          curl.exe -fsSL --retry 5 -o iytty.exe https://github.com/Tuntii/iytty/releases/download/v0.26.2/iytty.exe
+          ./tools/clipboard.ps1 -Exe "$PWD\iytty.exe"
