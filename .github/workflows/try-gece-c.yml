@@ -5,10 +5,10 @@ permissions: { contents: read }
 jobs:
   home:
     runs-on: windows-2025
-    timeout-minutes: 4
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
       - shell: powershell
         run: |
           curl.exe -fsSL --retry 5 -o iytty.exe https://github.com/Tuntii/iytty/releases/download/v0.27.0/iytty.exe
-          ./tools/home.ps1 -Exe "$PWD\iytty.exe"
+          ./tools/close.ps1 -Exe "$PWD\iytty.exe"
