@@ -18,8 +18,13 @@ jobs:
           if ($LASTEXITCODE) { throw 'build' }
       - shell: powershell
         run: |
-          try { Set-DisplayResolution -Width 3840 -Height 2160 -Force } catch { "no 3840x2160: $_" }
+          Add-Type -AssemblyName System.Windows.Forms
+          foreach ($m in '3840x2160', '2560x1440', '1920x1080') {
+            $x, $y = $m -split 'x'
+            try { Set-DisplayResolution -Width $x -Height $y -Force -ErrorAction Stop; "set $m"; break } catch { "no $m : $_" }
+          }
           Get-CimInstance Win32_VideoController | ForEach-Object { "VIDEO $($_.Name) $($_.CurrentHorizontalResolution)x$($_.CurrentVerticalResolution)" }
+          exit 0
       - shell: pwsh
         run: |
           foreach ($size in 'small', '4k') {
