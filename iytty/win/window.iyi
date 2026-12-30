@@ -393,7 +393,7 @@ pub class Window
     f = @s.start_folder
     return nil if f.empty?
     home = Program.env("USERPROFILE")
-    f = "#{home}#{f[1, f.bytesize - 1]}" if home && (f == "~" || f.starts_with?("~\\"))
+    f = "#{home}#{f[1, f.bytesize - 1]}" if home && (f == "~" || f.starts_with?("~\\") || f.starts_with?("~/"))
     f
   end
 
