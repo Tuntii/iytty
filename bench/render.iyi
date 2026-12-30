@@ -10,6 +10,7 @@ import std/time::{Time}
 import github.com/tuntii/kilim/kilim/win32::*
 import iytty/term::{Term}
 import iytty/win/renderer::{Renderer}
+import iytty/win/view::{View}
 
 def dense(cols : Int32, rows : Int32, shift : Int32) : String
   String.build do |io|
@@ -22,6 +23,16 @@ def dense(cols : Int32, rows : Int32, shift : Int32) : String
       end
     end
   end
+end
+
+# What one of so many costs in the middle, in ms.
+def cost(n : Int32, & : Int32 -> Nil) : Float64
+  all = Array(Float64).new(n) do |i|
+    t0 = Time.monotonic
+    yield i
+    (Time.monotonic - t0).total_milliseconds
+  end
+  all.sorted[n // 2]
 end
 
 def run(cols : Int32, rows : Int32) : Nil
@@ -55,11 +66,23 @@ def run(cols : Int32, rows : Int32) : Nil
     r.draw(t, true)
     one += (Time.monotonic - t0).total_milliseconds
   end
-  puts "| #{cols}x#{rows} (#{w}x#{h} px) | #{(spent / n * 100).round / 100} | #{(one / 200 * 100).round / 100} |"
+  # The same text goes up by a line; the view goes back and forth by three, as with the wheel,
+  # and the scroll bar is seen; and a letter is typed meanwhile.
+  t.feed(Bytes.of("\r\n" * rows * 3))
+  2.times { |i| t.feed(Bytes.of(frames[i] + "\r\n" * rows)) }
+  lines = cost(200) { |i| t.feed(Bytes.of("\e[#{rows}H\r\n\e[38;5;#{20 + i % 200}m" + "a line of text " * (cols // 15))); r.draw(t, true) }
+  v = View.new
+  r.seat(v, r.area)
+  r.scrolled = v
+  r.draw([{v, t}], 0, true, false)
+  wheel = cost(200) { |i| t.scroll_view(i % 20 < 10 ? 3 : -3); r.draw([{v, t}], 0, true, false) }
+  t.scroll_view(-1000)
+  over = cost(200) { |i| t.feed(Bytes.of(i.even? ? "a\b" : "b\b")); r.draw([{v, t}], 0, true, false) }
+  puts "| #{cols}x#{rows} (#{w}x#{h} px) | #{[spent / n, one / 200, lines, wheel, over].map { |ms| (ms * 100).round / 100 }.join(" | ")} |"
   LibWin.DestroyWindow(hwnd)
 end
 
-puts "| window | every row, ms | one row, ms |"
-puts "|---|---:|---:|"
+puts "| window | every row, ms | one row, ms | a new line, ms | the wheel, ms | one row with the scroll bar, ms |"
+puts "|---|---:|---:|---:|---:|---:|"
 run(120, 30)
 run(210, 55)
