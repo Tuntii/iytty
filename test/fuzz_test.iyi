@@ -175,6 +175,25 @@ end
   end
 end
 
+# Rows erased to their end in a colour, and what may come before and after that.
+["", "blue", "12345678", "123456789", "漢漢漢漢"].each do |before|
+  ["", "x", "漢", "\u{301}", "\t", "\r", "\rx", "\bx", "\e[K", "\e[42m", "\e[42m\e[K", "\e[0m\e[K", "\e[0mx", "\e[3Gx"].each do |after|
+    [false, true].each do |eager|
+      line = "\e[4;31;44m#{before}\e[K#{after}\e[0m\r\n"
+      clusters = Clusters.new
+      fast = Term.new(9, 3, 5000, clusters)
+      slow = Term.new(9, 3, 5000, clusters)
+      fast.eager = slow.eager = eager
+      fast.feed(Bytes.of(line * 40))
+      40.times do
+        slow.feed(Bytes.of(line))
+        slow.screen
+      end
+      same(fast, slow, "#{before.inspect} erased, then #{after.inspect}")
+    end
+  end
+end
+
 # The cursor's place in all there is, in cells.
 def place(t : Term) : Int64
   (t.top_line + (t.cursor_row || 0)) * t.cols + t.cursor_col
