@@ -17,6 +17,15 @@ public static class Clip {
   [DllImport("user32.dll")] static extern IntPtr GetClipboardData(uint f);
   [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr m);
   [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr m);
+  [DllImport("user32.dll")] static extern bool EmptyClipboard();
+  [DllImport("user32.dll")] static extern IntPtr SetClipboardData(uint f, IntPtr m);
+  [DllImport("kernel32.dll")] static extern IntPtr GlobalAlloc(uint f, UIntPtr n);
+  // A text of so many bytes.
+  public static void Bytes(int n) {
+    IntPtr m = GlobalAlloc(2, (UIntPtr)(uint)n), p = GlobalLock(m); for (int i = 0; i < n; i++) Marshal.WriteByte(p, i, 0x41); GlobalUnlock(m);
+    while (!OpenClipboard(IntPtr.Zero)) Thread.Sleep(1);
+    EmptyClipboard(); SetClipboardData(13, m); CloseClipboard();
+  }
   // .NET's own GetText sometimes says that there is none though there is.
   public static string Text() {
     while (!OpenClipboard(IntPtr.Zero)) Thread.Sleep(1);
@@ -77,6 +86,12 @@ try {
     [Clip]::Type($h, "`r"); "     the window gave no answer for $($most -join ', ') ms"
     Check 'never for long' (($most | Measure-Object -Maximum).Maximum -lt 1000) $true
   }
+  # A paste is never longer than what was copied.
+  $sizes = 0..24 | ForEach-Object { 9 + 2 * $_ }
+  $wrong = @(foreach ($n in $sizes) {
+    Wipe; [Clip]::Bytes($n); [void][Clip]::Press($h, 0, $paste); $got = $t.DocumentRange.GetText(-1).Trim().Length - 2
+    [void][Clip]::Press($h, 0, 0x1B); if ($got -lt 1 -or $got -gt [math]::Floor($n / 2)) { "$n bytes: $got" } })
+  Check "texts of $($sizes.Count) sizes are pasted as long as they are" ($wrong -join ', ') ''
 } finally { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
 # Two lines are asked about where each would run. Where a program can tell a paste from typing they
 # come as one, and in vim without the indents of typed ones.

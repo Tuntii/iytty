@@ -2,6 +2,7 @@
 
 module iytty/update
 
+import std/slice::{Slice}
 import std/text
 
 # A version as a number to compare, or nil for one that is no release's, such as `dev`.
@@ -24,6 +25,22 @@ end
 pub def released(address : String) : String?
   version = address.partition("/tag/v")[2]
   rank(version) ? version : nil
+end
+
+# Whether a program is of that version, by the place tools/stamp.mjs writes it to: a release may
+# have an older program by mistake.
+pub def of?(all : Slice(UInt8), version : String) : Bool
+  want = version + " " * (24 - version.bytesize)
+  i = 0
+  while i <= all.size - 24
+    n = 0
+    while n < 24 && all[i + n] == want.byte_at(n)
+      n += 1
+    end
+    return true if n == 24
+    i += 1
+  end
+  false
 end
 
 # The SHA-256 at the beginning of a file as sha256sum writes it, in small letters, or nil.
