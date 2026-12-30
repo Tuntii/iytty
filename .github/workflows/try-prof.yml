@@ -11,12 +11,14 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: |
           sudo apt-get update -q >/dev/null; sudo apt-get install -qy linux-tools-common linux-tools-$(uname -r) >/dev/null || sudo apt-get install -qy linux-tools-azure >/dev/null
-          iyi build --release --debug bench/one.iyi -o one || iyi build --release bench/one.iyi -o one
+          iyi build --release bench/one.iyi -o one
           sudo sysctl -w kernel.perf_event_paranoid=-1
           perf --version
           for t in 256 rgb screen redraw region emoji cjk turkish; do
             echo "=== $t"
             T=$t perf record -q -e cpu-clock -F 4000 -o $t.data ./one
             perf report -i $t.data --no-children --sort symbol 2>/dev/null | grep -v '^#' | head -25 | sed "s/^/SYM $t /"
-            perf report -i $t.data --no-children --sort srcline 2>/dev/null | grep -v '^#' | head -45 | sed "s/^/LINE $t /"
+            perf report -i $t.data --no-children --sort symbol 2>/dev/null | grep -v '^#' | head -3 | awk '{print $NF}' >/dev/null
+            top=$(perf report -i $t.data --no-children --sort symbol -F symbol 2>/dev/null | grep -v '^#' | grep . | head -3 | sed 's/^ *\[\.\] //')
+            echo "$top" | while IFS= read -r f; do perf annotate -i $t.data --stdio -s "$f" 2>/dev/null | grep -v '^ *0.00' | sed "s/^/ASM $t /" | head -400 > a.txt; echo "ASM $t FUNC $f"; cat a.txt; done
           done
