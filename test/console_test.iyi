@@ -604,6 +604,25 @@ expect_eq({c.input.records.shift.unit, c.input.records.shift.unit}, {0x1B_u16, 0
 c.key(Record.key(true, 0x45, 0, 0_u16, LEFT_CTRL | RIGHT_ALT))
 expect c.input.records.empty?, "AltGr and a key without a third character"
 
+# Where a paste begins and ends is told to a program that reads keys itself and asked for it: with
+# sequences or without, but not where the console edits a line, nor in the name of another program.
+c = new_console
+say(c, "\e[?2004h")
+expect !c.brackets?, "lines are read"
+c.paste("a\nb")
+expect_eq c.input.records.to_a.map { |r| r.unit.to_i }, [0x61, 0x0D, 0x62], "as it is"
+c.input.records.clear
+call(c, 0x1000002, packed("4", 0x1E4), NONE, 0, INPUT)
+expect !c.brackets?, "keys are read, but this program did not ask"
+say(c, "\e[?2004h")
+expect c.brackets?, "now it did"
+c.paste("a")
+expect_eq c.input.records.size, 13, "with what it asked for"
+call(c, 0x1000002, packed("4", 0x1F7), NONE, 0, INPUT)
+expect !c.brackets?, "lines again"
+call(c, 0x1000002, packed("4", 0x208), NONE, 0, INPUT)
+expect c.brackets?, "a program that reads sequences"
+
 # Half of a character in a cell, by each call that puts one there, is none a mark can join.
 c = new_console
 half = Slice(UInt8).new(2) { |i| i == 0 ? 0xB3_u8 : 0xDE_u8 }

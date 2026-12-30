@@ -9,6 +9,7 @@ import std/math::{Math}
 import iytty/palette::{light?, NONE}
 import iytty/settings::{Settings}
 import iytty/shapes::*
+import iytty/width::{unseen?}
 
 # In pixels at 100%: around what is in the box, the heart and what is next to it, a line of text,
 # a button, and how wide each may be.
@@ -158,7 +159,12 @@ pub def lines(text : String) : Int32
   seen
 end
 
-# What to say about them: the first ones, as far as they are text.
+# The only line there is, without its end.
+pub def one_line(text : String) : String
+  text.rstrip("\r\n")
+end
+
+# What to say about them: the first ones, as far as they are text, and where there is more.
 pub def first_lines(text : String, count : Int32) : Array(String)
   said = ["Each ends with Enter, which may run it."]
   part = String.build do |io|
@@ -171,8 +177,9 @@ pub def first_lines(text : String, count : Int32) : Array(String)
         break if left == 0
         io << '\n'
         size = 0
-      elsif c.ord >= 32 && size < CHARS
-        io << c
+      elsif c.ord >= 32 && !(c.ord >= 0x7F && c.ord < 0xA0) && size <= CHARS
+        # What would not be seen has a sign of its own.
+        io << (size == CHARS ? '…' : unseen?(c.ord) ? '\u{FFFD}' : c)
         size += 1
       end
       after = c

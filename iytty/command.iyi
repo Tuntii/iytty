@@ -3,6 +3,7 @@
 module iytty/command
 
 import std/text
+import iytty/width::{unseen?}
 
 # What runs when nothing is asked for, and in each further tab.
 pub SHELL = "powershell.exe -NoLogo"
@@ -114,14 +115,33 @@ def decoded(s : String) : String?
   raw.chars.any? { |c| c.ord < 0x20 || c.ord == 0xFFFD || c == '"' || c == '\\' || c == ':' && raw.bytesize != 2 } ? nil : raw
 end
 
+# The drive that a path is on, such as "C:"; empty for one that names none and for WSL's folders,
+# which are on this computer; nil: it is on another one, or there is no telling.
+pub def drive(path : String) : String?
+  p = path.gsub("/", "\\")
+  small = p.downcase
+  return "" if small.starts_with?("\\\\wsl.localhost\\") || small.starts_with?("\\\\wsl$\\")
+  # The ways to write one that Windows is not to look into: \\?\C:\folder.
+  exact = ["\\\\?\\", "\\\\.\\", "\\??\\"].any? { |s| p.starts_with?(s) }
+  p = p[4, p.bytesize - 4] if exact
+  return p[0, 2] if p.bytesize > 1 && p.byte_at(1) == 0x3A
+  exact || p.starts_with?("\\\\") ? nil : ""
+end
+
 # Whether it is a full path on a drive.
 pub def folder?(s : String) : Bool
   s.bytesize > 2 && s.byte_at(1) == 0x3A && s.byte_at(2) == 0x5C && (s.byte_at(0) | 0x20).to_i.chr.letter?
 end
 
+def seen(s : String) : String
+  s.chars.any? { |c| unseen?(c.ord) } ? s.chars.reject { |c| unseen?(c.ord) }.join : s
+end
+
 # What to call a console: a title that its program chose, or else the program and its folder.
 # Shells start with the path of their program as a title, and cmd puts behind it what it runs.
 pub def called(title : String, program : String, folder : String?, home : String?) : Tuple(String, String)
+  title = seen(title)
+  folder = seen(folder) if folder
   title = title.partition("Administrator: ")[2] if title.starts_with?("Administrator: ")
   title = title.strip
   runs = title.partition(".exe - ")[2]
