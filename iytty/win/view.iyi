@@ -38,6 +38,9 @@ pub class View
   property shown : Look* = Pointer(Look).new(0_u64)
   property reach : UInt8* = Pointer(UInt8).new(0_u64)
   property cursor_was : Int32? = nil
+  # The line its first row has, and whether nothing but text is where text is: no round corner.
+  property line : Int64 = 0_i64
+  property plain : Bool = true
   # The rows with text that blinks, how many they are, and whether it is gone in the frame.
   property blinks : Array(Bool) = [] of Bool
   property blinking : Int32 = 0

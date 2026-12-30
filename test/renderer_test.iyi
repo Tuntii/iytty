@@ -7,10 +7,12 @@ module test/renderer_test
 {% if flag?(:win32) %}
   import std/slice::{Slice}
   import github.com/tuntii/kilim/kilim/win32::{null, wide, WS_POPUP}
+  import iytty/bar::{Label}
   import iytty/clusters::{Clusters}
   import iytty/find::{Find}
   import iytty/palette::{BACK, POINTER, COLOURS}
   import iytty/panes::{Panes}
+  import iytty/picker::{Choice, Picker}
   import iytty/question::{Question}
   import iytty/settings::{Settings}
   import iytty/term::{Term, Place}
@@ -464,6 +466,80 @@ module test/renderer_test
       both[1].draw(all[1], front, true, false)
       d = difference(both[0], both[1])
       expect d.nil?, "two panes, seed #{seed}, step #{step}: #{d}"
+    end
+  end
+
+  # What is over the text comes, changes and goes while the text under it does, in windows too
+  # small for it and over round corners.
+  30.times do |seed|
+    r = Dice.new((seed + 1).to_u64 &* 0x9E3779B97F4A7C15_u64 | 1_u64)
+    s = use.call(["", "pane-style = card", "pane-style = card\npane-radius = 40\npane-padding-x = 20\npane-padding-y = 20"][seed % 3])
+    font = Font.new(96_u32, s: s)
+    both = [Renderer.new(window, 96_u32, font, s), Renderer.new(window, 96_u32, font, s)]
+    tree = Panes.new
+    tree.split(r.below(2) == 0)
+    terms = [Term.new(1, 1, 50), Term.new(1, 1, 50)]
+    win_w = 120 + r.below(500)
+    win_h = 90 + r.below(300)
+    all = both.map do |x|
+      x.bar.labels = [Label.new] if seed.even?
+      x.lay
+      x.resize(win_w, win_h)
+      x.lay
+      tree.lay(x.area, x.gap)
+      x.cuts = tree.cuts.map { |c| tree.between(c) }
+      terms.map_with_index do |t, i|
+        v = View.new
+        cols, rows = x.seat(v, tree.rects[i])
+        t.resize(cols, rows)
+        {v, t}
+      end
+    end
+    front = 0
+    30.times do |step|
+      t = terms[r.below(2)]
+      what = r.below(12)
+      case what
+      when 0
+        asking = r.below(2) == 0 ? nil : Question.new("Close?", ["ping is still running."], "Close", ->{ nil })
+        both.each { |x| x.question = asking }
+      when 1
+        entries = [Choice.new("PowerShell", "shell"), Choice.new("cmd", "shell")]
+        menu = [nil, Picker.new(entries), Picker.new(entries, {win_w / 2, 20.0})][r.below(3)]
+        both.each { |x| x.picker = menu }
+      when 2
+        looked = r.below(2) == 0 ? nil : Find.new(t)
+        looked.text = "a" if looked
+        both.each { |x| x.find = looked }
+      when 3
+        leads = r.below(2) == 0 ? nil : "https://example.com/#{"a" * r.below(80)}"
+        above = r.below(2) == 0
+        both.each { |x| x.tell(leads, above) }
+      when 4, 5
+        which = r.below(3)
+        both.each_with_index { |x, n| x.scrolled = which == 2 ? nil : all[n][which][0] }
+      when 6
+        called = "tab #{step}"
+        both.each do |x|
+          x.bar.labels.each { |l| l.name = called }
+          x.lay
+          x.show_bar
+        end
+      when 7, 8
+        t.scroll_view(r.below(7) - 3)
+      when 9
+        # Some of the rows scroll, on the other screen too.
+        first_row = 1 + r.below(t.rows)
+        feed(t, "\e[?1049#{"hl"[r.below(2)]}\e[#{first_row};#{first_row + r.below(t.rows)}r\e[#{t.rows}H\e[4#{r.below(8)}m" + "row #{step}\r\n" * r.below(4) + "\e[H" + "\eM" * r.below(3))
+      else
+        data = noise(r, 60)
+        t.feed(Slice(UInt8).new(data.size) { |k| data[k] })
+      end
+      both[0].draw(all[0], front, true, false)
+      both[1].anew
+      both[1].draw(all[1], front, true, false)
+      d = difference(both[0], both[1])
+      expect d.nil?, "over the text, seed #{seed}, step #{step} (#{what}), #{win_w}x#{win_h}: #{d}"
     end
   end
 
