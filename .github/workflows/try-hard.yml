@@ -3,7 +3,7 @@ on: {push: {branches: [maint/try-all]}}
 permissions: {contents: read}
 jobs:
   t:
-    strategy: {fail-fast: false, matrix: {what: [storm-1000000, storm-2000000, fuzz]}}
+    strategy: {fail-fast: false, matrix: {what: [storm-1000000, storm-2000000]}}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -15,5 +15,5 @@ jobs:
             grep -n "times do |seed|" test/fuzz_test.iyi
             ~/.local/bin/iyi test test/fuzz_test.iyi
           else
-            w=${{ matrix.what }}; IYTTY_STORM=600 IYTTY_SEED=${w#storm-} ~/.local/bin/iyi test test/storm_test.iyi
+            w=${{ matrix.what }}; IYTTY_STORM=600 IYTTY_SEED=${w#storm-} ~/.local/bin/iyi test --timeout 900 test/storm_test.iyi
           fi

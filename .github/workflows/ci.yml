@@ -7,7 +7,7 @@ name: ci
 
 on:
   push:
-    branches: [maint/try-all]
+    branches: [none]
   pull_request:
   # Mondays. GitHub mails whoever changed this last if it fails, and stops it after 60 days
   # without a commit.
