@@ -10,7 +10,7 @@ import bench/texts::{LOG, COLOUR}
 
 @[Link("kernel32")]
 lib ::LibFlood
-  fun SetConsoleMode(handle : Void*, mode : UInt32) : Int32
+  fun SetConsoleMode(handle : Void*, mode : Int32) : Int32
   fun SetConsoleOutputCP(page : UInt32) : Int32
 end
 
@@ -26,7 +26,7 @@ while i < all.size
 end
 out_ = LibC.GetStdHandle(-11)
 LibFlood.SetConsoleOutputCP(65001_u32)
-LibFlood.SetConsoleMode(out_, 7_u32)
+LibFlood.SetConsoleMode(out_, 7)
 me = 0
 while File.exists?("#{dir}\\#{me}.ready")
   me += 1
