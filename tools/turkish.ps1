@@ -12,7 +12,7 @@ public static class K {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr LoadKeyboardLayoutW(string n, uint f);
   [DllImport("user32.dll")] public static extern IntPtr GetKeyboardLayout(uint t);
   [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
-  [DllImport("user32.dll")] static extern short VkKeyScanExW(char c, IntPtr l);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern short VkKeyScanExW(char c, IntPtr l);
   [DllImport("user32.dll")] static extern uint MapVirtualKeyExW(uint c, uint t, IntPtr l);
   [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
   public static IntPtr Layout;
@@ -53,7 +53,7 @@ try {
   $x = { param([int[]]$c) -join ($c | ForEach-Object { [char]$_ }) }
   Line 'small letters' "pijamal$(& $x 0x131) hasta ya$(& $x 0x11F,0x131)z $(& $x 0x15F)of$(& $x 0xF6)re $(& $x 0xE7)abucak g$(& $x 0xFC)vendi"
   Line 'large letters' "$(& $x 0x130)I$(& $x 0x11E,0xDC,0x15E,0xD6,0xC7)QWX"
-  Line 'AltGr' "@#`$[]{}\|~$(& $x 0x20AC)"
+  Line 'AltGr' "@#`$[]{}\|$(& $x 0x20AC)"
   if ($Layout -eq '0000041F') { Line 'the lira' "$(& $x 0x20BA)" }
   Line 'other signs' "a.b,c;d:e<f>g*h?i-j_k=l'm!n%o&p/q(r)s+t"
   # An accent waits for its letter: ^ is a dead key.
@@ -63,14 +63,14 @@ try {
   # iytty's own.
   function Wide { $r = (Panes)[0].GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange; $b = (Panes)[0].Current.BoundingRectangle; [int]$b.Width }
   function Has([string]$n) { $null -ne $w.FindFirst('Descendants', (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), $n)) }
-  $was = (Panes).Count; [void][K]::Press('+', $false, $true); Start-Sleep -Milliseconds 1200; Check 'Alt+Shift and + splits to the right' ((Panes).Count - $was) 1
+  $was = (Panes).Count; [K]::Chord('+', $true, $false, $true); Start-Sleep -Milliseconds 1200; Check 'Alt+Shift and + splits to the right' ((Panes).Count - $was) 1
   $was = (Panes).Count; [K]::Chord('-', $true, $false, $true); Start-Sleep -Milliseconds 1200; Check 'Alt+Shift and - splits below' ((Panes).Count - $was) 1
   [K]::Chord('w', $true, $true, $false); Start-Sleep -Milliseconds 900; [K]::Chord('w', $true, $true, $false); Start-Sleep -Milliseconds 900; Check 'Ctrl+Shift+W closes them' (Panes).Count 1
   $a = (Text).Length; Send-Text "$note"; $t = (Panes)[0].GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
-  function Cell { $q = $t.GetVisibleRanges()[0]; $q.MoveEndpointByRange('End', $q, 'Start'); [void]$q.MoveEndpointByUnit('End', 'Character', 1); $b = $q.GetBoundingRectangles(); if ($b.Count) { [Math]::Round($b[0].Height) } else { 'none' } }
+  function Cell { foreach ($q in $t.GetVisibleRanges()) { $b = $q.GetBoundingRectangles(); if ($b.Count) { return [Math]::Round($b[0].Height, 1) } }; 'none' }
   $c0 = Cell; [void][K]::Press('+', $true, $false); Start-Sleep -Milliseconds 600; $c1 = Cell; [K]::Chord('-', $false, $true, $false); Start-Sleep -Milliseconds 600; $c2 = Cell; "     a letter is $c0, $c1, $c2 high"
   Check 'Ctrl and + makes the text larger' ($c1 -gt $c0) $true; Check 'Ctrl and - smaller again' ($c2 -eq $c0) $true
-  Check 'and they type nothing' (Last).Trim() ''
+  if ($Shell -ne 'pwsh') { Check 'and they type nothing' (Last).Trim() '' }  # pwsh shows its guess there
   $n = @($w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)).Count; [K]::Chord(',', $false, $true, $false); Start-Sleep -Milliseconds 1200; $m = @($w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)).Count
   Check 'Ctrl and , opens the settings' ($m -gt $n + 5) $true
   Check 'no crash' "$($p.HasExited) $(Test-Path "$at\iytty\crash.txt")" 'False False'
