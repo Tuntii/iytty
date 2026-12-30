@@ -1,0 +1,28 @@
+name: try site
+on:
+  push:
+    branches: [try/site]
+jobs:
+  site:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: windows, os: windows-2025 }
+          - { part: heart, os: windows-2025 }
+          - { part: small, os: windows-2025 }
+          - { part: menu, os: windows-2025 }
+          - { part: clear, os: windows-2022 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - shell: powershell
+        run: |
+          curl.exe -fsSL --retry 5 -o iytty_new.exe https://github.com/Tuntii/iytty/releases/download/v0.26.0/iytty.exe
+          if ((Get-FileHash iytty_new.exe).Hash -ne 'd64403ffe515dd71fcad3d6e0cda64b75e612a12ef5999d3e17f192207905a68') { throw 'not v0.26.0' }
+          ./shots/site.ps1 ${{ matrix.part }}
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: "site-${{ matrix.part }}", path: out }
