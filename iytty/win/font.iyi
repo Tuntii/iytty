@@ -483,13 +483,9 @@ pub class Font
 
   # A layout in its own colours. This Direct2D draws, by itself.
   def colours(layout : Void*, w : Int32) : Ink
-    s = Sheet.new(w, @cell_h)
-    r = LibWin::RectI.new
-    r.right = w
-    r.bottom = @cell_h
+    s = emoji_sheet(w)
     clear = LibD2D::ColorF.new
-    # ID2D1DCRenderTarget::BindDC; ID2D1RenderTarget::BeginDraw, ::Clear, ::DrawTextLayout(ENABLE_COLOR_FONT), ::EndDraw
-    com(Proc(Void*, Void*, LibWin::RectI*, Int32), slot(@target, 57)).call(@target, s.dc, pointerof(r))
+    # ID2D1RenderTarget::BeginDraw, ::Clear, ::DrawTextLayout(ENABLE_COLOR_FONT), ::EndDraw
     com(Proc(Void*, Nil), slot(@target, 48)).call(@target)
     com(Proc(Void*, LibD2D::ColorF*, Nil), slot(@target, 47)).call(@target, pointerof(clear))
     com(Proc(Void*, UInt64, Void*, Void*, UInt32, Nil), slot(@target, 28)).call(@target, point(0_f32, 0_f32), layout, @brush, 4_u32)
@@ -497,8 +493,21 @@ pub class Font
     LibGlyphs.GdiFlush
     bytes = Pointer(UInt8).malloc((w * @cell_h * 4).to_u64)
     bytes.copy_from(s.pixels.as(UInt8*), w * @cell_h * 4)
-    s.close
     Ink.new(0, 0, w, @cell_h, bytes, true)
+  end
+
+  # Where emoji are drawn: all are two cells, so one is kept until the cells change.
+  def emoji_sheet(w : Int32) : Sheet
+    s = @drawn
+    return s if s && s.w == w && s.h == @cell_h
+    s.close if s
+    s = Sheet.new(w, @cell_h)
+    r = LibWin::RectI.new
+    r.right = w
+    r.bottom = @cell_h
+    # ID2D1DCRenderTarget::BindDC
+    com(Proc(Void*, Void*, LibWin::RectI*, Int32), slot(@target, 57)).call(@target, s.dc, pointerof(r))
+    @drawn = s
   end
 
   # Gets Direct2D ready, for the first emoji. False if it cannot: they are then drawn in the
@@ -560,6 +569,7 @@ pub class Font
   # For emoji.
   @target : Void*
   @brush : Void*
+  @drawn : Sheet? = nil
   @faces : Array(Void*)
   @dpi : UInt32 = 96_u32
   # The size now and the user's own.
