@@ -3,7 +3,12 @@ on: { push: { branches: [try/sw-ink] } }
 permissions: { contents: read }
 jobs:
   wide:
-    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022], what: [bench, test] } }
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        os: [windows-2025, windows-2022]
+        what: [test, warm, cold-before-1, cold-after-1, cold-before-2, cold-after-2, cold-before-3, cold-after-3]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -18,22 +23,26 @@ jobs:
           iyi build --release iytty.iyi -o iytty.exe
           iyi test --timeout 180 test
       - shell: pwsh
-        if: matrix.what == 'bench'
+        if: matrix.what != 'test'
         run: |
           $ErrorActionPreference = 'Stop'
           git worktree add ../before 8edcf48
           Copy-Item bench/widescreen.iyi ../before/bench/
-          foreach ($w in @{n='before';d='../before'}, @{n='after';d='.'}) {
-            Push-Location $w.d
-            foreach ($b in 'widescreen', 'render') {
-              iyi build --release bench/$b.iyi -o "$env:RUNNER_TEMP/$($w.n)-$b.exe"
-              if ($LASTEXITCODE) { throw "$b $($w.n)" }
-            }
+          $want = if ('${{ matrix.what }}' -eq 'warm') { 'before', 'after' } else { '${{ matrix.what }}' -replace 'cold-(\w+)-\d', '$1' }
+          foreach ($w in $want) {
+            Push-Location (@{before='../before';after='.'}[$w])
+            iyi build --release bench/widescreen.iyi -o "$env:RUNNER_TEMP/$w.exe"
+            if ($LASTEXITCODE) { throw $w }
             Pop-Location
           }
-          foreach ($i in 1..4) { foreach ($t in 'all', 'zh', 'ja', 'ko') { foreach ($w in 'before', 'after') {
+          if ('${{ matrix.what }}' -ne 'warm') {
+            foreach ($t in 'all', 'zh', 'ja', 'ko') { $env:WIDE_TEXT = $t; & "$env:RUNNER_TEMP/$want.exe" | ForEach-Object { "RES cold $want $_" } }
+            exit
+          }
+          foreach ($t in 'all', 'zh', 'ja', 'ko') { $env:WIDE_TEXT = $t; & "$env:RUNNER_TEMP/before.exe" | Out-Null; & "$env:RUNNER_TEMP/after.exe" | Out-Null }
+          foreach ($i in 1..6) { foreach ($t in 'all', 'zh', 'ja', 'ko') { foreach ($w in @(if ($i % 2) { 'before', 'after' } else { 'after', 'before' })) {
             $env:WIDE_TEXT = $t
-            & "$env:RUNNER_TEMP/$w-widescreen.exe" | ForEach-Object { "RES $w $_" }
+            & "$env:RUNNER_TEMP/$w.exe" | ForEach-Object { "RES warm $w $_" }
           } } }
           python probe.py
           iyi build --release bench/probe.iyi -o probe.exe

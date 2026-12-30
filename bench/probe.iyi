@@ -1,5 +1,6 @@
 # What the parts of a wide character's first time cost. Trial only.
 
+@[Unsafe("releases faces")]
 module bench/probe
 
 import std/float

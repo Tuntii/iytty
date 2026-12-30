@@ -113,7 +113,10 @@ module test/renderer_test
    {0x4E00, 0x9FFF, 29}, {0xA000, 0xA4C6, 11}, {0xA960, 0xA97C, 2}, {0xAC00, 0xD7A3, 23}, {0xF900, 0xFAD9, 5},
    {0xFE10, 0xFE6B, 2}, {0xFF01, 0xFF60, 1}, {0xFFE0, 0xFFE6, 1}, {0x17000, 0x187F7, 211}, {0x1B000, 0x1B122, 5},
    {0x1F200, 0x1F202, 1}, {0x20000, 0x2A6DF, 211}, {0x30000, 0x3134A, 97}].each do |first, last, step|
-    first.step(to: last, by: step) { |cp| wide_ones << cp.to_u32 unless picture?(cp) }
+    ((last - first) // step + 1).times do |i|
+      cp = first + i * step
+      wide_ones << cp.to_u32 unless picture?(cp)
+    end
   end
   expect wide_ones.size > 2000, "#{wide_ones.size} wide characters"
   # The same font is asked both ways: of two, Windows may cover a letter differently.
