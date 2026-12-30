@@ -1,4 +1,4 @@
-param([string[]]$Exe, [int]$Rounds = 7)
+param([string[]]$Exe, [int]$Rounds = 10)
 $ErrorActionPreference = 'Stop'
 Add-Type @'
 using System; using System.Runtime.InteropServices; using System.Diagnostics; using System.Collections.Generic; using System.Text;
@@ -76,7 +76,8 @@ function Measure-One($path, [switch]$map) {
 foreach ($e in $Exe) { $null = Measure-One $e }
 $all = @{}
 foreach ($i in 1..$Rounds) {
-  foreach ($e in $Exe) {
+  $order = @($Exe); if ($i % 2 -eq 0) { [array]::Reverse($order) }
+  foreach ($e in $order) {
     $r = Measure-One $e
     $n = (Get-Item $e).BaseName
     'RUN {0} {1}: seen {2:N0} ms, private bytes {3:N2} MB, private working set {4:N2} MB' -f $n, $i, $r.seen, $r.bytes, $r.ws
@@ -87,4 +88,4 @@ foreach ($n in $all.Keys | Sort-Object) {
   $s = foreach ($k in 'seen', 'bytes', 'ws') { $v = @($all[$n] | ForEach-Object { $_.$k } | Sort-Object); '{0} median {1:N2} ({2:N2}..{3:N2})' -f $k, $v[[int](($v.Count - 1) / 2)], $v[0], $v[-1] }
   "SUM $n | " + ($s -join ' | ')
 }
-foreach ($e in $Exe) { Measure-One $e -map | Where-Object { $_ -is [string] } }
+foreach ($e in $Exe | Where-Object { $_ -notmatch 'before' }) { Measure-One $e -map | Where-Object { $_ -is [string] } }

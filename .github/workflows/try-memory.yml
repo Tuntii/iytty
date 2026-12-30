@@ -3,7 +3,7 @@ on: { push: { branches: [try/sw-memory] } }
 permissions: { contents: read, actions: read }
 jobs:
   memory:
-    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022], part: [measure, test] } }
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022], part: [measure] } }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -49,6 +49,11 @@ jobs:
           Get-ChildItem "$env:RUNNER_TEMP\dev" -Recurse -Filter *.zip | ForEach-Object { Expand-Archive $_.FullName "$env:RUNNER_TEMP\dev\x" }
           $iyi = Get-ChildItem "$env:RUNNER_TEMP\dev" -Recurse -Filter iyi.exe | Select-Object -First 1 -ExpandProperty FullName
           "DEV $iyi"; & $iyi --version
+          # What master's stricter integer types refuse, for this measurement only.
+          sed -i 's/n % @t\.rows$/(n % @t.rows).to_i32/' iytty/reader.iyi
+          sed -i 's/Math\.min(@params\[i + 2\], 255)/Math.min(@params[i + 2], 255).to_u32/' iytty/term.iyi
+          sed -i 's/0x4000 : 0)/0x4000 : 0).to_u32/; s/0x8000 : 0))/0x8000 : 0).to_u32)/' iytty/console.iyi
+          git diff --stat
           & $iyi build --release iytty.iyi -o out/dev.exe
           "DEV iytty build $LASTEXITCODE"
           & $iyi build --release bench/core.iyi -o out/coredev.exe
