@@ -284,6 +284,11 @@ pub class Term
     screen.clean
   end
 
+  # The rows that scrolled since the last frame without a change of `top_line`, see `Screen#slid`.
+  pub def slid : Tuple(Int32, Int32, Int32)
+    @view > 0 ? {0, 0, 0} : @s.slid
+  end
+
   pub def touch_all : Nil
     @s.touch_all
   end

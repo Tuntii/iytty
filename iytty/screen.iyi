@@ -195,6 +195,7 @@ pub class Screen
     @all = false
     @moved_from = 0
     @moved_to = -1
+    @slid = 0
     @dirty.fill(false)
   end
 
@@ -375,7 +376,17 @@ pub class Screen
       @used[gone] = plain ? 0 : @cols
       @wrapped[gone] = false
     end
+    @slid = 0 unless top == @slid_from && bottom == @slid_to
+    @slid_from = top
+    @slid_to = bottom
+    @slid &+= up ? n : -n
     moved(top, bottom)
+  end
+
+  # The rows scrolled last, and by how many since the last frame (up: more than 0). Others may
+  # have scrolled too: it tells where to look for what was drawn, not what changed.
+  pub def slid : Tuple(Int32, Int32, Int32)
+    {@slid_from, @slid_to, @slid}
   end
 
   # Rows top..bottom turn as a ring from now on, so that scrolling them moves nothing.
@@ -523,5 +534,8 @@ pub class Screen
   @dirty : Slice(Bool)
   @moved_from : Int32 = 0
   @moved_to : Int32 = -1
+  @slid_from : Int32 = 0
+  @slid_to : Int32 = 0
+  @slid : Int32 = 0
   @all : Bool = true
 end

@@ -216,10 +216,7 @@ pub class Renderer
   end
 
   # The pane whose scroll bar is seen.
-  pub def scrolled=(v : View?) : Nil
-    @all = true unless @scrolled.nil?
-    @scrolled = v
-  end
+  property scrolled : View? = nil
 
   # Where the scroll bar of that one is, or nil: all there is of it is seen.
   pub def slide(v : View, t : Term) : Area?
@@ -345,26 +342,95 @@ pub class Renderer
   pub def draw(all : Array(Tuple(View, Term)), front : Int32, focused : Bool, blink : Bool) : Nil
     page = @page
     return paint_page(page) if page
-    # What changes may be under it.
-    @all = true if @question || @picker || @address || @scrolled || @find
     whole = @all
+    # What changes may be under it.
+    @late = !@over.empty? || !@question.nil? || !@picker.nil? || !@address.nil? || !@scrolled.nil? || !@find.nil?
+    @fresh = nil
     if whole
+      @over.clear
       @clear = @s.opacity < 1
       @faint = (@s.faint * 255).round.to_u32
       paint_cuts
+    else
+      lift
     end
     all.each_with_index { |p, i| draw_view(p[0], p[1], i == front, focused, blink, whole) }
-    return unless @all
+    return unless @all || @late
+    paint_bar if @all || @bar_waits
+    cover_text(all)
+    r = @fresh
+    if @all || @bar_waits
+      show
+    elsif r
+      copy(r.x, r.y, r.w, r.h)
+    end
+    @all = @bar_waits = false
+  end
+
+  # Puts what is over the text there, and keeps what it covers.
+  def cover_text(all : Array(Tuple(View, Term))) : Nil
+    areas = [] of Area
+    all.each do |p|
+      a = p[0] == @scrolled ? slide(p[0], p[1]) : nil
+      areas << a if a
+      f = @find
+      next unless f && f.term == p[1]
+      f.lay(@s, k, p[0].room) { |s| @names.width(s) }
+      areas.concat(f.areas)
+    end
+    areas << told_box unless @told.empty?
+    lay_asks(areas)
+    # All of it is kept before any is drawn: one may be over another.
+    areas.each do |a|
+      x = Math.max(a.x.floor.to_i - 1, 0)
+      y = Math.max(a.y.floor.to_i - 1, 0)
+      r = Rect.new(x, y, Math.min((a.x + a.w).ceil.to_i + 1, @sheet.w) - x, Math.min((a.y + a.h).ceil.to_i + 1, @sheet.h) - y)
+      next if r.w <= 0 || r.h <= 0
+      @over << r
+      freshen(r)
+    end
+    n = @over.sum { |r| r.w * r.h }
+    if n > @under_room
+      GC.free(@under.as(Void*))
+      @under = Pointer(UInt32).malloc(n.to_u64)
+      @under_room = n
+    end
+    covered { |at, kept, w| kept.copy_from(at, w) }
     all.each do |p|
       paint_slide(p[0], p[1]) if p[0] == @scrolled
-      paint_find(p[0], p[1])
+      paint_find(p[1])
     end
-    paint_bar
     paint_told
     paint_question
     paint_picker
-    show
-    @all = false
+  end
+
+  # Takes it away again: the frame has the text alone.
+  def lift : Nil
+    covered { |at, kept, w| at.copy_from(kept, w) }
+    @over.each { |r| freshen(r) }
+    @over.clear
+  end
+
+  # Of each line of what is over the text its place in the frame, where what it covers is kept,
+  # and how wide it is.
+  def covered(& : UInt32*, UInt32*, Int32 -> Nil) : Nil
+    kept = @under
+    @over.each do |r|
+      r.h.times do |i|
+        yield @sheet.pixels + (r.y + i) * @sheet.w + r.x, kept, r.w
+        kept += r.w
+      end
+    end
+  end
+
+  # That has changed since the last frame.
+  def freshen(r : Rect) : Nil
+    f = @fresh
+    return @fresh = r unless f
+    x = Math.min(f.x, r.x)
+    y = Math.min(f.y, r.y)
+    @fresh = Rect.new(x, y, Math.max(f.x + f.w, r.x + r.w) - x, Math.max(f.y + f.h, r.y + r.h) - y)
   end
 
   def paint_page(p : Page) : Nil
@@ -378,6 +444,8 @@ pub class Renderer
     p.lay(k, @sheet.w, high, ->(s : String, m : Bool) { (m ? mono : names).width(s) })
     p.draw(Canvas.new(@sheet.pixels + @bar.top * @sheet.w, @sheet.w, @sheet.w, high), ->(c : Canvas, s : String, x : Float64, y : Float64, w : Float64, colour : UInt32, m : Bool) { (m ? mono : names).draw(c, s, x, y, w, colour) })
     paint_bar
+    @over.clear
+    lay_asks([] of Area)
     paint_question
     paint_picker
     show
@@ -386,21 +454,60 @@ pub class Renderer
 
   def draw_view(v : View, t : Term, front : Bool, focused : Bool, blink : Bool, whole : Bool) : Nil
     all = t.seen_palette
-    begin_anew(v, t, front) if whole || v.size != {t.cols, t.rows} || v.back != all[BACK] || v.pointer != all[POINTER]
+    top = t.top_line
+    from = 0
+    to = -1
     v.left = v.cols
     v.top = v.rows
     v.right = v.bottom = -1
+    if whole || v.size != {t.cols, t.rows} || v.back != all[BACK] || v.pointer != all[POINTER]
+      begin_anew(v, t, front)
+      v.left = v.cols
+      v.top = v.rows
+    else
+      n = (top - v.line).clamp(-v.rows.to_i64, v.rows.to_i64).to_i
+      from, to, n = n == 0 ? t.slid : {0, v.rows - 1, n}
+      to = Math.min(to, v.rows - 1)
+      to = -1 unless shift(v, from, to, n)
+    end
+    v.line = top
     at = blink && front ? nil : t.cursor_row
     turned = v.gone != @gone
+    # What is found may be another text by now.
+    f = @find
+    sought = !f.nil? && f.term == t
     v.gone = @gone
     v.rows.times do |r|
       # The row the cursor was on and the one it is on may have changed no cell.
-      draw_row(v, t, r, at == r, front, focused) if t.dirty?(r) || at == r || v.cursor_was == r || (turned && v.blinks[r])
+      draw_row(v, t, r, at == r, front, focused) if t.dirty?(r) || at == r || v.cursor_was == r || (turned && v.blinks[r]) || (r >= from && r <= to) || sought
     end
     v.cursor_was = at
     t.clean
     # In one piece: of several a display could show the first without the rest.
-    copy(v.x + v.left * cell_w, v.y + v.top * cell_h, (v.right - v.left + 1) * cell_w, (v.bottom - v.top + 1) * cell_h) if !@all && v.bottom >= 0
+    return if @all || v.bottom < 0
+    r = Rect.new(v.x + v.left * cell_w, v.y + v.top * cell_h, (v.right - v.left + 1) * cell_w, (v.bottom - v.top + 1) * cell_h)
+    @late ? freshen(r) : copy(r.x, r.y, r.w, r.h)
+  end
+
+  # Moves what the frame has of rows from..to up by n rows, or down: most of it is there
+  # already. What is not is found as any other change. False if it moved nothing.
+  def shift(v : View, from : Int32, to : Int32, n : Int32) : Bool
+    high = to - from + 1 - n.abs
+    return false if n == 0 || high <= 0 || v.cols == 0 || !v.plain
+    line = cell_h * @sheet.w
+    text = @sheet.pixels + v.y * @sheet.w + v.x
+    high.times do |i|
+      # In the order in which nothing is lost.
+      r = n > 0 ? from + i : to - i
+      cell_h.times { |y| (text + r * line + y * @sheet.w).copy_from(text + (r + n) * line + y * @sheet.w, v.cols * cell_w) }
+      (v.shown + r * v.cols).copy_from(v.shown + (r + n) * v.cols, v.cols)
+      (v.reach + r * v.cols).copy_from(v.reach + (r + n) * v.cols, v.cols)
+    end
+    v.left = 0
+    v.right = v.cols - 1
+    v.top = from
+    v.bottom = to
+    true
   end
 
   # What is between panes, and around cards.
@@ -422,7 +529,8 @@ pub class Renderer
   # The bar alone, after a change there.
   pub def show_bar : Nil
     b = @bar
-    return if b.top == 0 || @all || @question || @picker || @address
+    return if b.top == 0 || @all
+    return @bar_waits = true if @question || @picker || @address || @over.any? { |r| r.y < b.top || r.y + r.h > @sheet.h - b.low }
     paint_bar
     copy(0, 0, @sheet.w, b.top)
     copy(0, @sheet.h - b.low, @sheet.w, b.low) if b.low > 0
@@ -430,7 +538,7 @@ pub class Renderer
 
   # The heart alone, if it looks different now.
   pub def move_heart(pose : Pose) : Nil
-    return if pose == @bar.pose || @question
+    return if pose == @bar.pose || @question || @over.any? { |r| r.y < @bar.top }
     @bar.pose = pose
     # What draws all of the window or has no heart does not need it.
     return if @all || @bar.top == 0 || !@s.heart
@@ -443,36 +551,57 @@ pub class Renderer
     canvas.round(a.x, a.y, a.w, a.h, a.w / 2, @s.bar.scroll) if a
   end
 
-  def paint_find(v : View, t : Term) : Nil
+  def paint_find(t : Term) : Nil
     f = @find
     return unless f && f.term == t
     c = canvas
-    f.lay(@s, k, v.room) { |s| @names.width(s) }
     f.draw(c) { |s, x, y, w, colour| @names.draw(c, s, x, y, w, colour) }
+  end
+
+  def told_box : Area
+    wide = 0
+    @told.each { |l| wide = Math.max(wide, @names.width(l)) }
+    h = (@told.size * TOLD_LINE + TOLD_PAD) * k
+    x = TOLD_EDGE * k
+    Area.new(x, @above ? @bar.top + x : @sheet.h - @bar.low - x - h, wide + 2 * TOLD_PAD * k, h)
   end
 
   def paint_told : Nil
     return if @told.empty?
     p = @s.bar
-    wide = 0
-    @told.each { |l| wide = Math.max(wide, @names.width(l)) }
-    w = wide + 2 * TOLD_PAD * k
-    h = (@told.size * TOLD_LINE + TOLD_PAD) * k
-    x = TOLD_EDGE * k
-    y = @above ? @bar.top + x : @sheet.h - @bar.low - x - h
+    b = told_box
+    x = b.x
+    y = b.y
+    w = b.w
+    h = b.h
+    wide = w - 2 * TOLD_PAD * k
     line = Math.max(k.round, 1.0)
     r = Math.min(@s.tab_radius * k, TOLD_LINE * k / 2)
     c = canvas
     c.round(x, y, w, h, r, p.edge)
     c.round(x + line, y + line, w - 2 * line, h - 2 * line, Math.max(r - line, 0.0), p.tab)
-    @told.each_with_index { |l, i| @names.draw(c, l, x + TOLD_PAD * k, y + (TOLD_PAD / 2 + (i + 0.5) * TOLD_LINE) * k, wide.to_f64, p.tab_text) }
+    @told.each_with_index { |l, i| @names.draw(c, l, x + TOLD_PAD * k, y + (TOLD_PAD / 2 + (i + 0.5) * TOLD_LINE) * k, wide, p.tab_text) }
+  end
+
+  # Finds the places of what is asked, and adds them. In a small window a button may be out of
+  # its box.
+  def lay_asks(areas : Array(Area)) : Nil
+    if q = @question
+      q.lay(@s, k, @sheet.w, @sheet.h) { |s| @names.width(s) }
+      areas << q.box
+      areas.concat(q.buttons)
+    end
+    if pk = @picker
+      pk.lay(@s, k, @sheet.w, @sheet.h) { |s| @names.width(s) }
+      areas << pk.box << pk.button
+      areas.concat(pk.rows)
+    end
   end
 
   def paint_question : Nil
     q = @question
     return unless q
     c = canvas
-    q.lay(@s, k, @sheet.w, @sheet.h) { |s| @names.width(s) }
     q.draw(c) { |s, x, y, w, colour| @names.draw(c, s, x, y, w, colour) }
   end
 
@@ -480,7 +609,6 @@ pub class Renderer
     pk = @picker
     return unless pk
     c = canvas
-    pk.lay(@s, k, @sheet.w, @sheet.h) { |s| @names.width(s) }
     pk.draw(c) { |s, x, y, w, colour| @names.draw(c, s, x, y, w, colour) }
   end
 
@@ -572,6 +700,9 @@ pub class Renderer
       GC.free(v.reach.as(Void*))
       v.shown = Pointer(Look).malloc(n.to_u64)
       v.reach = Pointer(UInt8).malloc(n.to_u64)
+    end
+    v.plain = !@s.cards || [v.x, v.x + v.cols * cell_w].all? do |x|
+      [v.y, v.y + v.rows * cell_h].all? { |y| away(x.to_f64, y.to_f64, r.x.to_f64, r.y.to_f64, r.w.to_f64, r.h.to_f64, @s.pane_radius * k) < -k - 2 }
     end
     v.blinks = Array(Bool).new(v.rows, false)
     v.blinking = 0
@@ -793,6 +924,15 @@ pub class Renderer
   @note_cols : Int32 = 0
   # The next frame draws the whole window.
   @all : Bool = true
+  # What is over the text in the frame, and the pixels it covers.
+  @over : Array(Rect) = [] of Rect
+  @under : UInt32* = Pointer(UInt32).new(0_u64)
+  @under_room : Int32 = 0
+  # Something is or was over the text: the window gets all that changed, @fresh, at the end.
+  @late : Bool = false
+  @fresh : Rect? = nil
+  # The bar changed while something was over it.
+  @bar_waits : Bool = false
   # The frame is not opaque.
   @clear : Bool = false
   # How strong the text is in the panes that keys do not go to, of 255.
@@ -816,7 +956,6 @@ pub class Renderer
   @edge_line : UInt8* = Pointer(UInt8).new(0_u64)
   @edge_in : UInt8* = Pointer(UInt8).new(0_u64)
   @edge_was : UInt32* = Pointer(UInt32).new(0_u64)
-  @scrolled : View? = nil
   getter page : Page? = nil
   # The terminal's font as large as that of the bar, while there is a page.
   @mono : Names? = nil
