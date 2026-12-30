@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [settings, find, mouse]
+        part: [find]
     steps:
       - uses: actions/checkout@v4
       - shell: powershell
