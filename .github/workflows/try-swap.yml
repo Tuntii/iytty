@@ -1,0 +1,15 @@
+name: try swap
+on:
+  push:
+    branches: [try/swap]
+jobs:
+  swap:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - shell: powershell
+        run: ./tools/swap.ps1
