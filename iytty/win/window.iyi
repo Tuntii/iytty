@@ -44,8 +44,9 @@ import iytty/win/view::{View}
 
 # A program with a window and no console. The compiler's runtime (vcruntime140.dll) does not
 # come with Windows, so these functions of it are linked in, before iyi asks for the DLL.
+# /OPT:REF leaves out what nothing calls; with debug information the linker keeps it.
 @[Link(ldflags: "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup")]
-@[Link(ldflags: "/INCLUDE:__C_specific_handler /INCLUDE:__current_exception /INCLUDE:__current_exception_context /INCLUDE:__std_type_info_destroy_list libvcruntime.lib")]
+@[Link(ldflags: "/INCLUDE:__C_specific_handler /INCLUDE:__current_exception /INCLUDE:__current_exception_context /INCLUDE:__std_type_info_destroy_list libvcruntime.lib /OPT:REF")]
 @[Link(ldflags: "\"#{__DIR__}/iytty.res\"")]
 # LOAD_LIBRARY_SEARCH_SYSTEM32: DLLs come from Windows' own folder, not from beside iytty.exe.
 @[Link(ldflags: "/DEPENDENTLOADFLAG:0x800")]
@@ -132,6 +133,11 @@ lib ::LibTyping
   fun CreateCaret(hwnd : Void*, picture : Void*, w : Int32, h : Int32) : Int32
   fun SetCaretPos(x : Int32, y : Int32) : Int32
   fun DestroyCaret : Int32
+end
+
+@[Link("kernel32")]
+lib ::LibMemory
+  fun GlobalSize(mem : Void*) : UInt64
 end
 
 @[Link("kernel32")]
@@ -2516,7 +2522,7 @@ pub class Window
     mem = LibWin.GetClipboardData(CF_UNICODETEXT)
     p = mem.address == 0 ? null : LibWin.GlobalLock(mem)
     if p.address != 0
-      text = from_wide(p.as(UInt16*))
+      text = from_wide(p.as(UInt16*), (LibMemory.GlobalSize(mem) // 2).clamp(0, 0x7FFF_FFFF).to_i32)
       LibWin.GlobalUnlock(mem)
     end
     LibWin.CloseClipboard
