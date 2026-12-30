@@ -282,6 +282,7 @@ SM_CXSMICON      = 49
 
 # A key the input method took; its text comes as characters.
 VK_PROCESSKEY = 0xE5
+VK_PACKET     = 0xE7
 # Held keys as Windows' key records tell them, by the key's number. Locks count when on.
 HELD = {0xA5 => RIGHT_ALT, 0xA4 => LEFT_ALT, 0xA3 => RIGHT_CTRL, 0xA2 => LEFT_CTRL, 0x10 => SHIFT}
 LOCKS = {0x90 => 0x20_u32, 0x91 => 0x40_u32, 0x14 => 0x80_u32}
@@ -2283,6 +2284,9 @@ pub class Window
     f = @find
     return true if down && f && !alt && !down?(VK_CONTROL) && find_key(f, vk)
     return true if down && own(vk, alt)
+    # A letter that no key sent, such as one of the emoji panel, comes as one of its own. With
+    # this for its key PowerShell 5.1 would drop it.
+    return !down if vk == VK_PACKET && !alt
     # The characters a key makes are in the queue once this returns.
     LibWin.TranslateMessage(pointerof(msg))
     unit = 0_u16
