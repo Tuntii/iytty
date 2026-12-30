@@ -1,0 +1,26 @@
+name: try
+on:
+  push:
+    branches: [try/gece-a]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [cli, settings, panes, find]
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: |
+          curl.exe -sSLo iytty.exe https://github.com/Tuntii/iytty/releases/download/v0.27.0/iytty.exe
+          if ((Get-FileHash iytty.exe).Hash -ne 'da25f7da73f01d27b6e7ad22b0b59f1b2eba7130470b1b5cf6dac9ad24002001') { throw 'hash' }
+          .\try\${{ matrix.part }}.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.part }}
+          path: pics
