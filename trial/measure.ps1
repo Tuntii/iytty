@@ -1,4 +1,5 @@
-param([string]$Exe, [string]$Flood)
+param([string]$Exe, [string]$After, [string]$Flood)
+$builds = @{ before = $Exe; after = $After }
 $ErrorActionPreference = 'Stop'
 Add-Type @'
 using System; using System.Collections.Generic; using System.Diagnostics; using System.Runtime.InteropServices; using System.Threading;
@@ -21,8 +22,9 @@ public static class Desk {
   }
 }
 '@
-function Run([int]$panes, [int]$chunk, [string]$text, [int]$rep) {
-  $at = "$env:TEMP\m-$panes-$chunk-$text-$rep"
+function Run([string]$build, [int]$panes, [int]$chunk, [string]$text, [int]$rep) {
+  $Exe = $builds[$build]
+  $at = "$env:TEMP\m-$build-$panes-$chunk-$text-$rep"
   New-Item -ItemType Directory -Force "$at\iytty" | Out-Null
   "shell = `"$Flood`"`ncursor-blink = off`n" | Out-File -Encoding ascii "$at\iytty\settings.txt"
   $env:APPDATA = $at; $env:FLOOD_DIR = $at; $env:FLOOD_CHUNK = "$chunk"; $env:FLOOD_SECS = '8'; $env:FLOOD_TEXT = $text
@@ -42,12 +44,11 @@ function Run([int]$panes, [int]$chunk, [string]$text, [int]$rep) {
   New-Item -ItemType File "$at\quit" | Out-Null
   $p.Refresh(); $cpu = [Math]::Round($p.TotalProcessorTime.TotalSeconds, 1)
   Stop-Process -Id $p.Id -Force; Start-Sleep 1
-  "RES | panes $ready | chunk $chunk | $text | rep $rep | idle: $idle"
-  "RES | panes $ready | chunk $chunk | $text | rep $rep | busy: $busy"
-  "RES | panes $ready | chunk $chunk | $text | rep $rep | MB/s each: $($rates -join ' ') total $([Math]::Round(($rates | Measure-Object -Sum).Sum, 2)) | iytty CPU $cpu s"
+  "RES | $build | panes $ready | chunk $chunk | $text | rep $rep | idle: $idle"
+  "RES | $build | panes $ready | chunk $chunk | $text | rep $rep | busy: $busy"
+  "RES | $build | panes $ready | chunk $chunk | $text | rep $rep | MB/s each: $($rates -join ' ') total $([Math]::Round(($rates | Measure-Object -Sum).Sum, 2)) | iytty CPU $cpu s"
 }
 foreach ($rep in 1..3) {
-  foreach ($text in 'log', 'colour') { foreach ($panes in 1, 2, 4) { Run $panes 4096 $text $rep } }
-  Run 1 65536 log $rep
-  Run 1 16777216 log $rep
+  foreach ($panes in 1, 4) { foreach ($build in 'before', 'after') { Run $build $panes 4096 'log' $rep } }
+  foreach ($build in 'before', 'after') { Run $build 1 65536 'log' $rep }
 }

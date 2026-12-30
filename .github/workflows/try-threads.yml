@@ -8,6 +8,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
       - shell: pwsh
         run: |
           foreach ($i in 1..5) { try { irm -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/iyilang/iyi/v0.22.0/install.ps1 | iex; break } catch { if ($i -eq 5) { throw }; Start-Sleep 20 } }
