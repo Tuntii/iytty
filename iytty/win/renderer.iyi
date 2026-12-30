@@ -376,7 +376,7 @@ pub class Renderer
       f = @find
       next unless f && f.term == p[1]
       f.lay(@s, k, p[0].room) { |s| @names.width(s) }
-      areas << f.box
+      areas.concat(f.areas)
     end
     areas << told_box unless @told.empty?
     lay_asks(areas)

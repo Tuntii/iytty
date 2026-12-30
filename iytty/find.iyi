@@ -296,6 +296,13 @@ pub class Find
     s
   end
 
+  # All it draws on: in a narrow pane its box does not hold all of it.
+  pub def areas : Array(Area)
+    text = Area.new(@box.x + PAD_TEXT * @k, @box.y, @room + 4 * @k, @box.h)
+    says = Area.new(@buttons[0].x - @says_w - 6 * @k, @box.y, @says_w, @box.h)
+    [@box, text, says, caret].concat(@buttons)
+  end
+
   # Where the next letter goes.
   pub def caret : Area
     Area.new((@box.x + PAD_TEXT * @k + Math.min(@seen_w, @room) + @k).round, (@box.y + @box.h / 2 - 8 * @k).round, Math.max(@k.round, 1.0), (16 * @k).round)
