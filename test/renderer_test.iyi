@@ -77,6 +77,17 @@ module test/renderer_test
   4.times { |i| expect cell(r, i) != empty, "half #{i} of two-cell characters has ink" }
   expect cell(r, 0) != cell(r, 1), "halves differ"
 
+  # A picture of 20 x 24 pixels, for cells of 10 x 20.
+  red = "\ePq#1;2;100;0;0#1!20~-!20~-!20~-!20~\e\\"
+  frame(r, red)
+  [0, 1].each { |i| expect_eq cell(r, i), Array(UInt32).new(r.cell_w * r.cell_h, 0xFFFF0000_u32), "column #{i} of a picture" }
+  expect_eq cell(r, 2), empty, "beside it"
+  t = term(30, 2, "\e[?25l" + red)
+  r.draw(t, true)
+  feed(t, "\e[H" + red.sub("100;0;0", "0;0;100"))
+  r.draw(t, true)
+  expect_eq pixel(r, 1, *mid), 0xFF0000FF_u32, "another one in its place"
+
   hows = [{Smoothing::Rgb, 1_f32}, {Smoothing::Rgb, 0.5_f32}, {Smoothing::Rgb, 0_f32}, {Smoothing::Bgr, 1_f32}, {Smoothing::Grey, 1_f32}, {Smoothing::None, 1_f32}]
   fonts = hows.map { |how, level| Font.new(96_u32, how, level) }
 

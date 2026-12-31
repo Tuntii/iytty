@@ -1,0 +1,245 @@
+# Pictures in the text. One is cut into pieces of a cell each, and a cell with a piece has its
+# place in the picture as its character and which picture it is as its colour. So pictures scroll,
+# go to the history, are written over and are cleared as letters are, and little else has to know
+# of them.
+
+@[Unsafe("reads and writes pixels through pointers; what a program sends is checked before")]
+module iytty/pictures
+
+import std/deque::{Deque}
+import std/gc::{GC}
+import std/math::{Math}
+import iytty/cell::{RGB}
+import iytty/ink::{Ink}
+
+# The pieces of a picture are numbered from here on, row by row. The history has room for numbers
+# below 0x140000.
+pub PIECE = 0x120000_u32
+MOST = 131_072
+# What all pictures may take, in bytes: the oldest go first.
+pub ROOM = 67_108_864_i64
+# What a piece takes beside its pixels.
+EACH = 64
+# The pixels of one picture: a display of 3840 x 2160 has fewer.
+LARGEST = 8_388_608
+
+pub def piece?(cp : UInt32) : Bool
+  cp >= PIECE
+end
+
+class Picture
+  getter pieces : Array(Ink)
+  getter pixels : UInt32*
+  getter bytes : Int64
+
+  def initialize(@pieces : Array(Ink), @pixels : UInt32*, @bytes : Int64)
+  end
+end
+
+pub class Pictures
+  # In bytes, what they take.
+  getter size : Int64 = 0_i64
+
+  def initialize
+    @all = Deque(Picture).new
+    @none = Ink.new(0, 0, 0, 0, Pointer(UInt8).new(0_u64), true)
+    @scaled = @none
+  end
+
+  # Keeps a picture for cells of that size. The colour its cells get, and how many there are in a
+  # row and rows; nil if nothing was drawn. What there is no room for below is cut.
+  pub def add(s : Sixel, w : Int32, h : Int32) : Tuple(UInt32, Int32, Int32)?
+    return nil if s.w == 0
+    across = (s.w + w - 1) // w
+    down = Math.min((s.h + h - 1) // h, MOST // across)
+    n = across * down
+    each = w * h
+    bytes = n.to_i64 * (each * 4 + EACH)
+    while !@all.empty? && @size + bytes > ROOM
+      drop
+    end
+    # All zeros is clear.
+    to = Pointer(UInt32).malloc(n.to_u64 * each)
+    Math.min(s.h, down * h).times do |y|
+      row = to + (y // h * across * each + y % h * w)
+      across.times { |k| (row + k * each).copy_from(s.pixels + (y * s.stride + k * w), Math.min(w, s.w - k * w)) }
+    end
+    @all.push(Picture.new(Array(Ink).new(n) { |i| Ink.new(0, 0, w, h, (to + i * each).as(UInt8*), true) }, to, bytes))
+    @size += bytes
+    {RGB | (@gone + @all.size - 1) & 0xFFFFFF, across, down}
+  end
+
+  # The oldest one goes; its cells show nothing from now on.
+  def drop : Nil
+    p = @all.shift
+    GC.free(p.pixels.as(Void*))
+    @size -= p.bytes
+    @gone += 1
+  end
+
+  # What a cell with that piece in that colour shows, in cells of that size. Good until the next
+  # call.
+  pub def ink(cp : UInt32, colour : UInt32, w : Int32, h : Int32) : Ink
+    k = ((colour & 0xFFFFFF).to_i - @gone) & 0xFFFFFF
+    i = (cp - PIECE).to_i
+    return @none if colour & RGB == 0 || k >= @all.size || i >= @all[k].pieces.size
+    made = @all[k].pieces[i]
+    made.w == w && made.h == h ? made : scaled(made, w, h)
+  end
+
+  # The font has another size now: each pixel is the mean of those it covers.
+  def scaled(from : Ink, w : Int32, h : Int32) : Ink
+    @scaled = Ink.new(0, 0, w, h, Pointer(UInt8).malloc((w * h * 4).to_u64), true) if @scaled.w != w || @scaled.h != h
+    pixels = from.bytes.as(UInt32*)
+    to = @scaled.bytes.as(UInt32*)
+    all = (from.w * from.h).to_u32
+    h.times do |y|
+      top = y * from.h
+      low = top + from.h
+      w.times do |x|
+        left = x * from.w
+        right = left + from.w
+        a = r = g = b = all // 2
+        v = top // h
+        while v * h < low
+          tall = Math.min(low, (v + 1) * h) - Math.max(top, v * h)
+          u = left // w
+          while u * w < right
+            n = (tall * (Math.min(right, (u + 1) * w) - Math.max(left, u * w))).to_u32
+            c = pixels[v * from.w + u]
+            a &+= (c >> 24) &* n
+            r &+= (c >> 16 & 0xFF) &* n
+            g &+= (c >> 8 & 0xFF) &* n
+            b &+= (c & 0xFF) &* n
+            u += 1
+          end
+          v += 1
+        end
+        to[y * w + x] = (a // all) << 24 | (r // all) << 16 | (g // all) << 8 | b // all
+      end
+    end
+    @scaled
+  end
+
+  @all : Deque(Picture)
+  # How many went before them.
+  @gone : Int32 = 0
+  @none : Ink
+  @scaled : Ink
+end
+
+# Reads a picture in sixels, the way of DEC's VT340: columns of six pixels, one colour at a time.
+# shortcut: no colours by hue (HLS) and no pixels that are not square, none of the programs tried
+# sends them; add them for one that does.
+pub class Sixel
+  # As far as something was drawn.
+  getter w : Int32 = 0
+  getter h : Int32 = 0
+  getter pixels : UInt32*
+  # How many pixels a row in `pixels` has; nothing is drawn beyond.
+  getter stride : Int32
+
+  def initialize(@stride : Int32)
+    @most = LARGEST // @stride
+    @pixels = Pointer(UInt32).new(0_u64)
+    @colours = StaticArray(UInt32, 256).new(0xFF000000_u32)
+    @args = StaticArray(Int32, 5).new(0)
+  end
+
+  # Takes what is a picture's from i on; answers where it ends.
+  pub def read(p : UInt8*, i : Int32, n : Int32) : Int32
+    while i < n
+      b = p[i]
+      return i if b == 0x1B || b == 0x18 || b == 0x1A
+      i &+= 1
+      if @op != 0
+        if b >= 0x30 && b <= 0x39
+          @args[@count] = Math.min(@args[@count], 99_999) * 10 + (b - 0x30)
+          next
+        elsif b == 0x3B
+          @count = Math.min(@count + 1, 4)
+          @args[@count] = 0
+          next
+        end
+        done
+      end
+      case b
+      when 0x3F..0x7E then draw(b.to_i - 0x3F)
+      when 0x24       then @x = 0
+      when 0x2D
+        @x = 0
+        @y = Math.min(@y + 6, @most)
+      when 0x21, 0x22, 0x23
+        @op = b
+        @count = 0
+        @args[0] = 0
+      end
+    end
+    i
+  end
+
+  # The numbers of ! (how often what comes next is there) or # (a colour) are all there. Those of
+  # " say how large the picture is, which is seen from what is drawn.
+  def done : Nil
+    if @op == 0x21
+      @times = Math.max(@args[0], 1)
+    elsif @op == 0x23
+      @colour = @args[0] & 255
+      if @count == 4 && @args[1] == 2
+        r, g, b = {@args[2], @args[3], @args[4]}.map { |c| (Math.min(c, 100) * 255 // 100).to_u32 }
+        @colours[@colour] = 0xFF000000_u32 | r << 16 | g << 8 | b
+      end
+    end
+    @op = 0_u8
+  end
+
+  def draw(bits : Int32) : Nil
+    to = Math.min(@x.to_i64 + @times, @stride.to_i64).to_i
+    @times = 1
+    if bits != 0 && @x < to && @y + 6 <= @most
+      room(@y + 6)
+      c = @colours[@colour]
+      6.times do |k|
+        next if bits >> k & 1 == 0
+        row = @pixels + (@y + k) * @stride
+        x = @x
+        while x < to
+          row[x] = c
+          x &+= 1
+        end
+        @h = Math.max(@h, @y + k + 1)
+      end
+      @w = Math.max(@w, to)
+    end
+    @x = to
+  end
+
+  # At least so many rows.
+  def room(rows : Int32) : Nil
+    return if rows <= @rows
+    rows = Math.min(Math.max(rows, 2 * @rows), @most)
+    more = Pointer(UInt32).malloc(rows.to_u64 * @stride)
+    more.copy_from(@pixels, @rows * @stride) if @rows > 0
+    free
+    @pixels = more
+    @rows = rows
+  end
+
+  pub def free : Nil
+    GC.free(@pixels.as(Void*)) if @rows > 0
+    @rows = 0
+  end
+
+  # How many rows there may be, and there are.
+  @most : Int32
+  @rows : Int32 = 0
+  @x : Int32 = 0
+  @y : Int32 = 0
+  @times : Int32 = 1
+  @colour : Int32 = 0
+  @colours : StaticArray(UInt32, 256)
+  # The command whose numbers come: ! " # or 0.
+  @op : UInt8 = 0_u8
+  @args : StaticArray(Int32, 5)
+  @count : Int32 = 0
+end

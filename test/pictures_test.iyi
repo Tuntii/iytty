@@ -1,0 +1,107 @@
+# Pictures are characters of a cell each: they scroll, are written over and cleared as letters are.
+
+@[Unsafe("reads pixels through pointers")]
+module test/pictures_test
+
+import std/slice::{Slice, Bytes}
+import iytty/cell::*
+import iytty/pictures::{PIECE, ROOM, piece?}
+import iytty/reader::{Reader, Span}
+import iytty/term::{Term, Place}
+import test/helper::*
+
+def picture(cols : Int32, rows : Int32, s : String) : Term
+  t = Term.new(cols, rows, 1000)
+  t.cell = {10, 20}
+  feed(t, s)
+end
+
+# Which pieces a line has, -1 for a cell without one.
+def pieces(t : Term, n : Int64) : Array(Int32)
+  t.line(n).map { |c| piece?(c.cp) ? (c.cp - PIECE).to_i : -1 }.to_a
+end
+
+def pixel(t : Term, n : Int64, col : Int32, x : Int32, y : Int32, w : Int32 = 10, h : Int32 = 20) : UInt32
+  c = t.line(n)[col]
+  i = t.clusters.pictures.ink(c.cp, c.fg, w, h)
+  i.w == 0 ? 0_u32 : i.bytes.as(UInt32*)[y * i.w + x]
+end
+
+RED = 0xFFFF0000_u32
+# 35 x 24 pixels: the upper six rows red, the next twelve empty, the last six blue.
+FLAG = "\ePq\"1;1;35;24#1;2;100;0;0#2;2;0;0;100#1!35~---#2!35~\e\\"
+
+t = picture(8, 5, "ab" + FLAG)
+expect_eq pieces(t, 0_i64), [-1, -1, 0, 1, 2, 3, -1, -1], "behind the text"
+expect_eq pieces(t, 1_i64), [-1, -1, 4, 5, 6, 7, -1, -1], "and below"
+expect_eq cursor(t), {2, 1}, "the cursor is in the last row"
+expect_eq({pixel(t, 0_i64, 2, 0, 0), pixel(t, 0_i64, 2, 9, 5), pixel(t, 0_i64, 2, 0, 6)}, {RED, RED, 0_u32}, "its pixels")
+expect_eq({pixel(t, 0_i64, 5, 4, 0), pixel(t, 0_i64, 5, 5, 0)}, {RED, 0_u32}, "to its edge")
+expect_eq({pixel(t, 1_i64, 2, 0, 3), pixel(t, 1_i64, 2, 0, 4)}, {0xFF0000FF_u32, 0_u32}, "in its last row")
+t.select(Place.new(0_i64, 0), Place.new(1_i64, 7))
+expect_eq t.selected_text, "ab\n", "copied as spaces, which go at a line's end"
+
+# Read in pieces it is the same picture.
+bytes = Bytes.of("ab" + FLAG)
+u = picture(8, 5, "")
+bytes.size.times { |i| u.feed(bytes[i, 1]) }
+expect_eq pieces(u, 1_i64), pieces(t, 1_i64), "a byte at a time"
+expect_eq pixel(u, 1_i64, 5, 4, 3), 0xFF0000FF_u32, "with the same pixels"
+
+# Another font: means of the pixels.
+expect_eq({pixel(t, 0_i64, 2, 0, 0, 5, 10), pixel(t, 0_i64, 2, 4, 2, 5, 10), pixel(t, 0_i64, 2, 0, 3, 5, 10)}, {RED, RED, 0_u32}, "half as large")
+expect_eq pixel(t, 0_i64, 5, 2, 0, 5, 10), 0x80800000_u32, "a pixel that is half covered"
+expect_eq({pixel(t, 0_i64, 2, 14, 8, 15, 30), pixel(t, 0_i64, 2, 0, 9, 15, 30)}, {RED, 0_u32}, "larger")
+
+# Through the history and changes of size.
+feed(t, "\r\n" * 20)
+expect_eq pieces(t, 0_i64), [-1, -1, 0, 1, 2, 3, -1, -1], "from the history"
+expect_eq pixel(t, 1_i64, 5, 4, 3), 0xFF0000FF_u32, "with its pixels"
+t.resize(12, 5)
+expect_eq pieces(t, 1_i64), [-1, -1, 4, 5, 6, 7, -1, -1, -1, -1, -1, -1], "in a wider window"
+t.resize(5, 5)
+expect_eq({pieces(t, 0_i64), pieces(t, 1_i64)}, {[-1, -1, 0, 1, 2], [-1, -1, 4, 5, 6]}, "cut in a narrow one, not wrapped")
+t = picture(8, 5, FLAG + "xy")
+t.resize(3, 5)
+expect_eq({pieces(t, 0_i64), pieces(t, 1_i64)}, {[0, 1, 2], [-1, -1, 6]}, "the same on the screen")
+t.resize(8, 5)
+expect_eq line(t, 1_i64), "xy", "the text stays"
+
+# Written over, cleared, and scrolled by itself.
+t = picture(8, 5, FLAG + "\e[Hx")
+expect_eq pieces(t, 0_i64)[0, 4], [-1, 1, 2, 3], "a letter takes one cell of it"
+t = picture(8, 5, FLAG + "\e[2J")
+expect_eq pieces(t, 0_i64), [-1] * 8, "cleared"
+t = picture(8, 3, "1\r\n2\r\n3" + FLAG)
+expect_eq({t.scrollback.next, cursor(t)}, {1_i64, {1, 2}}, "one that does not fit below scrolls")
+t = picture(7, 3, "\ePq!999~\e\\")
+expect_eq pieces(t, 0_i64), [0, 1, 2, 3, 4, 5, 6], "one that is too wide is cut"
+expect_eq cursor(t), {0, 0}, "and does not wrap"
+t = picture(8, 3, "\ePq\"1;1;999999999;999999999\e\\\ePq\e\\\ePq???-\e\\")
+expect_eq({t.clusters.pictures.size, cursor(t)}, {0_i64, {0, 0}}, "nothing drawn, nothing there")
+
+# Other strings are none.
+expect_eq picture(8, 3, "\eP$qr\e\\\eP+q544e\e\\").clusters.pictures.size, 0_i64, "questions"
+expect_eq text(picture(8, 3, "\ePq~~\u{18}ab")), "ab||", "one given up"
+
+# A screen reader gets spaces.
+t = picture(8, 2, "a" + FLAG + "👨\u{200D}👩" + "\r\n" * 5)
+r = Reader.new(t)
+said = String.build { |io| r.text(Span.new(Place.new(0_i64, 0), Place.new(2_i64, 0))).each { |c| io << (c < 0x80 ? c.to_i.chr : '?') } }
+expect_eq said, "a    \r\n ??  ", "spaces, and an emoji's first part"
+
+# What is too much goes, the oldest first, and what comes is right.
+t = Term.new(120, 30, 100_000)
+t.cell = {10, 20}
+one = "\ePq#1;2;100;0;0#1" + "!1200~-" * 100 + "\e\\\r\n"
+60.times { feed(t, one) }
+expect t.clusters.pictures.size <= ROOM, "room for #{t.clusters.pictures.size} bytes"
+expect_eq pixel(t, 0_i64, 0, 0, 0), 0_u32, "the first is empty"
+expect_eq pixel(t, t.scrollback.next - 5, 0, 0, 0), RED, "the last is there"
+expect_eq pieces(t, 0_i64)[0, 2], [0, 1], "in their places"
+
+# What makes no sense is left out.
+{"\ePq!999999999~!999999999~\e\\", "\ePq" + "-" * 100_000 + "~\e\\", "\ePq#999999;2;999;999;999~!!!;;;;;;;;;;~\e\\", "\ePq~~~", "\ePq#;;;;;;;2~\e\\"}.each do |s|
+  t = picture(20, 5, s)
+  expect t.clusters.pictures.size <= ROOM, "room for #{s[0, 20].inspect}"
+end
