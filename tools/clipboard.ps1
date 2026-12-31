@@ -35,6 +35,8 @@ public static class Clip {
   }
   public static void Type(IntPtr h, string s) { foreach (char c in s) { PostMessageW(h, 0x102, (IntPtr)c, (IntPtr)1); Thread.Sleep(5); } }
   public static void RightClick(IntPtr h) { IntPtr at = (IntPtr)(150 << 16 | 150); PostMessageW(h, 0x204, (IntPtr)2, at); PostMessageW(h, 0x205, IntPtr.Zero, at); Thread.Sleep(500); }
+  // Holds them for so long that the last one is pressed again and again.
+  public static void Hold(params int[] keys) { foreach (int k in keys) keybd_event((byte)k, 0, 0, UIntPtr.Zero); int last = keys[keys.Length - 1]; for (int i = 0; i < 20; i++) { Thread.Sleep(40); keybd_event((byte)last, 0, 0, UIntPtr.Zero); } Array.Reverse(keys); foreach (int k in keys) keybd_event((byte)k, 0, 2, UIntPtr.Zero); Thread.Sleep(500); }
   // Presses the keys while this program has the clipboard open, for so long after the last of
   // them. The longest that the window gave no answer, in ms.
   public static int Press(IntPtr h, int ms, params int[] keys) {
@@ -86,6 +88,19 @@ try {
     [Clip]::Type($h, "`r"); "     the window gave no answer for $($most -join ', ') ms"
     Check 'never for long' (($most | Measure-Object -Maximum).Maximum -lt 1000) $true
   }
+  # Ctrl+C copies what is selected, and is the program's if nothing is.
+  $end = 0x11, 0x43
+  function Last { @($t.DocumentRange.GetText(-1).TrimEnd() -split "`n")[-1].Trim() }
+  function Runs { [bool](Get-CimInstance Win32_Process -Filter "Name='PING.EXE' AND CommandLine LIKE '%127.0.0.3%'") }
+  Wipe; [Clip]::Type($h, "ping -n 60 127.0.0.3`r"); Start-Sleep 2
+  Has 'old'; $t.DocumentRange.Select(); Start-Sleep -Milliseconds 300; [void][Clip]::Press($h, 0, $end)
+  Check 'Ctrl+C copies what is selected, and the program runs on' "$((Copied) -match '127\.0\.0\.3'), $(Runs)" 'True, True'
+  Has 'old'; $t.DocumentRange.Select(); Start-Sleep -Milliseconds 300; [Clip]::Hold($end)
+  Check 'held down it only copies' "$((Copied) -match '127\.0\.0\.3'), $(Runs)" 'True, True'
+  Has 'old'; [void][Clip]::Press($h, 0, $end); Start-Sleep 1
+  Check 'the next one ends the program' "$(Copied), $(Runs), $(Last)" 'old, False, >'
+  Wipe; [Clip]::Type($h, 'abc'); $t.DocumentRange.Select(); Start-Sleep -Milliseconds 300; [Clip]::Type($h, 'd'); [void][Clip]::Press($h, 0, $end); Start-Sleep 1
+  Check 'after typing nothing is selected' "$(Copied), $(Last)" 'old, >'
   # A paste is never longer than what was copied.
   $sizes = 0..24 | ForEach-Object { 9 + 2 * $_ }
   $wrong = @(foreach ($n in $sizes) {

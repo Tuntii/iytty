@@ -24,7 +24,7 @@ STAY = ("theme background foreground cursor-color cursor-text-color selection-ba
   "scroll-bar scroll-bar-width scroll-bar-color find-background shell start-folder wsl-distro wsl-start-folder history bell notifications confirm-close confirm-paste updates").split(" ")
 
 KEYS_STAY = [
-  {"key-copy", "ctrl+shift+c"},
+  {"key-copy", "ctrl+shift+c, ctrl+c"},
   {"key-paste", "ctrl+shift+v"},
   {"key-new-tab", "ctrl+shift+t"},
   {"key-close-pane", "ctrl+shift+w"},
