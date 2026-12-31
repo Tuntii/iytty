@@ -1,0 +1,23 @@
+name: try-pic
+on:
+  push:
+    branches: [try/pic]
+permissions:
+  contents: read
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [0, 100000, 200000, 300000]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          IYTTY_STORM: 60
+          IYTTY_SEED: ${{ matrix.seed }}
+        run: |
+          curl -fsSL --retry 5 https://raw.githubusercontent.com/iyilang/iyi/v0.22.0/install.sh | sh
+          export PATH="$HOME/.local/bin:$PATH"
+          for t in storm hostile fuzz; do iyi test --timeout 180 test/${t}_test.iyi 2>&1 | sed "s/^/OUT $t /"; done
