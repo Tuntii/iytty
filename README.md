@@ -50,6 +50,8 @@ Windows. There are no plugins or ligatures.
 - **Colours and Unicode.** 16, 256 and 24-bit colours; bold, dim, italic, strike,
   inverse and blinking; lines under the text of five kinds and any colour, and over it; two-cell
   characters and colour emoji.
+- **Pictures.** Programs draw them in the window, as sixels: chafa, yazi, `lsix` and ImageMagick,
+  those in WSL too. There is nothing to turn on.
 - **Yours.** Colours, 13 themes and your own, a clear or blurred background, the font, the
   cursor, the keys: on a settings screen or in one text file, and iytty changes at once.
 - **It can be heard.** A screen reader gets the text, what programs write, the tabs, questions
@@ -381,7 +383,11 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
   and one that asks for more columns gets a wider window. A window that fills the display keeps
   its size.
 - Escape sequences work for programs that did not ask for them too, where Windows prints them.
-- Rectangles and images are not there.
+- Rectangles are not there, and pictures only as sixels, not in the ways of kitty and iTerm2, and
+  without colours by hue (HLS).
+- A picture is cut where the window ends. A window made narrow cuts it too, and it stays cut in a
+  wide one. The pictures of a window take 64 MB at most: then the oldest go, and leave their room
+  empty.
 - A program that sets the console's font is told it worked, and nothing changes.
 - Git Bash drops the first key typed after a resize, 17 times in 20 here. iytty hands it the
   key; it does the same with no terminal involved.

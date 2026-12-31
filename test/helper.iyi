@@ -91,16 +91,18 @@ FINALS = "@ABCDEFGHIJKLMPSTWXZ`abcdefghlmnpqrstu"
 PIECES = ["漢", "ş", "g\u{306}", "x\u{301}", "👨\u{200D}", "\r\n", "\t", "\b", "\e7", "\e8", "\eM", "\eD", "\e(0", "\e(B", "\ec", "\e]0;t\a", "\e]11;?\a", "\e]4;", "\eP$q", "\eP$qm\e\\", "\e[?6$p",
           "\e[?1049h", "\e[?1049l", "\e[?6h", "\e[?6l", "\e[?1003h", "\e[?1006h", "\e[?7l", "\e[?7h", "\e[4h", "\e[4l", "\e[3J", "\e#8", "\eP", "\e\\", "\u{18}", "\u{e}", "\u{f}", "\e)0", "\e(\"", "\e(A",
           "\e]4;1;#", "\e]10;rgb:1/22/333;?", "\e]104;", "\e]52;c;TWVy", "=\a", "\e[?5W", "\e[8;", "\e[22t", "\e[23t", "\e[?2026h"]
+DRAWN = ["\ePq#1;2;9;99;9~!40~-~", "\ePq!99~\e\\"]
 
 # At least n bytes a terminal may be sent, or should not be.
-pub def noise(r : Dice, n : Int32) : Array(UInt8)
+pub def noise(r : Dice, n : Int32, pictures : Bool = true) : Array(UInt8)
   out_ = [] of UInt8
   while out_.size < n
     case r.below(6)
     when 0
       out_ << r.below(256).to_u8
     when 1
-      PIECES[r.below(PIECES.size)].each_byte { |b| out_ << b }
+      k = r.below(PIECES.size + (pictures ? DRAWN.size : 0))
+      (PIECES[k]? || DRAWN[k - PIECES.size]).each_byte { |b| out_ << b }
     when 2, 3
       s = String.build do |io|
         io << "\e[" << ["", "?", ">", ""][r.below(4)]

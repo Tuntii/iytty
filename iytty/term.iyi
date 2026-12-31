@@ -12,6 +12,7 @@ import iytty/cell::*
 import iytty/clusters::{Clusters, MAX_MARKS, MAX_PARTS, cluster?}
 import iytty/links::{Links, LONGEST, ON, address, authority, find}
 import iytty/palette::{COLOURS, TEXT, BACK, light?, POINTER, POINTER_TEXT}
+import iytty/pictures::{Sixel, PIECE}
 import iytty/screen::{Screen, Saved, ASCII}
 import iytty/scrollback::{Scrollback, put_char}
 import iytty/utf8::{character, copy, length}
@@ -495,7 +496,7 @@ pub class Term
         cells, goes_on = row_at(n)
         x0 = n == a.line ? a.col : 0
         x1 = n == b.line ? Math.min(b.col + 1, cols) : cols
-        while x1 > x0 && (goes_on ? cells[x1 - 1].attr & PAD != 0 : cells[x1 - 1].cp <= 32 && cells[x1 - 1].attr & TAIL == 0)
+        while x1 > x0 && (goes_on ? cells[x1 - 1].attr & PAD != 0 : @clusters.letter(cells[x1 - 1].cp) <= 32 && cells[x1 - 1].attr & TAIL == 0)
           x1 -= 1
         end
         while x0 < x1
@@ -803,6 +804,8 @@ pub class Term
         @text << p[to]
         to &+= 1
       end
+    elsif @state.dcs? && (s = @sixel)
+      to = s.read(p, i, n)
     end
     return to if to > i
     byte(p[i])
@@ -825,6 +828,8 @@ pub class Term
       elsif b == 0x18 || b == 0x1A
         @state = State::Ground
       elsif @text.size < MAX_TEXT
+        # Only numbers before the q: what comes is a picture.
+        @sixel = Sixel.new((cols - @s.x) * cell_size[0]) if b == 'q'.ord && @state.dcs? && @text.all? { |c| c >= 0x30 && c <= 0x3B }
         @text << b
       end
     when State::Skip
@@ -1410,6 +1415,7 @@ pub class Term
     when 'P'.ord
       @state = State::Dcs
       @text.clear
+      @sixel = nil
     when 'X'.ord, '^'.ord, '_'.ord
       @state = State::Skip
     when '('.ord, ')'.ord, '*'.ord, '+'.ord, '#'.ord, '%'.ord, ' '.ord
@@ -1709,9 +1715,34 @@ pub class Term
     @copied = String.build { |io| raw.each_char { |c| io << c } } if good && !raw.empty?
   end
 
+  # What a picture's pixels are measured by, if there is no window too.
+  def cell_size : Tuple(Int32, Int32)
+    @cell[0] > 0 ? @cell : {10, 20}
+  end
+
+  # Puts a picture at the cursor, which ends in its last row and its first column. Rows that do
+  # not fit below scroll.
+  def show(s : Sixel) : Nil
+    placed = @clusters.pictures.add(s, cell_size[0], cell_size[1])
+    s.free
+    return unless placed
+    colour, across, down = placed
+    @s.wrap_next = false
+    # The window may be narrower now than when it began to come.
+    seen = Math.min(across, cols - @s.x)
+    down.times do |r|
+      index if r > 0
+      seen.times { |k| @s.put(@s.x + k, PIECE + r * across + k, false, 0_u32, colour, 0_u32) }
+    end
+  end
+
   # DECRQSS: how characters are written, the region that scrolls and the cursor's shape,
   # each as the sequence that sets it.
   def dcs : Nil
+    if s = @sixel
+      @sixel = nil
+      return show(s)
+    end
     return known if @text.size >= 2 && @text[0] == '+'.ord && @text[1] == 'q'.ord
     return unless @text.size >= 2 && @text[0] == '$'.ord && @text[1] == 'q'.ord
     asked = String.build { |io| (2...@text.size).each { |i| io << @text[i].to_i.chr } }
@@ -1865,6 +1896,10 @@ pub class Term
       when 'W'.ord then @tabs = default_tabs if arg(0) == 5
       # Whether the colours are dark (1) or light (2).
       when 'n'.ord then tell_light if arg(0) == 996
+      # XTSMGRAPHICS: how many colours a picture has, and how large it may be.
+      when 'S'.ord
+        answer("\e[?1;0;256S") if arg(0) == 1
+        answer("\e[?2;0;#{cols * cell_size[0]};#{rows * cell_size[1]}S") if arg(0) == 2
       end
       return
     end
@@ -1890,8 +1925,8 @@ pub class Term
     when 'X'.ord then @s.wrap_next = false; @s.erase(@s.y, @s.x, @s.x + n, blank)
     when 'Z'.ord then tab(-n)
     when 'b'.ord then repeat(n)
-    # 21 is for the margins: tmux uses them only then. 22 is for colours.
-    when 'c'.ord then answer("\e[?62;21;22c") if arg(0) == 0
+    # 21 is for the margins: tmux uses them only then. 4 is for sixels, 22 for colours.
+    when 'c'.ord then answer("\e[?62;4;21;22c") if arg(0) == 0
     when 'd'.ord then place(@s.x - (@origin ? @s.left : 0), n - 1)
     when 'g'.ord
       @tabs[@s.x] = false if arg(0) == 0
@@ -2234,6 +2269,8 @@ pub class Term
   @string_state : State = State::Ground
   @designate : UInt8 = 0_u8
   @text : Array(UInt8) = [] of UInt8
+  # A picture under way.
+  @sixel : Sixel? = nil
   # A UTF-8 character under way: bytes to come, bits so far, its least valid value.
   @need : Int32 = 0
   @cp : Int32 = 0
