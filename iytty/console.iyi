@@ -744,6 +744,9 @@ pub class Console
         at += 1
       else
         at += put_char(s, at, what.to_u32)
+        # A row filled to its end does not go on in the next one, as on Windows 11: programs clear
+        # the screen so, .NET's Console.Clear for one.
+        s.wrap((at - 1) // s.cols, false) if at % s.cols == 0
       end
     end
     Reply.new(OK)
