@@ -79,9 +79,9 @@ If something does not work, [docs/help.md](docs/help.md) may have it.
 
 `iytty` runs PowerShell, or the shell in your settings. `iytty --wsl` opens your default Linux
 distribution (or `iytty --wsl Debian` for a specific one), `iytty vim notes.txt` runs that instead,
-`iytty --version` says which iytty it is, and `iytty --update` gets the newest. A program without a
-folder in its name is looked for in Windows' own folders and in `PATH`; one in the folder you are in
-needs `.\` before it, as in PowerShell.
+`iytty --version` says which iytty it is, `iytty --update` gets the newest, and `iytty --help` lists
+these. A program without a folder in its name is looked for in Windows' own folders and in `PATH`;
+one in the folder you are in needs `.\` before it, as in PowerShell.
 
 | | |
 |---|---|

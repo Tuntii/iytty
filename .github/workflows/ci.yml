@@ -133,6 +133,8 @@ jobs:
           $said = "$(try\iytty.exe --version | Out-String)".Trim()
           $said
           if ($said -ne 'iytty 1234.5.6-try') { throw 'not its version' }
+          $help = try\iytty.exe --help | Out-String; $help
+          if ($help -cnotmatch '^iytty, a terminal for Windows\r\n[\s\S]*\r\niytty --update ') { throw 'no help' }
           $v = (Get-Item try\iytty.exe).VersionInfo
           $shown = "$($v.ProductName) $($v.ProductVersion) $($v.FileVersion) $($v.FileVersionRaw) $($v.ProductVersionRaw), $($v.FileDescription), $($v.CompanyName), $($v.LegalCopyright)"
           $shown
