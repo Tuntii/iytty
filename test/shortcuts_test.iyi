@@ -51,7 +51,7 @@ expect chords("ctrl+a, b").nil?, "one that is wrong"
 # What holds without the settings file.
 expect_eq ACTIONS.size, Action::WslPick.value + 1, "each action has a line"
 all = ACTIONS.map { |a| chords(a[1]) || [] of Chord }
-expect all.all? { |c| c.size == 1 }, "all are good"
+expect all.all? { |c| c.size > 0 }, "all are good"
 seen = [] of Tuple(Int32, Int32, Int32)
-all.each { |c| seen << {c[0].held, c[0].key, c[0].sign} }
+all.each { |c| c.each { |k| seen << {k.held, k.key, k.sign} } }
 expect_eq seen.uniq.size, seen.size, "no two are the same"

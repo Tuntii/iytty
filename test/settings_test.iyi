@@ -91,7 +91,8 @@ def does(s : Settings, key : Int32, held : Int32) : Action?
 end
 
 s = read("")
-expect_eq({does(s, 0x43, WITH_CTRL | WITH_SHIFT), does(s, 0x43, WITH_CTRL), does(s, 0xBC, WITH_CTRL), does(s, 0x25, WITH_ALT)}, {Action::Copy, nil, Action::Settings, Action::PaneLeft}, "without a file")
+expect_eq({does(s, 0x43, WITH_CTRL | WITH_SHIFT), does(s, 0x43, WITH_CTRL), does(s, 0xBC, WITH_CTRL), does(s, 0x25, WITH_ALT)}, {Action::Copy, Action::Copy, Action::Settings, Action::PaneLeft}, "without a file")
+expect does(read("key-copy = ctrl+shift+c"), 0x43, WITH_CTRL).nil?, "Ctrl+C can always be the program's"
 s = read("key-new-tab = ctrl+shift+c, F2\nkey-paste = none\nkey-close-pane = ctrl+\n")
 expect_eq({does(s, 0x43, WITH_CTRL | WITH_SHIFT), does(s, 0x71, 0), does(s, 0x54, WITH_CTRL | WITH_SHIFT)}, {Action::NewTab, Action::NewTab, nil}, "the user's keys go before those they had")
 expect_eq({does(s, 0x56, WITH_CTRL | WITH_SHIFT), does(s, 0x57, WITH_CTRL | WITH_SHIFT)}, {nil, Action::Close}, "none, and what stays as it was")

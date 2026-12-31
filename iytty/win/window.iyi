@@ -2308,7 +2308,7 @@ pub class Window
     return page_key(page, msg, vk, down, alt) if page
     f = @find
     return true if down && f && !alt && !down?(VK_CONTROL) && find_key(f, vk)
-    return true if down && own(vk, alt)
+    return true if down && own(vk, alt, msg.lparam >> 30 & 1 != 0)
     # A letter that no key sent, such as one of the emoji panel, comes as one of its own. With
     # this for its key PowerShell 5.1 would drop it.
     return !down if vk == VK_PACKET && !alt
@@ -2335,15 +2335,23 @@ pub class Window
     true
   end
 
-  # The keys that are iytty's own.
-  def own(vk : Int32, alt : Bool) : Bool
+  # The keys that are iytty's own. again: it is held down.
+  def own(vk : Int32, alt : Bool, again : Bool = false) : Bool
     return false if vk >= 0x10 && vk <= 0x12
     ctrl = down?(VK_CONTROL)
     # AltGr is Ctrl and the right Alt to Windows, and types characters.
     return false if ctrl && down?(VK_RMENU)
     mods = (ctrl ? WITH_CTRL : 0) | (alt ? WITH_ALT : 0) | (down?(VK_SHIFT) ? WITH_SHIFT : 0)
     a = @s.action(vk, mods) { |sign| LibIytty.VkKeyScanW(sign.to_u16).to_i }
-    a ? act(a) : false
+    return false unless a
+    if a.copy? && mods == WITH_CTRL && vk == 0x43 && !@paged
+      # Held on after a copy it does not end the program.
+      return true if again && @copied
+      # With nothing to copy it is the program's, which it ends.
+      @copied = !term.selected_text.empty?
+      return false unless @copied
+    end
+    act(a)
   end
 
   # False if there is nothing to do it to: the program gets the key then.
@@ -2414,6 +2422,11 @@ pub class Window
       return seek
     end
     newest
+    # What was selected before is not what Ctrl+C is for after that.
+    if r.unit != 0 && term.selection
+      term.deselect
+      @changed = true
+    end
     host.entered(now) if r.vk == 0x0D && r.down?
     a = @access
     a.typed(r.vk, r.unit, now) if a && r.down?
@@ -2659,4 +2672,6 @@ pub class Window
   # The cursor as last drawn.
   @seen : Tuple(Int32, Int32, CursorShape) = {-1, -1, CursorShape::Block}
   @wheel : Int32 = 0
+  # Whether Ctrl+C copied when it was pressed last.
+  @copied : Bool = false
 end
