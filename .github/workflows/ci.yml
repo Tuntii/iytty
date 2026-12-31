@@ -46,6 +46,16 @@ jobs:
             }
           }
           "$env:LOCALAPPDATA\Programs\iyi\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      # A font with ligatures, for the test that looks at them.
+      - name: Install Cascadia Code
+        shell: pwsh
+        run: |
+          curl.exe -fsSL --retry 5 --retry-all-errors -o font.zip https://github.com/microsoft/cascadia-code/releases/download/v2407.24/CascadiaCode-2407.24.zip
+          if ((Get-FileHash font.zip).Hash -ne 'e67a68ee3386db63f48b9054bd196ea752bc6a4ebb4df35adce6733da50c8474') { throw 'another font' }
+          Expand-Archive font.zip font
+          Copy-Item font\ttf\CascadiaCode.ttf C:\Windows\Fonts
+          Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts' 'Cascadia Code (TrueType)' CascadiaCode.ttf
+          Remove-Item -Recurse font, font.zip
       # Before the tests: they run in parallel and must not all fetch kilim at once.
       - name: Build
         run: iyi build --release iytty.iyi -o iytty.exe

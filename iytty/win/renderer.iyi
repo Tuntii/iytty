@@ -24,7 +24,7 @@ import iytty/scroll::{thumb}
 import iytty/settings::{Settings}
 import iytty/shapes::{Canvas, away, blend, cover}
 import iytty/term::{Term, CursorShape, MAX_COLS}
-import iytty/win/font::{Font, Sheet}
+import iytty/win/font::{Font, Sheet, JOINED}
 import iytty/win/names::{Names}
 import iytty/win/view::{View, Look, SHIFT}
 
@@ -348,6 +348,7 @@ pub class Renderer
     @late = !@over.empty? || !@question.nil? || !@picker.nil? || !@address.nil? || !@scrolled.nil? || !@find.nil?
     @fresh = nil
     if whole
+      @font.make_room
       @over.clear
       @clear = @s.opacity < 1
       @faint = (@s.faint * 255).round.to_u32
@@ -472,7 +473,8 @@ pub class Renderer
       to = -1 unless shift(v, from, to, n)
     end
     v.line = top
-    at = blink && front ? nil : t.cursor_row
+    here = t.cursor_row
+    at = blink && front ? nil : here
     turned = v.gone != @gone
     # What is found may be another text by now.
     f = @find
@@ -480,9 +482,9 @@ pub class Renderer
     v.gone = @gone
     v.rows.times do |r|
       # The row the cursor was on and the one it is on may have changed no cell.
-      draw_row(v, t, r, at == r, front, focused) if t.dirty?(r) || at == r || v.cursor_was == r || (turned && v.blinks[r]) || (r >= from && r <= to) || sought
+      draw_row(v, t, r, at == r, front, focused) if t.dirty?(r) || here == r || v.cursor_was == r || (turned && v.blinks[r]) || (r >= from && r <= to) || sought
     end
-    v.cursor_was = at
+    v.cursor_was = here
     t.clean
     # In one piece: of several a display could show the first without the rest.
     return if @all || v.bottom < 0
@@ -720,6 +722,26 @@ pub class Renderer
     @all = true
   end
 
+  # Of each cell of a row the number of its part of a ligature, or 0. One that the cursor is in
+  # stays letters, so that one sees where it is.
+  def joined(cells : Slice(Cell), cols : Int32, at : Int32) : Slice(UInt32)
+    @joined = Slice(UInt32).new(cols, 0_u32) if @joined.size < cols
+    @joined.fill(0_u32)
+    x = 0
+    while x < cols
+      from = x
+      x += 1
+      next unless @font.joining?(cells[from])
+      while x < cols && @font.joining?(cells[x]) && cells[x].same_look?(cells[from])
+        x += 1
+      end
+      next if x - from == 1 || (at >= from && at < x)
+      first = @font.ligature(cells[from, x - from])
+      (from...x).each { |i| @joined[i] = first + (i - from) } if first != 0
+    end
+    @joined
+  end
+
   def draw_row(v : View, t : Term, r : Int32, cursor : Bool, front : Bool, focused : Bool) : Nil
     n = t.top_line + r
     all = t.seen_palette
@@ -739,6 +761,7 @@ pub class Renderer
       marks = nil
       at = -2
     end
+    parts = @font.joins ? joined(cells, v.cols, t.cursor_row == r ? t.cursor_col : -1) : nil
     pointer = v.mark
     kind = !(focused && front) ? BOX : t.cursor_shape.block? ? 0_u32 : t.cursor_shape.bar? ? BAR : FLOOR
     first = v.cols
@@ -762,7 +785,7 @@ pub class Renderer
         end
       end
       tail = c.attr & TAIL != 0
-      what = tail ? what | TAIL << SHIFT : c.cp | (c.attr & STYLE) << SHIFT
+      what = tail ? what | TAIL << SHIFT : (parts && parts[x] != 0 ? parts[x] : c.cp) | (c.attr & STYLE) << SHIFT
       what |= UNDERLINE << SHIFT if x >= lit && x < unlit
       over = fg
       under = bg
@@ -847,7 +870,7 @@ pub class Renderer
       return 0_u8
     end
     cp = look.what & LETTER
-    ink = piece?(cp) ? clusters.pictures.ink(cp, look.fg, w, cell_h) : @font.ink(cp, look.attr, clusters)
+    ink = piece?(cp) && cp < JOINED ? clusters.pictures.ink(cp, look.fg, w, cell_h) : @font.ink(cp, look.attr, clusters)
     tail = look.attr & TAIL != 0
     wide = look.attr & WIDE != 0
     @font.shades.paint(ink, tail ? w : 0, look.fg, look.bg, to, @sheet.w, w, cell_h)
@@ -919,6 +942,7 @@ pub class Renderer
     end
   end
 
+  @joined : Slice(UInt32) = Slice(UInt32).new(0, 0_u32)
   @font : Font
   @names : Names
   @s : Settings

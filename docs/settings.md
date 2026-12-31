@@ -123,6 +123,7 @@ settings.
 | `font-size` | `12` | In points, from 6 to 72; 10.5 works too. Letters are whole pixels high. |
 | `font-weight` | `400` | From 100, thin, to 900. If the font does not have it, the nearest it has. |
 | `font-weight-bold` | `700` | The same for bold text. |
+| `font-ligatures` | `on` | Signs that the font has as one, as `=>` and `!=`, are drawn so. Cascadia Code, Fira Code and JetBrains Mono have some, Cascadia Mono and Consolas have none. `off`: each by itself. |
 | `line-height` | `1` | Times what the font asks for, from 0.8 to 3. |
 
 Ctrl and + or - change the size of one window until the settings change or it closes; Ctrl+0

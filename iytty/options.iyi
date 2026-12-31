@@ -88,6 +88,7 @@ pub def pages : Array(Tuple(String, Array(Row)))
       number("Size", "font-size", 6.0, 72.0, 0.5),
       number("Weight", "font-weight", 100.0, 900.0, 50.0),
       number("Weight of bold text", "font-weight-bold", 100.0, 900.0, 50.0),
+      switch("Ligatures", "font-ligatures", "=> as one sign, if the font has it"),
       number("Line height", "line-height", 0.8, 3.0, 0.05),
     ]},
     {"Cursor", [

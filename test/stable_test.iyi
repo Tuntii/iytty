@@ -15,7 +15,7 @@ end
 STAY = ("theme background foreground cursor-color cursor-text-color selection-background " \
   "selection-foreground color0 color1 color2 color3 color4 color5 color6 color7 color8 color9 " \
   "color10 color11 color12 color13 color14 color15 background-opacity background-blur font " \
-  "font-size font-weight font-weight-bold line-height cursor-shape cursor-blink " \
+  "font-size font-weight font-weight-bold font-ligatures line-height cursor-shape cursor-blink " \
   "window-padding-x window-padding-top window-padding-bottom title-background title-foreground " \
   "tab-background tab-foreground window-border-color title-bar title-height title-font " \
   "title-font-size tab-position window-radius tab-radius heart heart-color heart-idle " \
@@ -76,7 +76,7 @@ expect_eq THEMES_STAY.reject { |n| THEMES.has_key?(n) }, [] of String, "a theme 
 
 # Every word a setting takes.
 {
-  "background-blur" => "on off", "cursor-shape" => "block bar underline", "cursor-blink" => "on off", "title-bar" => "always auto",
+  "background-blur" => "on off", "cursor-shape" => "block bar underline", "cursor-blink" => "on off", "font-ligatures" => "on off", "title-bar" => "always auto",
   "tab-position" => "top bottom", "heart" => "on off", "heart-busy" => ">_< off", "heart-failed" => "T_T off", "heart-animation" => "on off", "pane-style" => "line card",
   "scroll-bar" => "auto off", "bell" => "flash sound flash,sound off", "notifications" => "on off", "confirm-close" => "on off", "confirm-paste" => "on off", "updates" => "on off", "cursor-text-color" => "none #fff #ffffff",
   "selection-foreground" => "none", "key-copy" => "none ctrl+insert ctrl+c,ctrl+shift+x alt+plus ctrl+minus ctrl+comma ctrl+period shift+pageup f5",
