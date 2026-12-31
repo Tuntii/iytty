@@ -1728,9 +1728,11 @@ pub class Term
     return unless placed
     colour, across, down = placed
     @s.wrap_next = false
+    # The window may be narrower now than when it began to come.
+    seen = Math.min(across, cols - @s.x)
     down.times do |r|
       index if r > 0
-      across.times { |k| @s.put(@s.x + k, PIECE + r * across + k, false, 0_u32, colour, 0_u32) }
+      seen.times { |k| @s.put(@s.x + k, PIECE + r * across + k, false, 0_u32, colour, 0_u32) }
     end
   end
 
