@@ -39,4 +39,14 @@ foreach ($what in 'cmd.exe /k', $slow) {
     } finally { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
   }
 }
+# A shell starts in the folder of the settings, however its slashes lean.
+$own = "$env:USERPROFILE\iytty_start"; New-Item -ItemType Directory -Force $own, "$at\iytty" | Out-Null
+foreach ($folder in '~\iytty_start', '~/iytty_start') {
+  Remove-Item "$at\cd.txt" -ErrorAction SilentlyContinue
+  "confirm-close = off`nupdates = off`nstart-folder = $folder`nshell = cmd.exe /c cd > `"$at\cd.txt`"" | Out-File -Encoding ascii "$at\iytty\settings.txt"
+  $p = Start-Process $Exe -PassThru; $held = $p.Handle
+  if (-not $p.WaitForExit(15000)) { Stop-Process -Id $p.Id -Force }
+  $in = "$(Get-Content "$at\cd.txt" -ErrorAction SilentlyContinue)".Trim()
+  if ($in -eq $own) { "ok   start-folder = $folder" } else { $bad++; "FAIL start-folder = ${folder}: in $in" }
+}
 if ($bad) { throw "$bad failed" }
