@@ -11,6 +11,7 @@ import std/slice::{Slice}
 import iytty/bar::{Bar}
 import iytty/cell::*
 import iytty/clusters::{Clusters}
+import iytty/pictures::{piece?}
 import iytty/find::{Find}
 import iytty/links::{authority}
 import iytty/motion::{Pose, REST}
@@ -783,6 +784,8 @@ pub class Renderer
         what &= LINES | FLOOR
         over = 0_u32 if what & LINES == 0 && c.attr & OVERLINE == 0
       end
+      # Which picture it is of.
+      over = c.fg if piece?(c.cp)
       sort = c.attr & OVERLINE != 0 ? OVER : 0_u32
       if c.attr & UNDERLINE != 0 && c.attr & (KIND | LINK) != 0
         own = c.attr & HIDDEN != 0 ? 0_u32 : t.line_colour(c.attr)
@@ -843,7 +846,8 @@ pub class Renderer
       @font.shades.fill(to, @sheet.w, w, cell_h, look.bg)
       return 0_u8
     end
-    ink = @font.ink(look.what & LETTER, look.attr, clusters)
+    cp = look.what & LETTER
+    ink = piece?(cp) ? clusters.pictures.ink(cp, look.fg, w, cell_h) : @font.ink(cp, look.attr, clusters)
     tail = look.attr & TAIL != 0
     wide = look.attr & WIDE != 0
     @font.shades.paint(ink, tail ? w : 0, look.fg, look.bg, to, @sheet.w, w, cell_h)

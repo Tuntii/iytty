@@ -11,6 +11,7 @@ import std/math::{Math}
 import std/slice::{Slice, Bytes}
 import iytty/cell::*
 import iytty/clusters::{Clusters, MAX_MARKS, cluster?}
+import iytty/pictures::{piece?}
 import iytty/utf8::{character, copy, length, marks}
 import iytty/width::{width}
 
@@ -248,6 +249,12 @@ pub class Scrollback
     at = i = 0
     while i < n
       c = from[i]
+      if piece?(c.cp)
+        look(i, c.attr & (STYLES | LINK), c.fg, c.bg)
+        at = put_char(text, at, c.cp)
+        i &+= 1
+        next
+      end
       if cluster?(c.cp) && c.attr & WIDE != 0 && i &+ 1 < n && from[i &+ 1].attr & TAIL != 0
         # Its parts could have cells of their own, so its number is kept: four bytes that
         # are no character.
@@ -392,7 +399,8 @@ pub class Scrollback
   end
 
   # Adds the text of line k of c, which was that wide, to the line under way, which goes on
-  # in the next one when it is cols wide. Answers the number of the line it begins in.
+  # in the next one when it is cols wide; a picture is cut there. Answers the number of the line
+  # it begins in.
   # Does with packed lines what Reflow does with cells.
   def wrap(c : Chunk, k : Int32, was : Int32, cols : Int32) : Int64
     d = c.data
@@ -430,7 +438,14 @@ pub class Scrollback
         look(@x, attr, fg, bg)
       end
       size, n = copy(d + from, stop - from, @into + 2 + @at, Math.min(left, cols - @x))
-      size, n = lone(d + from, @into + 2 + @at, cols - @x) if n == 0
+      if n == 0
+        if @x == cols && d[from] >= 0xF0 && piece?(number(d + from).to_u32)
+          from += 4
+          left -= 1
+          next
+        end
+        size, n = lone(d + from, @into + 2 + @at, cols - @x)
+      end
       if n == 0
         # No room, or for half a character only.
         turn(cols)
@@ -553,7 +568,13 @@ pub class Scrollback
         at &+= 1
       else
         cp = character(d, at, stop)
-        at &+= length(cp)
+        if cp < 0
+          # There is no room for all its parts.
+          cp = @clusters.letter(number(d + at).to_u32).to_i
+          at &+= 4
+        else
+          at &+= length(cp)
+        end
         if cp >= 0x10000
           to[i] = (0xD7C0 + (cp >> 10)).unsafe_to_u16
           i &+= 1
@@ -592,7 +613,7 @@ pub class Scrollback
         if cp < 0
           cp = number(d + at)
           at &+= 4
-          w = 2
+          w = 2 unless piece?(cp.to_u32)
         else
           at &+= length(cp)
           w = width(cp) if cp >= 0x300
@@ -665,7 +686,7 @@ def get32(b : UInt8*, at : Int32) : UInt32
   (b + at).as(UInt32*).value
 end
 
-# The number of a cluster of two cells.
+# The number of a cluster of two cells, or of a piece of a picture.
 def number(p : UInt8*) : Int32
   (p[0].to_i & 7) << 18 | (p[1].to_i & 0x3F) << 12 | (p[2].to_i & 0x3F) << 6 | (p[3].to_i & 0x3F)
 end
@@ -675,7 +696,7 @@ end
 def lone(from : UInt8*, to : UInt8*, room : Int32) : Tuple(Int32, Int32)
   return {0, 0} if from[0] < 0xF0
   cp = number(from)
-  w = cp > 0x10FFFF ? 2 : width(cp)
+  w = piece?(cp.to_u32) ? 1 : cp > 0x10FFFF ? 2 : width(cp)
   return {0, 0} if w > room
   4.times { |i| to[i] = from[i] }
   {4, w}

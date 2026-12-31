@@ -215,7 +215,8 @@ end
   after = Term.new(cols, rows, 5000)
   steps = 1 + r.below(6)
   steps.times do |step|
-    data = noise(r, 300)
+    # Of a picture that is cut, the spaces it is copied as go too.
+    data = noise(r, 300, false)
     data = slice(data, 0, data.size)
     # Back to plain writing, and off the end of a full row, where a wrap would be due.
     [first, after].each { |t| t.feed(data); feed(t, "\u{18}\e\\\e[?1049l\e[!p\e(B\e[C") }
