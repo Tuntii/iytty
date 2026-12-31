@@ -36,6 +36,16 @@ expect_eq({text(t), cursor(t)}, {"\u{1112}\u{119E}\u{11AB}x", {3, 0}}, "an old s
 end
 expect_eq cursor(term(20, 1, "x\u{301}\u{323}y")), {2, 0}, "no cells of their own"
 
+# A mouse that is on one half of a wide character selects all of it, on the screen and above.
+t = term(10, 2, "ab😀cd")
+t.select(Place.new(0_i64, 3), Place.new(0_i64, 5))
+expect_eq({t.selected_text, t.selected(0_i64)}, {"😀cd", {2, 6}}, "selected from the right half")
+t.select(Place.new(0_i64, 2), Place.new(0_i64, 0))
+expect_eq({t.selected_text, t.selected(0_i64)}, {"ab😀", {0, 4}}, "selected to the left half")
+feed(t, "\r\n\n\n")
+t.select(Place.new(0_i64, 3), Place.new(0_i64, 3))
+expect_eq({t.selected_text, t.selected(0_i64)}, {"😀", {2, 4}}, "in the scrollback")
+
 # Emoji of several characters take two cells, on the screen, in the scrollback and wrapped
 # anew.
 FAMILY = "👨\u{200D}👩\u{200D}👧\u{200D}👦"

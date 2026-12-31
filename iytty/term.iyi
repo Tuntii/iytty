@@ -355,8 +355,17 @@ pub class Term
 
   # Selects from one place to another, both included, in either order.
   pub def select(a : Place, b : Place) : Nil
-    @selection = b.before?(a) ? {b, a} : {a, b}
+    a, b = b, a if b.before?(a)
+    # A character two cells wide is selected as a whole, whichever half the mouse is on.
+    a = Place.new(a.line, a.col - 1) if a.col > 0 && look_at(a) & TAIL != 0
+    b = Place.new(b.line, b.col + 1) if b.col + 1 < cols && look_at(b) & WIDE != 0
+    @selection = {a, b}
     touch_all
+  end
+
+  # The attributes of the cell at a place; 0 where there is none.
+  def look_at(p : Place) : UInt32
+    p.line >= @scrollback.first && p.line <= newest && p.col >= 0 && p.col < cols ? row_at(p.line)[0][p.col].attr : 0_u32
   end
 
   # Selects the words at both places and all between; nothing if there are none.
