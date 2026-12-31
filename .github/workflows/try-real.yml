@@ -1,27 +1,27 @@
 name: try real update
-on: { push: { branches: [try/real-update] } }
+on: { push: { branches: [try/real-update-v028] } }
 permissions: { contents: read }
 jobs:
   real:
     strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022] } }
     runs-on: ${{ matrix.os }}
     steps:
-      - name: The released v0.26.2 becomes the newest by itself, from GitHub
+      - name: The released v0.27.0 becomes the newest by itself, from GitHub
         shell: pwsh
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           $ErrorActionPreference = 'Stop'
           $at = 'https://github.com/Tuntii/iytty/releases'
           New-Item -ItemType Directory in, data, fresh | Out-Null; $env:APPDATA = "$PWD\data"
-          curl.exe -fsSL --retry 5 -o in\iytty.exe "$at/download/v0.26.2/iytty.exe"
-          if ((Get-FileHash in\iytty.exe).Hash -ne 'a0aa9e07ebf2fcdbd548dc18689222e20dbf27c75e7b5c87b4d6863b9985b84f') { throw 'not v0.26.2' }
+          curl.exe -fsSL --retry 5 -o in\iytty.exe "$at/download/v0.27.0/iytty.exe"
+          if ((Get-FileHash in\iytty.exe).Hash -ne 'da25f7da73f01d27b6e7ad22b0b59f1b2eba7130470b1b5cf6dac9ad24002001') { throw 'not v0.27.0' }
           "before: $((Get-Item in\iytty.exe).VersionInfo.ProductVersion)"
           $r = gh api repos/Tuntii/iytty/releases/latest | ConvertFrom-Json
           $want = ($r.assets | Where-Object name -eq iytty.exe).digest -replace 'sha256:'
           curl.exe -fsSL --retry 5 -o fresh\iytty.exe "$at/latest/download/iytty.exe"; curl.exe -fsSL --retry 5 -o fresh\sum "$at/latest/download/iytty.exe.sha256"
           $down = (Get-FileHash fresh\iytty.exe).Hash.ToLower(); $sum = ((Get-Content fresh\sum -Raw).Trim() -split '\s+')[0].ToLower()
           "latest $($r.tag_name), GitHub $want, file $sum, downloaded $down"
-          if ($down -ne $want -or $down -ne $sum -or $r.tag_name -eq 'v0.26.2') { throw 'the release does not fit' }
+          if ($down -ne $want -or $down -ne $sum -or $r.tag_name -eq 'v0.27.0') { throw 'the release does not fit' }
           # Only a window is opened, as a user does it.
           $p = Start-Process in\iytty.exe -ArgumentList 'cmd.exe' -PassThru; $h = $p.Handle; $c = [Diagnostics.Stopwatch]::StartNew()
           foreach ($i in 1..90) { Start-Sleep 1; if ((Test-Path data\iytty\update.txt) -and (Get-FileHash in\iytty.exe).Hash -eq $want) { break } }
