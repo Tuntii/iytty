@@ -1,0 +1,55 @@
+name: try-lig
+on: { push: { branches: [try/lig] } }
+permissions: { contents: read }
+env: { IYI_VERSION: 0.22.0 }
+jobs:
+  win:
+    strategy: { fail-fast: false, matrix: { part: [renderer, rest, trial, base] } }
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - shell: pwsh
+        run: |
+          foreach ($i in 1..5) { try { irm -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/iyilang/iyi/v$env:IYI_VERSION/install.ps1 | iex; break } catch { if ($i -eq 5) { throw }; Start-Sleep 20 } }
+          "$env:LOCALAPPDATA\Programs\iyi\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - shell: pwsh
+        run: ./trial/fonts.ps1
+      - if: matrix.part == 'renderer'
+        run: iyi test --timeout 180 test/renderer_test.iyi
+      - if: matrix.part == 'rest'
+        shell: pwsh
+        run: |
+          $bad = 0
+          foreach ($t in 'settings', 'stable', 'page') { "== $t"; iyi test --timeout 180 "test/$($t)_test.iyi"; if ($LASTEXITCODE) { $bad = 1 } }
+          exit $bad
+      - if: matrix.part == 'trial' || matrix.part == 'base'
+        shell: pwsh
+        run: |
+          Copy-Item trial\trial.iyi bench
+          if ('${{ matrix.part }}' -eq 'base') { git restore --source origin/main -- iytty iytty.iyi }
+          New-Item -ItemType Directory out | Out-Null
+          iyi build --release iytty.iyi -o out/iytty.exe; if ($LASTEXITCODE) { exit 1 }
+          iyi build --release bench/trial.iyi -o out/trial.exe; if ($LASTEXITCODE) { exit 1 }
+          "OUT exe ${{ matrix.part }} $((Get-Item out\iytty.exe).Length)"
+      - if: matrix.part == 'trial' || matrix.part == 'base'
+        uses: actions/upload-artifact@v7
+        with: { name: "v-${{ matrix.part }}", path: out }
+  use:
+    needs: win
+    if: ${{ !cancelled() }}
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: v-*, path: v }
+      - shell: pwsh
+        run: ./trial/fonts.ps1
+      - shell: pwsh
+        run: ./trial/ligmeasure.ps1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: "shots-${{ matrix.os }}", path: out }
