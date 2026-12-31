@@ -1,5 +1,6 @@
 # iytty, a terminal for Windows. `iytty` runs PowerShell, `iytty vim a.txt` runs that,
-# `iytty --version` says which iytty it is, and `iytty --update` gets the newest.
+# `iytty --version` says which iytty it is, `iytty --update` gets the newest, and `iytty --help`
+# tells of all this.
 
 module iytty
 
@@ -12,9 +13,24 @@ module iytty
   import iytty/win/version::{say, version}
   import iytty/win/window::{Window}
 
+  HELP = <<-TEXT
+    iytty, a terminal for Windows
+
+    iytty                 opens your shell
+    iytty vim notes.txt   runs that instead
+    iytty --wsl [name]    opens Linux on Windows (WSL)
+    iytty --update        gets the newest version
+    iytty --version       says which version this is
+
+    Settings: Ctrl+, in the window. More: https://iyitty.tuntii.com
+
+    TEXT
+
   line = command(command_line)
   if line.strip == "--version"
     say("iytty #{version}\r\n")
+  elsif line.strip == "--help"
+    say(HELP.gsub("\n", "\r\n"))
   elsif line.strip == "--update"
     exit update
   elsif line.starts_with?(SERVE)

@@ -37,6 +37,7 @@ iytty keeps nothing anywhere else, nor in the registry.
   there may be more for `wsl.exe`: its options, as in `iytty --wsl --cd /tmp`, or after a name a
   command, as in `iytty --wsl Debian htop`.
 - `iytty --version` writes `iytty` and the version, as `iytty 1.2.3`.
+- `iytty --help` writes a few lines about these; what they say may change.
 - `iytty --update` gets the newest version, if this one is older, and says what it did.
 - An option that is new begins with `--`.
 
