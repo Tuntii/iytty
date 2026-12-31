@@ -399,7 +399,8 @@ pub class Scrollback
   end
 
   # Adds the text of line k of c, which was that wide, to the line under way, which goes on
-  # in the next one when it is cols wide; a picture is cut there. Answers the number of the line it begins in.
+  # in the next one when it is cols wide; a picture is cut there. Answers the number of the line
+  # it begins in.
   # Does with packed lines what Reflow does with cells.
   def wrap(c : Chunk, k : Int32, was : Int32, cols : Int32) : Int64
     d = c.data

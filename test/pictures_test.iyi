@@ -80,6 +80,16 @@ expect_eq cursor(t), {0, 0}, "and does not wrap"
 t = picture(8, 3, "\ePq\"1;1;999999999;999999999\e\\\ePq\e\\\ePq???-\e\\")
 expect_eq({t.clusters.pictures.size, cursor(t)}, {0_i64, {0, 0}}, "nothing drawn, nothing there")
 
+# The window or the font changes while one comes.
+t = picture(8, 3, "\ePq#1;2;100;0;0#1!999~")
+t.resize(4, 3)
+feed(t, "-!999~\e\\")
+expect_eq pieces(t, 0_i64), [0, 1, 2, 3], "cut at the new edge"
+t = picture(8, 3, "ab\ePq!999~")
+t.cell = {5, 10}
+feed(t, "\e\\")
+expect_eq pieces(t, 0_i64), [-1, -1, 0, 1, 2, 3, 4, 5], "the same with smaller cells"
+
 # Other strings are none.
 expect_eq picture(8, 3, "\eP$qr\e\\\eP+q544e\e\\").clusters.pictures.size, 0_i64, "questions"
 expect_eq text(picture(8, 3, "\ePq~~\u{18}ab")), "ab||", "one given up"
