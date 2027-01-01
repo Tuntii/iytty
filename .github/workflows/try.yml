@@ -1,0 +1,25 @@
+name: try beta
+on: { push: { branches: [try/beta-real] } }
+permissions: { contents: read }
+jobs:
+  real:
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          $ErrorActionPreference = 'Stop'; $at = 'https://github.com/Tuntii/iytty/releases/download'
+          New-Item -ItemType Directory stable, beta, data | Out-Null; $env:APPDATA = "$PWD\data"
+          curl.exe -fsSL --retry 5 -o stable\iytty.exe "$at/v0.30.0/iytty.exe"; curl.exe -fsSL --retry 5 -o beta\iytty.exe "$at/v0.31.0-beta.1/iytty.exe"; curl.exe -fsSL --retry 5 -o sum "$at/v0.31.0-beta.1/iytty.exe.sha256"
+          $r = gh api repos/Tuntii/iytty/releases/tags/v0.31.0-beta.1 | ConvertFrom-Json
+          $want = ($r.assets | Where-Object name -eq iytty.exe).digest -replace 'sha256:'; $down = (Get-FileHash beta\iytty.exe).Hash.ToLower(); $sum = ((Get-Content sum -Raw).Trim() -split '\s+')[0]
+          "OUT GitHub $want, file $sum, downloaded $down, prerelease $($r.prerelease)"; if ($down -ne $want -or $down -ne $sum) { throw 'not the file' }
+          foreach ($k in 'stable', 'beta') {
+            $was = (Get-FileHash "$k\iytty.exe").Hash
+            $p = Start-Process "$k\iytty.exe" -ArgumentList '--update' -PassThru; $h = $p.Handle; $p.WaitForExit()
+            "OUT $k says: $($p.ExitCode) $(Get-Content data\iytty\update.txt) | $("$(& "$k\iytty.exe" --version | Out-String)".Trim()) | $((Get-ChildItem $k).Name)"
+            if ($p.ExitCode -or (Get-FileHash "$k\iytty.exe").Hash -ne $was) { throw 'it changed' } }
+          '@echo it ran> "%~dp0ran.txt"' | Out-File -Encoding ascii try.cmd
+          $p = Start-Process beta\iytty.exe -ArgumentList "cmd.exe /c $PWD\try.cmd" -PassThru; $h = $p.Handle; if (-not $p.WaitForExit(30000)) { throw 'the beta hangs' }; "OUT the beta: $(Get-Content ran.txt)"
