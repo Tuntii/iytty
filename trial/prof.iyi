@@ -1,0 +1,27 @@
+module bench/prof
+
+import std/float
+import std/slice::{Slice, Bytes}
+import std/time::{Time}
+import bench/texts::{TEXTS}
+import iytty/term::{Term}
+
+name, data = TEXTS.find { |t| t[0] == Program.args[0] } || raise "no such text"
+bytes = Bytes.of(data)
+best = 1.0e9
+6.times do
+  t = Term.new(120, 80)
+  passes = 40_000_000 // bytes.size + 1
+  t0 = Time.monotonic
+  passes.times do
+    at = 0
+    while at < bytes.size
+      n = bytes.size - at < 65_536 ? bytes.size - at : 65_536
+      t.feed(bytes[at, n])
+      at += n
+    end
+  end
+  s = (Time.monotonic - t0).total_seconds / passes
+  best = s if s < best
+end
+puts (bytes.size / best / 1.0e6).round.to_i

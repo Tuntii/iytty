@@ -1,0 +1,31 @@
+name: try-prof
+on: { push: { branches: [try/prof] } }
+permissions: { contents: read }
+jobs:
+  prof:
+    strategy: { fail-fast: false, matrix: { part: [speed, where] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - run: |
+          [ ${{ matrix.part }} = speed ] || { sudo apt-get update -qq; sudo apt-get install -y -qq linux-tools-$(uname -r) linux-tools-common; } > apt.log 2>&1 &
+          for v in 0.22.0 0.23.0-rc1; do curl -fsSL --retry 5 https://raw.githubusercontent.com/iyilang/iyi/v$v/install.sh | IYI_VERSION=$v IYI_PREFIX=$HOME/iyi-$v sh > /dev/null & done; wait
+          git worktree add -q ../was 202ba99
+          for d in . ../was; do cp trial/prof.iyi $d/bench/prof.iyi; done
+          for v in 0.22.0 0.23.0-rc1; do ~/iyi-$v/bin/iyi build --release bench/prof.iyi -o $PWD/new-$v; (cd ../was; ~/iyi-$v/bin/iyi build --release bench/prof.iyi -o $OLDPWD/was-$v); done; ls -la new-* was-*
+      - if: matrix.part == 'speed'
+        run: |
+          echo "OUT text: was/0.22 new/0.22 was/rc1 new/rc1, MB/s, the best of three turns"
+          for t in log 256 rgb turkish cjk screen emoji long region redraw underlines links; do
+            for i in 1 2 3; do for b in was-0.22.0 new-0.22.0 was-0.23.0-rc1 new-0.23.0-rc1; do ./$b $t >> $t-$b.txt; done; done
+            echo "OUT $t $(for b in was-0.22.0 new-0.22.0 was-0.23.0-rc1 new-0.23.0-rc1; do sort -n $t-$b.txt | tail -1; done | tr '\n' ' ')"; done
+      - if: matrix.part == 'where'
+        run: |
+          sudo sysctl -q kernel.perf_event_paranoid=-1
+          for t in region redraw screen cjk 256 rgb; do perf record -q -F 2500 -o $t.data ./new-0.23.0-rc1 $t > /dev/null 2>&1
+            echo "OUT == $t"; perf report -i $t.data --stdio --no-children -F overhead,symbol 2>/dev/null | grep -E "^ +[0-9]" | head -9 | sed 's/^/OUT /'; perf annotate -i $t.data --stdio -l 2>/dev/null > $t.asm; done
+      - if: matrix.part == 'where'
+        uses: actions/upload-artifact@v7
+        with: { name: prof, path: "*.asm" }
