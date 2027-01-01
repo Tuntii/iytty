@@ -8,7 +8,7 @@ module test/renderer_test
   import std/slice::{Slice}
   import github.com/tuntii/kilim/kilim/win32::{null, wide, WS_POPUP}
   import iytty/bar::{Label}
-  import iytty/cell::{WIDE}
+  import iytty/cell::{Cell, WIDE}
   import iytty/clusters::{Clusters}
   import iytty/find::{Find}
   import iytty/palette::{BACK, POINTER, COLOURS}
@@ -567,6 +567,88 @@ module test/renderer_test
       expect d.nil?, "over the text, seed #{seed}, step #{step} (#{what}), #{win_w}x#{win_h}: #{d}"
     end
   end
+
+  # Signs that the font has as one. CI puts such a font there.
+  code = Font.new(96_u32, s: use.call("font = Cascadia Code"))
+  if code.found
+    apart = Renderer.new(window, 96_u32, Font.new(96_u32, s: use.call("font = Cascadia Code\nfont-ligatures = off")))
+    joins = Renderer.new(window, 96_u32, code)
+    # Which cells of a text look other than its letters.
+    other = ->(s : String) do
+      frame(joins, s)
+      frame(apart, s)
+      (0...30).select { |i| cell(joins, i) != cell(apart, i) }.to_a
+    end
+    ["=>", "!=", "===", "->", "<!--"].each { |s| expect !other.call(s).empty?, "#{s} is one sign" }
+    ["= >", "a.b", "0xFF www", "=\e[31m>", "=\e[1m>", "=\e[41m>"].each { |s| expect_eq other.call(s), [] of Int32, "#{s.inspect} is letters" }
+    # Long ones too, and what is inside of one is not cut.
+    expect_eq other.call("a#{"=" * 26}b").size >= 24, true, "a long line of ="
+    middle = cell(joins, 12)
+    expect_eq({middle, cell(joins, 13)}, {cell(joins, 14), cell(joins, 14)}, "its middle is the same all along")
+    # Each in each face, and none is taken for another's.
+    ["", "\e[1m", "\e[3m", "\e[1;3m"].each { |face| ["<=", ">=", "=>", "!="].each { |s| expect !other.call(face + s).empty?, "#{(face + s).inspect} is one sign" } }
+
+    # The cursor in one: its letters are seen, until it goes on, seen or not.
+    [false, true].each do |hidden|
+      t = term(30, 2, "a => b\r\n")
+      v, w = {View.new, View.new}
+      sees = ->(x : Renderer, view : View, blink : Bool) do
+        x.seat(view, x.area)
+        x.draw([{view, t}], 0, true, blink)
+      end
+      joins.anew
+      apart.anew
+      sees.call(joins, v, false)
+      sees.call(apart, w, false)
+      expect cell(joins, 3) != cell(apart, 3), "one sign"
+      feed(t, "\e[1;3H")
+      sees.call(joins, v, hidden)
+      sees.call(apart, w, hidden)
+      expect_eq({cell(joins, 2), cell(joins, 3)}, {cell(apart, 2), cell(apart, 3)}, "letters under the cursor, hidden: #{hidden}")
+      feed(t, "\e[2;1H")
+      sees.call(joins, v, hidden)
+      sees.call(apart, w, hidden)
+      expect cell(joins, 3) != cell(apart, 3), "one sign again, hidden: #{hidden}"
+    end
+
+    # Drawn only where it changed is as drawn anew, whatever the font's size.
+    signs = ["=", ">", "<", "-", "!", "|", "&", ":", "/", "*", "+", " ", "a", "\e[31m", "\e[m", "\e[1m", "\r", "\n", "\e[H", "\e[3C", "\e[K", "漢"]
+    10.times do |seed|
+      dice = Dice.new((seed + 1).to_u64 &* 0x9E3779B97F4A7C15_u64 | 1_u64)
+      both = [Renderer.new(window, 96_u32, code), Renderer.new(window, 96_u32, code)]
+      code.zoom(0)
+      code.zoom(dice.below(12) - 4)
+      t = Term.new(24, 6, 50)
+      both.each { |x| x.resize(24 * x.cell_w + 2 * x.pad_x, 6 * x.cell_h + x.pad_y + x.pad_low) }
+      40.times do |step|
+        feed(t, (0..dice.below(8)).map { signs[dice.below(signs.size)] }.join)
+        both[0].draw(t, true)
+        both[1].anew
+        both[1].draw(t, true)
+        d = difference(both[0], both[1])
+        expect d.nil?, "ligatures, seed #{seed}, step #{step}: #{d}"
+      end
+    end
+    code.zoom(0)
+
+    # When there is no room for more, new ones are letters until all is drawn anew.
+    n = 0
+    until code.full?
+      n += 1
+      row = Slice(Cell).new(1000) { |i| Cell.new((n >> i % 10 & 1 == 1 ? '=' : '-').ord.to_u32) }
+      code.ligature(row)
+    end
+    joins.anew
+    expect !other.call("<=>").empty?, "room again"
+    expect !code.full?, "the old ones are gone"
+  else
+    leave_out("ligatures: there is no Cascadia Code")
+  end
+  # Every two signs and three of one. It says that some may differ next to others, and none does.
+  usual = Font.new(96_u32, s: use.call("font = Consolas"))
+  signs = (33..126).select { |c| !c.chr.ascii_alphanumeric? }
+  differ = signs.flat_map { |a| signs.map { |b| [a, b] } + [[a, a, a]] }.select { |s| usual.ligature(Slice(Cell).new(s.size) { |i| Cell.new(s[i].to_u32) }) != 0 }
+  expect_eq differ.map { |s| s.map { |c| c.chr }.join }, [] of String, "Consolas has none"
 
   # A short pane shows the first lines of a note rather than clipping the top.
   nr1 = Renderer.new(window, 96_u32, font)

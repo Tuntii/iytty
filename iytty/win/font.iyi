@@ -22,6 +22,11 @@ TOGETHER_MAX = 64_f32
 # How many bytes of ink are kept for other characters.
 OTHERS_MAX = 16_777_216
 
+# The parts of ligatures, one for each cell, have numbers of their own, past those of pictures.
+pub JOINED = 0x140000_u32
+# How many are known, about 1 MB of them.
+JOINED_MAX = 65_536
+
 # How letters are smoothed: not at all, in grey, or by ClearType, for pixels whose red is on
 # the left or on the right.
 pub enum Smoothing
@@ -135,6 +140,27 @@ pub class Sheet
   @was : Void*
 end
 
+# Signs next to each other that the font may draw as one.
+class Joined
+  getter face : Int32
+  getter codes : Slice(UInt32)
+  # The number of its first cell's part, the next ones follow it; 0: the font only puts the
+  # letters next to each other.
+  property first : UInt32 = 0_u32
+  # The font's glyphs for it, and how many cells wide each is.
+  property glyphs : Slice(UInt16) = Slice(UInt16).new(0, 0_u16)
+  property cells : Slice(Float32) = Slice(Float32).new(0, 0_f32)
+
+  def initialize(@face : Int32, @codes : Slice(UInt32))
+  end
+
+  def is?(face : Int32, cells : Slice(Cell)) : Bool
+    return false unless face == @face && cells.size == @codes.size
+    cells.size.times { |i| return false if cells[i].cp != @codes[i] }
+    true
+  end
+end
+
 pub class Font
   getter cell_w : Int32 = 1
   getter cell_h : Int32 = 1
@@ -155,6 +181,9 @@ pub class Font
     @faces = [] of Void*
     @letters = [] of Ink?
     @others = {} of UInt32 => Ink
+    @joined = {} of UInt64 => Joined
+    @parts = [] of Joined
+    @joining = Array(Bool).new(4 * LETTERS, false)
     # IDWriteFactory2, since Windows 8.1
     iid = guid(0x0439fc60_u32, 0xca44_u16, 0x4994_u16, StaticArray[0x8d_u8, 0xee_u8, 0x3a_u8, 0x9a_u8, 0xf7_u8, 0xb7_u8, 0x32_u8, 0xec_u8])
     must(LibDWrite.DWriteCreateFactory(0_u32, pointerof(iid), pointerof(@dwrite)), "DWriteCreateFactory")
@@ -204,6 +233,7 @@ pub class Font
     @faces.clear
     # Regular, bold, italic, bold italic: a face is @faces[bold + 2 * italic].
     4.times { |i| @faces << face(i & 1 == 1 ? @bold : @weight, i & 2 == 2 ? 2_u32 : 0_u32) }
+    find_joining(s.ligatures)
     @points = @first = s.font_size
     @line = s.line_height
     @text = s.colours[TEXT]
@@ -311,18 +341,141 @@ pub class Font
     com(Proc(Void*, UInt32*, UInt32, UInt16*, Int32), slot(face, 11)).call(face, codes, n.to_u32, to)
   end
 
+  # Asks the font which signs it may draw differently next to others: if there are none, no row
+  # is looked at for them. Letters and digits stay as they are: a dump of numbers would have
+  # new ones in every line.
+  def find_joining(wanted : Bool) : Nil
+    @joined.clear
+    @parts.clear
+    @joining.fill(false)
+    @joins = false
+    return unless wanted
+    if @analyzer.address == 0
+      base = null
+      # IDWriteFactory::CreateTextAnalyzer; IDWriteTextAnalyzer1, since Windows 8
+      com(Proc(Void*, Void**, Int32), slot(@dwrite, 21)).call(@dwrite, pointerof(base))
+      return if base.address == 0
+      iid = guid(0x80DAD800_u32, 0xE21F_u16, 0x4E83_u16, StaticArray[0x96_u8, 0xCE_u8, 0xBF_u8, 0xCC_u8, 0xE5_u8, 0x00_u8, 0xDB_u8, 0x7C_u8])
+      com(Proc(Void*, LibD2D::Guid*, Void**, Int32), slot(base, 0)).call(base, pointerof(iid), pointerof(@analyzer))
+      release(base)
+      return if @analyzer.address == 0
+    end
+    (4 * LETTERS).times do |i|
+      unit = (33 + i % LETTERS).to_u16
+      next if unit.to_i.chr.ascii_alphanumeric?
+      simple = 1
+      read = 0_u32
+      glyph = 0_u16
+      # IDWriteTextAnalyzer1::GetTextComplexity
+      com(Proc(Void*, UInt16*, UInt32, Void*, Int32*, UInt32*, UInt16*, Int32), slot(@analyzer, 15)).call(@analyzer, pointerof(unit), 1_u32, @faces[i // LETTERS], pointerof(simple), pointerof(read), pointerof(glyph))
+      next unless simple == 0
+      @joining[i] = @joins = true
+    end
+  end
+
+  def face_of(attr : UInt32) : Int32
+    (attr & BOLD != 0 ? 1 : 0) + (attr & ITALIC != 0 ? 2 : 0)
+  end
+
+  # Whether that cell's character may look different next to others.
+  pub def joining?(c : Cell) : Bool
+    c.cp > 32 && c.cp <= 32 + LETTERS && @joining[face_of(c.attr) * LETTERS + c.cp.to_i - 33]
+  end
+
+  # The number of the first cell's part of what the font makes of these cells of one look, the
+  # next ones follow it; 0 if it only puts the letters next to each other.
+  pub def ligature(cells : Slice(Cell)) : UInt32
+    f = face_of(cells[0].attr)
+    # FNV-1a. Two texts with one key: the second stays letters.
+    key = (0xCBF29CE484222325_u64 ^ f.to_u64) &* 0x100000001B3_u64
+    cells.size.times { |i| key = (key ^ cells[i].cp) &* 0x100000001B3_u64 }
+    known = @joined[key]?
+    return known.is?(f, cells) ? known.first : 0_u32 if known
+    return 0_u32 if full?
+    made = Joined.new(f, Slice(UInt32).new(cells.size) { |i| cells[i].cp })
+    @joined[key] = made
+    return 0_u32 unless join(made)
+    made.first = JOINED + @parts.size
+    cells.size.times { @parts << made }
+    made.first
+  end
+
+  pub def full? : Bool
+    @parts.size + @joined.size >= JOINED_MAX
+  end
+
+  # Forgets the ligatures if there is no room for new ones. Only when no frame has them.
+  pub def make_room : Nil
+    return unless full?
+    @joined.clear
+    @parts.clear
+    forget
+  end
+
+  # Finds the font's glyphs for it. False if they are those of the letters.
+  def join(j : Joined) : Bool
+    n = j.codes.size
+    text = Slice(UInt16).new(n) { |i| j.codes[i].to_u16 }
+    alone = Slice(UInt16).new(n, 0_u16)
+    glyphs(@faces[j.face], j.codes.to_unsafe, n, alone.to_unsafe)
+    # What DirectWrite's documentation asks for.
+    room = 3 * n // 2 + 16
+    # DWRITE_SCRIPT_ANALYSIS: a script and its shapes. Signs have none of their own.
+    script = 0_u64
+    at = Slice(UInt16).new(n, 0_u16)
+    of_text = Slice(UInt16).new(n, 0_u16)
+    ids = Slice(UInt16).new(room, 0_u16)
+    of_glyphs = Slice(UInt16).new(room, 0_u16)
+    count = 0_u32
+    # IDWriteTextAnalyzer::GetGlyphs, with what the font does by itself.
+    hr = com(Proc(Void*, UInt16*, UInt32, Void*, Int32, Int32, UInt64*, UInt16*, Void*, Void*, Void*, UInt32, UInt32, UInt16*, UInt16*, UInt16*, UInt16*, UInt32*, Int32), slot(@analyzer, 7)).call(@analyzer, text.to_unsafe, n.to_u32, @faces[j.face], 0, 0, pointerof(script), Pointer(UInt16).new(0_u64), null, null, null, 0_u32, room.to_u32, at.to_unsafe, of_text.to_unsafe, ids.to_unsafe, of_glyphs.to_unsafe, pointerof(count))
+    return false if hr < 0 || count == 0 || count > n
+    return false if count == n && ids[0, n] == alone
+    j.glyphs = ids[0, count.to_i]
+    # Some fonts have a glyph for each cell, others one that is several cells wide.
+    j.cells = Slice(Float32).new(count.to_i, 0_f32)
+    n.times { |i| j.cells[at[i].to_i] += 1 }
+    true
+  end
+
+  # Draws all of a ligature, and cuts it where its cells meet.
+  def cut(j : Joined) : Nil
+    advances = Slice(Float32).new(j.cells.size) { |i| j.cells[i] * @cell_w }
+    run = LibGlyphs::Run.new
+    run.face = @faces[j.face]
+    run.size = @size
+    run.count = j.glyphs.size.to_u32
+    run.glyphs = j.glyphs.to_unsafe
+    run.advances = advances.to_unsafe
+    all = cover(pointerof(run), 0_f32, @baseline)
+    n = j.codes.size
+    n.times do |i|
+      # Its two ends may go on over their cells' edges, as any letter.
+      keep(j.first + i, all.ink((i == 0 ? -1 : i) * @cell_w, (i == n - 1 ? n + 1 : i + 1) * @cell_w, i * @cell_w, @cell_w, @cell_h))
+    end
+  end
+
+  def keep(key : UInt32, made : Ink) : Ink
+    @kept += made.w * made.h * (made.coloured ? 4 : 3)
+    @others[key] = made
+  end
+
   # The ink of a character that is bold, italic or two cells wide as attr says.
   pub def ink(cp : UInt32, attr : UInt32, clusters : Clusters) : Ink
-    f = (attr & BOLD != 0 ? 1 : 0) + (attr & ITALIC != 0 ? 2 : 0)
+    f = face_of(attr)
     if cp > 32 && cp <= 32 + LETTERS && @size <= TOGETHER_MAX
       letters(f) unless @letters[f * LETTERS]
       made = @letters[f * LETTERS + cp.to_i - 33]
       return made if made
     end
-    key = cp | (attr & (BOLD | ITALIC | WIDE)) << 21
+    key = cp >= JOINED ? cp : cp | (attr & (BOLD | ITALIC | WIDE)) << 21
     known = @others[key]?
     return known if known
     forget if @kept > OTHERS_MAX
+    if cp >= JOINED
+      cut(@parts[(cp - JOINED).to_i])
+      return @others[cp]
+    end
     glyph = 0_u16
     # Two-cell characters and clusters are laid out, and so is what the font lacks: a
     # system font has it.
@@ -343,9 +496,7 @@ pub class Font
            else
              lay_out(clusters.text(cp), attr)
            end
-    @others[key] = made
-    @kept += made.w * made.h * (made.coloured ? 4 : 3)
-    made
+    keep(key, made)
   end
 
   def forget : Nil
@@ -594,6 +745,14 @@ pub class Font
   @letters : Array(Ink?)
   @others : Hash(UInt32, Ink)
   @kept : Int32 = 0
+  # An IDWriteTextAnalyzer1.
+  @analyzer : Void* = Pointer(Void).new(0_u64)
+  # Whether the font joins signs, and by face which.
+  getter joins : Bool = false
+  @joining : Array(Bool)
+  # By their text and face; and by number what a part is of.
+  @joined : Hash(UInt64, Joined)
+  @parts : Array(Joined)
 end
 
 def must(hr : Int32, what : String) : Nil

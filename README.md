@@ -32,7 +32,7 @@
 </p>
 
 Tabs, panes, and nothing that must be set up: a single file of 1.5 MB that needs nothing but
-Windows. There are no plugins or ligatures.
+Windows. There are no plugins.
 
 - **Resizing keeps your text.** Lines wrap anew, those in the scrollback too, the cursor
   stays at its character, and a taller window shows more of what scrolled away. 10,000 lines
@@ -52,6 +52,8 @@ Windows. There are no plugins or ligatures.
   characters and colour emoji.
 - **Pictures.** Programs draw them in the window, as sixels: chafa, yazi, `lsix` and ImageMagick,
   those in WSL too. There is nothing to turn on.
+- **Ligatures.** With a font that has them, as Cascadia Code, Fira Code or JetBrains Mono, `=>`
+  and `!=` are drawn as one sign. The font iytty takes by itself, Cascadia Mono, has none.
 - **Yours.** Colours, 13 themes and your own, a clear or blurred background, the font, the
   cursor, the keys: on a settings screen or in one text file, and iytty changes at once.
 - **It can be heard.** A screen reader gets the text, what programs write, the tabs, questions
@@ -388,6 +390,8 @@ grid therefore needs a text call per character, and a frame of 210x55 takes 24 m
 - A picture is cut where the window ends. A window made narrow cuts it too, and it stays cut in a
   wide one. The pictures of a window take 64 MB at most: then the oldest go, and leave their room
   empty.
+- Only signs become ligatures, not letters and digits (`www`, `0xFF`), and only signs of one
+  colour. One that the cursor is in is drawn as its letters.
 - A program that sets the console's font is told it worked, and nothing changes.
 - Git Bash drops the first key typed after a resize, 17 times in 20 here. iytty hands it the
   key; it does the same with no terminal involved.
