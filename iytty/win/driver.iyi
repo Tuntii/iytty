@@ -111,12 +111,6 @@ lib ::LibDriver
   fun GetProcAddress(library : Void*, name : UInt8*) : Void*
 end
 
-{% if flag?(:x86_64) %}
-lib ::LibPause
-  fun pause = "llvm.x86.sse2.pause" : Void
-end
-{% end %}
-
 READ_IO      = 0x500006
 COMPLETE_IO  = 0x50000B_u32
 READ_INPUT   = 0x50000F_u32
@@ -392,7 +386,7 @@ pub class Driver
     until message?
       return false if @ended || (Time.monotonic - start).total_milliseconds > SOON
       {% if flag?(:x86_64) %}
-        8.times { LibPause.pause }
+        8.times { asm("pause" :::: "volatile") }
       {% end %}
     end
     true

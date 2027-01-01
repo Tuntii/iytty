@@ -218,20 +218,25 @@ pub class Screen
     while i < n && x < @limit
       b = p[i]
       if b < 0x80
-        most = Math.min(n &- i, @limit &- x)
-        k = 0
-        while k &+ 8 <= most && plain(word(p + (i &+ k))) == 8
-          eight(words + (x &+ k) &* 2, p + (i &+ k), high, look)
-          k &+= 8
+        most = left = Math.min(n &- i, @limit &- x)
+        q = p + i
+        to = words + x &* 2
+        while left >= 8 && plain(word(q)) == 8
+          eight(to, word(q), high, look)
+          q += 8
+          to += 16
+          left &-= 8
         end
-        while k < most && p[i &+ k] >= 0x20 && p[i &+ k] < 0x7F
-          words[(x &+ k) &* 2] = high | p[i &+ k]
-          words[(x &+ k) &* 2 &+ 1] = look
-          k &+= 1
+        while left > 0 && q.value >= 0x20 && q.value < 0x7F
+          to[0] = high | q.value
+          to[1] = look
+          q += 1
+          to += 2
+          left &-= 1
         end
-        break if k == 0
-        i &+= k
-        x &+= k
+        break if left == most
+        i &+= most &- left
+        x &+= most &- left
         next
       end
       cp = character(p, i, n)
@@ -257,14 +262,12 @@ pub class Screen
     i
   end
 
-  # Eight cells for eight bytes of ASCII.
-  def eight(to : UInt64*, p : UInt8*, high : UInt64, look : UInt64) : Nil
-    k = 0
-    while k < 8
-      to[k &* 2] = high | p[k]
-      to[k &* 2 &+ 1] = look
-      k &+= 1
-    end
+  # Eight cells for eight bytes of ASCII. Written out: iyi 0.23 makes no steps out of a loop.
+  def eight(to : UInt64*, v : UInt64, high : UInt64, look : UInt64) : Nil
+    {% for k in 0...8 %}
+      to[{{ k * 2 }}] = high | v >> {{ k * 8 }} & 0xFF
+      to[{{ k * 2 + 1 }}] = look
+    {% end %}
   end
 
   # Writes one character of one or two cells at the cursor's row; it must fit.

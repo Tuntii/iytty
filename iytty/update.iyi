@@ -14,11 +14,16 @@ pub def rank(version : String) : Int64?
   all
 end
 
-# Whether the other one is to take this one's place. Never an older one.
+# The release that a version is, or that it is a beta of: 0.31.0 for 0.31.0-beta.1.
+pub def base(version : String) : String
+  version.partition("-beta.")[0]
+end
+
+# Whether the other one, a release, is to take this one's place. Never an older one.
 pub def newer?(mine : String, other : String) : Bool
-  a = rank(mine)
+  a = rank(base(mine))
   b = rank(other)
-  !a.nil? && !b.nil? && b > a
+  !a.nil? && !b.nil? && (b > a || (b == a && base(mine) != mine))
 end
 
 # The version whose page an address is, or nil.

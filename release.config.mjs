@@ -15,7 +15,9 @@ const presetConfig = {
 };
 
 export default {
-  branches: ["main"],
+  // `beta` makes 0.31.0-beta.1 and so on, a pre-release on GitHub: `releases/latest`, which updates
+  // ask, leaves it out.
+  branches: ["main", { name: "beta", prerelease: true }],
   plugins: [
     [
       "@semantic-release/commit-analyzer",

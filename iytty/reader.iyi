@@ -138,7 +138,7 @@ pub class Reader
         n += 1
       end
     when Unit::Page
-      n += @t.rows - 1 - n % @t.rows
+      n += @t.rows - 1 - (n % @t.rows).to_i
     when Unit::Format, Unit::Document
       return @last
     end

@@ -13,7 +13,7 @@
   <a href="https://github.com/Tuntii/iytty/releases/latest"><img src="https://img.shields.io/github/v/release/Tuntii/iytty" alt="Latest release"></a>
   <a href="https://github.com/Tuntii/iytty/actions/workflows/ci.yml"><img src="https://github.com/Tuntii/iytty/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Tuntii/iytty" alt="License: Apache-2.0"></a>
-  <img src="https://img.shields.io/badge/iyi-0.22-blue" alt="iyi 0.22">
+  <img src="https://img.shields.io/badge/iyi-0.23-blue" alt="iyi 0.23">
   <img src="https://img.shields.io/badge/platform-Windows-lightgrey" alt="Platform: Windows">
 </p>
 
@@ -176,7 +176,7 @@ Compared with Windows Server 2025's own console, on that Windows:
 
 ## Build
 
-On Windows, with [iyi](https://github.com/iyilang/iyi) 0.22 and the MSVC build tools:
+On Windows, with [iyi](https://github.com/iyilang/iyi) 0.23 and the MSVC build tools:
 
     iyi build --release iytty.iyi -o iytty.exe
 

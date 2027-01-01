@@ -66,7 +66,7 @@ pub class Pictures
     end
     @all.push(Picture.new(Array(Ink).new(n) { |i| Ink.new(0, 0, w, h, (to + i * each).as(UInt8*), true) }, to, bytes))
     @size += bytes
-    {RGB | (@gone + @all.size - 1) & 0xFFFFFF, across, down}
+    {RGB | ((@gone + @all.size - 1) & 0xFFFFFF).to_u32, across, down}
   end
 
   # The oldest one goes; its cells show nothing from now on.

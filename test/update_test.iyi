@@ -9,6 +9,10 @@ import test/helper::*
   expect !newer?(b, a), "#{a} is not newer than #{b}"
   expect !newer?(a, a), "nor is #{a} than itself"
 end
+# A beta goes to its own release and later ones, not back, and nobody goes to a beta.
+expect newer?("0.31.0-beta.1", "0.31.0") && newer?("0.31.0-beta.1", "0.31.1"), "from a beta to its release"
+expect !newer?("0.31.0-beta.1", "0.30.9"), "not back from a beta"
+expect !newer?("0.30.0", "0.31.0-beta.1") && !newer?("0.31.0-beta.1", "0.31.0-beta.2"), "not to a beta"
 ["", "dev", "1.2", "1.2.3.4", "1.2.3-try", "-1.2.3", "1..3", "1.2.+3", "1.2.1234567", "v1.2.3", "1.2.٣", " 1.2.3"].each do |v|
   expect rank(v).nil?, "#{v.inspect} is no release"
   expect !newer?(v, "9.9.9") && !newer?("0.0.1", v), "nothing is newer than #{v.inspect}, nor it than another"

@@ -1,13 +1,13 @@
 # Builds and tests every push and pull request on Windows, and the core on Linux and macOS.
 # A push to main becomes a release, with the program attached, when its commits call for one
-# (release.config.mjs).
+# (release.config.mjs), and one to beta a pre-release.
 # Once a week main is built and tested on the newest Windows there is, a server and a
 # Windows 11: they change without us. Then it is used hard for an hour.
 name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, beta]
   pull_request:
   # Mondays. GitHub mails whoever changed this last if it fails, and stops it after 60 days
   # without a commit.
@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 env:
-  IYI_VERSION: 0.22.0
+  IYI_VERSION: 0.23.0-rc1
 
 jobs:
   build:
