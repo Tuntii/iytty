@@ -5,10 +5,6 @@ module iytty/utf8
 
 import iytty/width::{width, joins?}
 
-lib ::LibBits
-  fun trailing = "llvm.cttz.i64"(x : UInt64, never_zero : Bool) : UInt64
-end
-
 EACH = 0x0101010101010101_u64
 TOPS = 0x8080808080808080_u64
 
@@ -130,10 +126,13 @@ def ideographs(from : UInt8*, size : Int32, to : UInt8*, room : Int32, i : Int32
   {i, x}
 end
 
-# The first byte whose top bit is set. Carries only reach the bytes after it.
+# The first byte whose top bit is set, or 8. Carries only reach the bytes after it.
 def first(x : UInt64) : Int32
   x &= TOPS
-  x == 0 ? 8 : (LibBits.trailing(x, true) >> 3).unsafe_to_i32
+  return 8 if x == 0
+  # All bits below that one, and of them one for each whole byte, which the product adds up.
+  below = (x &- 1) & ~x
+  ((below >> 7 & EACH) &* EACH >> 56).unsafe_to_i32
 end
 
 # The character that begins at p[i], a byte from 0x80 on, if it is all there before n and
