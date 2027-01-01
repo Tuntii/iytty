@@ -675,7 +675,7 @@ pub class Console
   def word(c : Cell) : UInt16
     fg = colour(c.fg, 7_u32)
     fg |= 8 if c.attr & BOLD != 0 && c.fg & RGB == 0 && c.fg & 0xFF < 16
-    (fg | colour(c.bg, 0_u32) << 4 | (c.attr & INVERSE != 0 ? 0x4000 : 0) | (c.attr & UNDERLINE != 0 ? 0x8000 : 0)).to_u16
+    (fg | colour(c.bg, 0_u32) << 4 | (c.attr & INVERSE != 0 ? 0x4000_u32 : 0_u32) | (c.attr & UNDERLINE != 0 ? 0x8000_u32 : 0_u32)).to_u16
   end
 
   def colour(c : UInt32, usual : UInt32) : UInt32
@@ -1198,7 +1198,7 @@ pub class Console
   @main : Buffer
   @buffers : Array(Buffer)
   @waiting : Array(Waiting)
-  @colours : Array(UInt32) = COLOURS
+  @colours : Array(UInt32) = COLOURS.dup
   @shape : CursorShape = CursorShape::Block
   # The line under way and the read it is for.
   @line : Line? = nil

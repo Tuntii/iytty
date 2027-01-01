@@ -140,7 +140,7 @@ bar = String.build { |io| 8.times { |i| io << "\e[4" << i % 8 << "m " } } + "\e[
   steps.each { |cols| t.resize(cols, 3) }
   expect_eq text(t), "|x|", "in #{steps.size} steps"
   expect_eq cursor(t), {1, 1}, "the cursor after #{steps.size} steps"
-  5.times { |i| expect_eq t.line(t.top_line)[i].bg, PALETTE | i, "colour #{i} after #{steps.size} steps" }
+  5.times { |i| expect_eq t.line(t.top_line)[i].bg, PALETTE | i.to_u32, "colour #{i} after #{steps.size} steps" }
 end
 
 # The same bars in the scrollback, with nothing among them that wraps.
@@ -149,7 +149,7 @@ end
   steps.each { |cols| t.resize(cols, 3) }
   30.times do |i|
     expect_eq line(t, i.to_i64), "b#{i}", "bar #{i} to #{steps}"
-    t.cols.times { |x| expect_eq t.line(i.to_i64)[x].bg, PALETTE | i % 8, "bar #{i} column #{x} to #{steps}" }
+    t.cols.times { |x| expect_eq t.line(i.to_i64)[x].bg, PALETTE | (i % 8).to_u32, "bar #{i} column #{x} to #{steps}" }
   end
 end
 
