@@ -10,7 +10,7 @@ import std/static_array
 import std/text
 import std/time::{Time}
 import github.com/tuntii/kilim/kilim/win32::{com, from_wide, null, wide}
-import iytty/update::{newer?, of?, rank, released, sum}
+import iytty/update::{base, newer?, of?, rank, released, sum}
 import iytty/win/store::{SYSTEM}
 import iytty/win/version::{say, version}
 
@@ -126,7 +126,7 @@ pub class Updates
       @child = nil
       return code == READY || code == THERE ? told : nil
     end
-    return nil unless on && rank(version) && time?
+    return nil unless on && rank(base(version)) && time?
     # BELOW_NORMAL_PRIORITY_CLASS
     @child = start("\"#{own}\" --update", 0x4000)
     @due = now + DONE_MS if @child
@@ -308,7 +308,7 @@ end
 # Does it all, and answers how it went and what to say.
 def renew : Tuple(Int32, String)
   mine = version
-  return {FAILED, "iytty #{mine} is no release, so there is no newer one"} unless rank(mine)
+  return {FAILED, "iytty #{mine} is no release, so there is no newer one"} unless rank(base(mine))
   # One at a time; it goes with this process.
   LibUpdate.CreateMutexW(null, 0, wide("Local\\iytty-update").to_unsafe)
   return {OFFLINE, "Another iytty looks for a new one just now"} if LibC.GetLastError == ERROR_ALREADY_EXISTS

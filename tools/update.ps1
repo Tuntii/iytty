@@ -132,8 +132,11 @@ try {
   Fresh; Release "$at\one.exe"
   $script:went = Update; Same 'an older program in a newer release' 4 'iytty 2.0.0 is out, but another version came'
 
-  # Another program has a file open.
   Release "$at\two.exe"
+  Fresh; Stamped "$at\local.exe" 2.0.0-beta.1 $mine; Remove-Item "$mine.sha256"
+  Check 'a beta goes to its release' "$(Update) $(Version $mine) $(Files)" '2 2.0.0 iytty.exe iytty.exe.2.0.0-beta.1.old'
+
+  # Another program has a file open.
   foreach ($f in "$mine.new", $mine) {
     Fresh; $t = [Win]::Hold($f, 3000); Start-Sleep -Milliseconds 100
     Check "$(Split-Path $f -Leaf) is held for 3 s" "$(Update) $(Version $mine) $(Files)" '2 2.0.0 iytty.exe iytty.exe.1.0.0.old'; $t.Join() }
