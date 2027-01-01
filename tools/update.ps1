@@ -54,7 +54,15 @@ require("http").createServer((q, a) => {
 }).listen(8123, "127.0.0.1");
 '@ | Out-File -Encoding ascii "$at\server.js"
 
-function Fresh { Remove-Item "$in\*", $said, $log -Force -ErrorAction SilentlyContinue; Copy-Item "$at\one.exe" $mine }
+# Windows may hold a program's file for a moment after its end.
+function Fresh {
+  foreach ($i in 1..50) {
+    Remove-Item "$in\*", $said, $log -Force -ErrorAction SilentlyContinue
+    try { if (-not (Get-ChildItem $in)) { Copy-Item "$at\one.exe" $mine; return } } catch { if ($i -eq 50) { throw } }
+    Start-Sleep -Milliseconds 200
+  }
+  throw "$in is not empty: $(Files)"
+}
 function Release($file) { Remove-Item "$web\*"; Copy-Item $file "$web\iytty.exe"; "$((Get-FileHash $file).Hash.ToLower())  iytty.exe`n" | Out-File -Encoding ascii "$web\iytty.exe.sha256" }
 function Update { $p = Start-Process $mine -ArgumentList '--update' -PassThru; $held = $p.Handle; if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'it hangs' }; $p.ExitCode }
 function Said { if (Test-Path $said) { (Get-Content $said -Raw).Trim() } else { 'nothing' } }
