@@ -1,0 +1,16 @@
+name: try-dry
+on: { push: { branches: [try/beta-dry] } }
+jobs:
+  dry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+        run: |
+          sed -i 's#name: "beta", prerelease: true#name: "try/beta-dry", prerelease: "beta"#' release.config.mjs; grep -n branches release.config.mjs
+          npx --yes -p semantic-release@24 -p conventional-changelog-conventionalcommits@8 semantic-release --dry-run
