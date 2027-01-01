@@ -1,0 +1,57 @@
+name: try-rc
+on: { push: { branches: [try/rc] } }
+permissions: { contents: read }
+jobs:
+  test:
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022, ubuntu-24.04, macos-15] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:IYI_VERSION = '0.23.0-rc1'; irm -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/iyilang/iyi/v0.23.0-rc1/install.ps1 | iex
+          "$env:LOCALAPPDATA\Programs\iyi\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          ./trial/fonts.ps1
+      - if: runner.os != 'Windows'
+        run: |
+          curl -fsSL --retry 5 https://raw.githubusercontent.com/iyilang/iyi/v0.23.0-rc1/install.sh | IYI_VERSION=0.23.0-rc1 sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: iyi build iytty.iyi -o first.exe
+      - run: iyi test --timeout 180 test
+  build:
+    strategy: { fail-fast: false, matrix: { include: [{ v: old, iyi: 0.22.0, ref: v0.30.0 }, { v: rc1, iyi: 0.23.0-rc1, ref: '' }] } }
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - if: matrix.ref
+        shell: bash
+        run: git fetch -q --depth 1 origin tag ${{ matrix.ref }} && git checkout -q ${{ matrix.ref }} -- iytty iytty.iyi bench iyi.mod iyi.sum
+      - shell: pwsh
+        run: |
+          $env:IYI_VERSION = '${{ matrix.iyi }}'; irm -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/iyilang/iyi/v${{ matrix.iyi }}/install.ps1 | iex
+          "$env:LOCALAPPDATA\Programs\iyi\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - shell: pwsh
+        run: |
+          iyi --version
+          Copy-Item trial\trial.iyi bench; New-Item -ItemType Directory out | Out-Null
+          foreach ($b in @('iytty.iyi', 'iytty'), @('bench/trial.iyi', 'trial'), @('bench/stream.iyi', 'stream'), @('bench/write.iyi', 'write')) {
+            $t = [Diagnostics.Stopwatch]::StartNew(); iyi build --release $b[0] -o "out/$($b[1]).exe"; if ($LASTEXITCODE) { exit 1 }
+            "OUT build ${{ matrix.v }} $($b[1]) $([int]$t.Elapsed.TotalSeconds) s, $((Get-Item "out\$($b[1]).exe").Length) bytes" }
+      - uses: actions/upload-artifact@v7
+        with: { name: "v-${{ matrix.v }}", path: out }
+  measure:
+    needs: build
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022], part: [frame, stream] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: v-*, path: v }
+      - shell: pwsh
+        run: |
+          if ('${{ matrix.part }}' -eq 'frame') { ./trial/fonts.ps1 }
+          ./trial/rcmeasure.ps1 -Part ${{ matrix.part }}
