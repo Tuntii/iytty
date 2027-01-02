@@ -1,0 +1,11 @@
+name: try-crash
+on: { push: { branches: [try/crash] } }
+permissions: { contents: read }
+jobs:
+  crash:
+    strategy: { fail-fast: false, matrix: { tag: [v0.30.0, v0.31.0-beta.1] } }
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - { shell: pwsh, run: "./trial/crash.ps1 -Tag ${{ matrix.tag }}" }
