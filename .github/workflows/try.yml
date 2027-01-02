@@ -1,33 +1,41 @@
-# Builds and tests every push and pull request on Windows, and the core on Linux and macOS.
-# A push to main becomes a release, with the program attached, when its commits call for one
-# (release.config.mjs), and one to beta a pre-release.
-# Once a week main is built and tested on the newest Windows there is, a server and a
-# Windows 11: they change without us. Then it is used hard for an hour.
-name: ci
-
-on:
-  push:
-    branches: [main, beta]
-  pull_request:
-  # Mondays. GitHub mails whoever changed this last if it fails, and stops it after 60 days
-  # without a commit.
-  schedule:
-    - cron: "23 5 * * 1"
-
-# Read-only token by default; the release job asks for what it writes.
-permissions:
-  contents: read
-
-env:
-  IYI_VERSION: 0.23.0-rc1
-
+name: try-hard
+on: { push: { branches: [try/hard] } }
+permissions: { contents: read }
+env: { IYI_VERSION: 0.23.0-rc1 }
 jobs:
+  crash:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - { shell: pwsh, run: ./trial/crash.ps1 -Tag v0.30.0 }
+      - { shell: pwsh, if: always(), run: ./trial/crash.ps1 -Tag v0.31.0-beta.1 }
+  long:
+    strategy: { fail-fast: false, matrix: { tag: [v0.30.0, v0.31.0-beta.1] } }
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - shell: powershell
+        run: |
+          curl.exe -fsSL --retry 5 -o iytty.exe https://github.com/Tuntii/iytty/releases/download/${{ matrix.tag }}/iytty.exe
+          ./tools/long.ps1 -Exe "$PWD\iytty.exe"
+  arm-beta:
+    runs-on: windows-11-arm
+    timeout-minutes: 10
+    steps:
+      - shell: pwsh
+        run: |
+          curl.exe -fsSL --retry 5 -o iytty.exe https://github.com/Tuntii/iytty/releases/download/v0.31.0-beta.1/iytty.exe
+          '@echo it ran> "%~dp0ran.txt"' | Out-File -Encoding ascii try.cmd
+          $p = Start-Process .\iytty.exe -ArgumentList "cmd.exe /c $PWD\try.cmd" -PassThru; $h = $p.Handle; if (-not $p.WaitForExit(30000)) { throw 'it hangs' }
+          "OUT $((Get-CimInstance Win32_OperatingSystem).Caption) $([Environment]::OSVersion.Version) $env:PROCESSOR_ARCHITECTURE: $(Get-Content ran.txt), $("$(.\iytty.exe --version | Out-String)".Trim()), exit $($p.ExitCode)"
   build:
     # Two builds of Windows: iytty talks to the console driver, which belongs to Windows.
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'schedule' && '["windows-latest", "windows-11-arm"]' || '["windows-2025", "windows-2022"]') }}
+        os: [windows-11-arm]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -158,79 +166,3 @@ jobs:
             iytty.pdb
 
   # What is outside iytty/win knows no operating system. The tests that need Windows do nothing here.
-  core:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install iyi
-        shell: bash
-        run: |
-          for i in 1 2 3 4 5; do
-            curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/iyilang/iyi/v$IYI_VERSION/install.sh" | sh && break
-            [ "$i" = 5 ] && exit 1
-            echo "install failed, retrying in 20 s"
-            sleep 20
-          done
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      # Before the tests, as above. Here it only says that it runs on Windows.
-      - name: Build
-        run: iyi build iytty.iyi -o iytty-core
-      - name: Test
-        run: iyi test test
-
-  # Once a week iytty is used hard for an hour. The run's page then has a table of its memory and
-  # of how long keys take.
-  long:
-    needs: build
-    if: github.event_name == 'schedule'
-    runs-on: windows-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: iytty
-      - shell: powershell
-        run: ./tools/long.ps1 -Exe "$PWD\iytty.exe"
-
-  # The pages of iyitty.tuntii.com are made from the README and docs/. It fails if a link in them
-  # leads nowhere or the home page says a number that is not in the README.
-  site:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: pip install markdown==3.11.4
-      - run: python3 site/build.py
-
-  # Not without the core's tests either, though Macs can be long in coming: in 26 runs they were
-  # always done before the build. The site is not in the program and holds nothing up.
-  release:
-    needs: [build, core]
-    if: github.event_name == 'push'
-    # One at a time: two runs would version the same commits.
-    concurrency:
-      group: release
-      cancel-in-progress: false
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/download-artifact@v8
-        with:
-          name: iytty
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-      - name: semantic-release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: >-
-          npx --yes -p semantic-release@24 -p conventional-changelog-conventionalcommits@8
-          semantic-release
